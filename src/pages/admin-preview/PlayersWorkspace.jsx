@@ -34,7 +34,7 @@ export function Avatar({ player, large = false }) {
   </span>;
 }
 
-export function Dialog({ title, children, onClose, closeLabel, drawer = false, kicker = '4M Padel · Player records', busy = false, className = '' }) {
+export function Dialog({ title, children, onClose, closeLabel, headerBrand, headerActions, drawer = false, kicker = '4M Padel · Player records', busy = false, className = '' }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -45,7 +45,16 @@ export function Dialog({ title, children, onClose, closeLabel, drawer = false, k
     return () => { dialog.close(); document.body.style.overflow = overflow; active?.focus?.(); };
   }, []);
   return <dialog ref={ref} className={`pp-dialog ${drawer ? 'pp-dialog--drawer' : ''} ${className}`} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
-    <div className="pp-dialog-inner"><header className="pp-dialog-header"><div><p className="ap-kicker">{kicker}</p><h2>{title}</h2></div><button type="button" className={closeLabel ? "ap-secondary" : "ap-icon-button"} autoFocus disabled={busy} aria-label={closeLabel || `Close ${title}`} onClick={onClose}><X size={20} aria-hidden="true" />{closeLabel}</button></header>{children}</div>
+    <div className="pp-dialog-inner">
+      <header className="pp-dialog-header">
+        {headerBrand}
+        <div><p className="ap-kicker">{kicker}</p><h2>{title}</h2></div>
+        {headerActions}
+        <button type="button" className={closeLabel ? "ap-secondary" : "ap-icon-button"} autoFocus disabled={busy}
+          aria-label={closeLabel || `Close ${title}`} onClick={onClose}><X size={20} aria-hidden="true" />{closeLabel}</button>
+      </header>
+      {children}
+    </div>
   </dialog>;
 }
 

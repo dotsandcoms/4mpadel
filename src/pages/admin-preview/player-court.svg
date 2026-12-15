@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 270" fill="none">
+  <defs>
+    <linearGradient id="court" x2="1" y2=".65">
+      <stop stop-color="#165caa"/><stop offset=".61" stop-color="#237dd2"/><stop offset="1" stop-color="#2165b7"/>
+    </linearGradient>
+    <pattern id="turf" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path stroke="#badeff" stroke-opacity=".18" d="M0 0h1m1 2h1"/>
+    </pattern>
+    <linearGradient id="rim" x2=".7" y2="1">
+      <stop stop-color="#fff"/><stop offset=".4" stop-color="#d1eefe"/><stop offset="1" stop-color="#79aed9"/>
+    </linearGradient>
+    <linearGradient id="face" x2=".6" y2="1">
+      <stop stop-color="#1b5693"/><stop offset=".53" stop-color="#0a366c"/><stop offset="1" stop-color="#031d46"/>
+    </linearGradient>
+    <pattern id="grip" width="30" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(-16)">
+      <path d="M0 0h30v12H0z" fill="#c9e6fa"/>
+      <path stroke="#7ba0c9" stroke-width="2" d="M0 0h30"/>
+      <path stroke="#effaff" stroke-width="2" d="M0 2h30"/>
+    </pattern>
+    <pattern id="holes" width="29" height="29" patternUnits="userSpaceOnUse">
+      <g fill="#031d45" stroke="#6294bb" stroke-width=".9">
+        <circle cx="7" cy="7" r="5.2"/><circle cx="21.5" cy="21.5" r="5.2"/>
+      </g>
+      <path d="M2 7a5 5 0 0 1 10 0m4.5 14.5a5 5 0 0 1 10 0" stroke="#001633" stroke-width="2"/>
+    </pattern>
+    <radialGradient id="felt" cx=".27" cy=".19" r=".84">
+      <stop stop-color="#fff"/><stop offset=".46" stop-color="#edfaff"/><stop offset=".83" stop-color="#bddbf2"/><stop offset="1" stop-color="#86afd8"/>
+    </radialGradient>
+    <filter id="shadow" x="-.6" y="-.6" width="2.5" height="2.5">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <path id="frame" fill-rule="evenodd" d="M-15 157Q-17 132-68 84C-128 25-111-103 0-103S128 25 68 84Q17 132 15 157ZM0 132 26 101Q0 107-26 101Z"/>
+  </defs>
+  <path fill="url(#court)" d="M0 0h560v270H0z"/>
+  <path fill="#11539d" d="m164 0 396 158v112H0V0z" opacity=".35"/>
+  <path stroke="#cae8ff" stroke-opacity=".78" stroke-width="4" d="m-36-78 636 255M213 18l-107 270M395 274 520-38"/>
+  <path fill="url(#turf)" d="M0 0h560v270H0z"/>
+  <g transform="translate(373 99) rotate(37)">
+    <g filter="url(#shadow)" fill="#06244f" opacity=".48" transform="translate(30 13)">
+      <use href="#frame"/><path d="M-17 155h34v130h-34z"/>
+    </g>
+    <use href="#frame" fill="#062454" stroke="#082f66" stroke-width="2" transform="translate(7 2)"/>
+    <use href="#frame" fill="url(#rim)" stroke="#ebfcff" stroke-width="2"/>
+    <path fill="url(#face)" stroke="#287cc5" stroke-width="2.5" d="M0-97c-57 0-95 41-95 96 0 46 24 98 95 98S95 45 95-1c0-55-38-96-95-96Z"/>
+    <circle r="87" fill="url(#holes)"/>
+    <path fill="#4eaceb" d="M-94 12q4 39 29 61l-14-47zm188 0Q90 51 65 73l14-47z"/>
+    <path fill="#0b3568" d="M-53-25H60L52 25H-61z"/>
+    <path stroke="#4fc4ff" stroke-width="2" d="M-52-25H60M52 25H-60"/>
+    <g transform="skewX(-10)" fill="#f1fbff">
+      <path d="M-31-16h12L-36 3h10l3-9h11v9h5v8h-5v6h-12v-6h-27V5zM-2-16h13l8 16 13-16h13v33H33V1L20 17h-5L8 1v16H-2z"/>
+    </g>
+    <path stroke="#f0faff" stroke-width="2" d="m-57 94 32 37m82-37-32 37"/>
+    <rect x="-16" y="148" width="32" height="123" fill="url(#grip)" rx="4"/>
+    <rect x="-17" y="145" width="34" height="14" fill="#092750" rx="2"/>
+    <path stroke="#57c7ff" stroke-width="2.5" d="M-17 150h34"/>
+  </g>
+  <g transform="translate(212 158) rotate(-25)">
+    <ellipse cx="15" cy="28" rx="42" ry="27" fill="#042956" opacity=".6" filter="url(#shadow)"/>
+    <circle r="33" fill="url(#felt)"/>
+    <path d="M-29-15Q0 6 29-15M-29 15Q0-6 29 15" stroke="#96b6d8" stroke-width="3"/>
+    <path d="M-29-16Q0 5 29-16M-29 14Q0-7 29 14" stroke="white" stroke-width="2"/>
+  </g>
+</svg>

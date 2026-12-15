@@ -50,6 +50,10 @@ const fixture = `
         then(yes,no) {
           window.calls.push([table,filters]);
           let rows=[];
+          if(table==='temporary_licenses' && window.holdProfile) {
+            window.finishProfile=()=>yes(ok([]));
+            return;
+          }
           if(table==='players') rows=[player];
           if(table==='players' && filters.email && window.mode==='ambiguous')rows.push({...player,id:43});
           if(table==='organisation_members'){
@@ -125,6 +129,31 @@ test('the operator can open a player’s actual Admin navigation, switch scopes 
   try {
     await click('.pp-player-drawer','Manage');
     await click('.pp-manage-grid','Impersonate');
+    await page.waitForSelector('.pp-testing .pp-open-admin:enabled');
+    await page.evaluate(()=>{window.holdProfile=true});
+    await click('.pp-testing','My Profile');
+    await page.waitForFunction(()=>window.finishProfile);
+    assert.ok(await page.$eval('.pp-testing .pp-dialog-header .pp-open-admin',button=>
+      button.disabled && button.offsetWidth>0 && button.textContent.trim()==='Open Admin'));
+    await page.evaluate(()=>{window.holdProfile=false;window.finishProfile()});
+    await see('No temporary licences on record.');
+    for (const width of [320,390,768,1366]) {
+      await page.setViewport({width,height:640});
+      assert.ok(await page.$eval('.pp-testing',dialog=>{
+        const header=dialog.querySelector('.pp-dialog-header');
+        const scroll=dialog.querySelector('.pp-test-scroll');
+        const admin=header.querySelector('.pp-open-admin');
+        const tabs=[...dialog.querySelectorAll('nav button')];
+        const inView=element=>{
+          const rect=element.getBoundingClientRect();
+          return rect.left>=0 && rect.right<=innerWidth && rect.width>0 && element.scrollWidth<=element.clientWidth+1;
+        };
+        scroll.scrollTop=scroll.scrollHeight;
+        return admin?.textContent.trim()==='Open Admin' && !admin.disabled
+          && header.getBoundingClientRect().top===0 && [...header.querySelectorAll('button')].every(inView)
+          && tabs.length===5 && tabs.every(inView) && scroll.scrollWidth<=scroll.clientWidth;
+      }), 'Player navigation and Admin controls must fit at '+width+'px');
+    }
     await open('none');
     await see('no organisation, club, federation or Admin workspaces assigned');
     await open('ambiguous');

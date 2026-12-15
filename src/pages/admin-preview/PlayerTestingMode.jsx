@@ -1,5 +1,8 @@
 import { createElement, useEffect, useState } from 'react';
-import { CalendarDays, CreditCard, ExternalLink, Plus, SquarePen, Swords, Trophy, UserRound } from 'lucide-react';
+import {
+  CalendarDays, CreditCard, ExternalLink, History, IdCard, MapPin, Plus, ShieldCheck,
+  SquarePen, Swords, Trophy, UserRound,
+} from 'lucide-react';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site';
 import { profileEventDestination } from '../../utils/profileTournamentSources';
 import { Avatar, Dialog, Facts } from './PlayersWorkspace';
@@ -22,9 +25,9 @@ const dateTime = value => new Intl.DateTimeFormat('en-ZA', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg',
 }).format(new Date(value));
 
-function Group({ title, empty, children }) {
+function Group({ title, empty, children, icon }) {
   return <section className="pp-test-group">
-    <h4>{title}</h4>
+    <h4>{icon}{title}<span className="pp-test-count">{children.length}</span></h4>
     {children.length ? <ul>{children}</ul> : <p>{empty}</p>}
   </section>;
 }
@@ -39,7 +42,8 @@ function EventLink({ eventId, registration, children }) {
 
 function Events({ upcoming, past }) {
   return [['Upcoming events', upcoming], ['Past events', past]].map(([title, events]) =>
-    <Group key={title} title={title} empty={'No ' + title.toLowerCase() + ' to show.'}>
+    <Group key={title} title={title} icon={title === 'Upcoming events'
+      ? <CalendarDays size={19} aria-hidden="true" /> : <History size={19} aria-hidden="true" />} empty={'No ' + title.toLowerCase() + ' to show.'}>
       {events.map(event => {
         const link = profileEventDestination(event, false);
         return <li key={event.id}>
@@ -91,6 +95,31 @@ function Matches({ upcoming, history }) {
   </>;
 }
 
+function PlayerProfile({ profile, licences }) {
+  return <div className="pp-test-profile">
+    <section className="pp-test-group pp-test-details">
+      <h4><UserRound aria-hidden="true" size={19} />My profile</h4>
+      <Facts entries={[['Email', profile.email], ['Home club', profile.home_club],
+        ['Region', profile.region], ['Licence', directoryLicense(profile).label]]} />
+      {profile.bio && <div className="pp-test-bio"><h5>About</h5><p>{profile.bio}</p></div>}
+    </section>
+    <div className="pp-test-aside">
+      <section className="pp-test-group">
+        <h4><Swords aria-hidden="true" size={18} />On court</h4>
+        <div className="pp-test-play">
+          <Facts entries={[['Playing hand', label(profile.playing_hand)], ['Court side', label(profile.court_side)]]} />
+          <div className="pp-test-court" data-side={profile.court_side?.toLowerCase()} aria-hidden="true" />
+        </div>
+      </section>
+      <Group title="Temporary licences" icon={<IdCard aria-hidden="true" size={19} />} empty="No temporary licences on record.">
+        {licences.map(row => <li key={row.id}>
+          <strong>{row.event_name || 'Event ' + row.event_id}</strong><b>{dateLabel(row.event_date)}</b>
+        </li>)}
+      </Group>
+    </div>
+  </div>;
+}
+
 function Section({ tab, profile, content, chooseRanking }) {
   if (tab === 'My Events') return <Events {...content} />;
   if (tab === 'My Matches') return <Matches {...content} />;
@@ -118,16 +147,7 @@ function Section({ tab, profile, content, chooseRanking }) {
       <div><strong>{moneyLabel(row.amount)}</strong><small>{label(row.status)}</small></div>
     </li>)}
   </Group>;
-  return <>
-    <section className="pp-test-group"><h4>My profile</h4>
-      <Facts entries={[['Email', profile.email], ['Region', profile.region], ['Playing hand', profile.playing_hand],
-        ['Court side', profile.court_side], ['Home club', profile.home_club], ['Licence', directoryLicense(profile).label]]} />
-      {profile.bio && <p>{profile.bio}</p>}
-    </section>
-    <Group title="Temporary licences" empty="No temporary licences on record.">
-      {content.map(row => <li key={row.id}><strong>{row.event_name || 'Event ' + row.event_id}</strong><b>{dateLabel(row.event_date)}</b></li>)}
-    </Group>
-  </>;
+  return <PlayerProfile profile={profile} licences={content} />;
 }
 
 export default function PlayerTestingMode({ client, player, scopeId, userId, canManageLicences, onOpenAdmin, onPlayerSaved, onClose }) {
@@ -157,32 +177,50 @@ export default function PlayerTestingMode({ client, player, scopeId, userId, can
   const licence = directoryLicense(profile);
   const title = state?.error ? 'Player view unavailable' : (player.name || 'Player #' + player.id);
   return <><Dialog className="pp-testing" title={title}
-    kicker="Admin · Acting on behalf of" closeLabel="Exit impersonation" onClose={onClose}>
+    headerBrand={<div className="ap-brand" role="img" aria-label="4M Padel Admin">
+      <strong>4M</strong><span>Padel<small>Admin</small></span>
+    </div>}
+    headerActions={onOpenAdmin && <OpenPlayerAdmin key={state?.profile?.id} player={state?.profile}
+      userId={userId} scopeId={scopeId} client={client} onOpen={onOpenAdmin} />}
+    kicker={<><ShieldCheck size={14} aria-hidden="true" />Admin · Acting on behalf of</>}
+    closeLabel="Exit impersonation" onClose={onClose}>
     <div className="pp-test-scroll"><div className="pp-test-page">
-      {!state?.error && <div className="pp-test-identity">
-        <Avatar player={profile} large />
-        <div><h3>{profile.name || 'Player'}</h3><p>{detail(profile.category, profile.home_club) || 'Player #' + profile.id}</p>
-          <span className={'ap-status ap-status--' + licence.tone}>{licence.label}</span>
+      {!state?.error && <section className="pp-test-hero" aria-label="Player overview">
+        <div className="pp-test-identity">
+          <Avatar player={profile} large />
+          <div className="pp-test-name">
+            <div className="pp-test-meta">
+              <span className={'ap-status ap-status--' + licence.tone}>{licence.label}</span>
+              <span>Player #{profile.id}</span>
+            </div>
+            <h3>{profile.name || 'Player'}</h3>
+            <p>{profile.category && <span><Trophy size={15} aria-hidden="true" />{profile.category}</span>}
+              {profile.home_club && <span><MapPin size={16} aria-hidden="true" />{profile.home_club}</span>}</p>
+          </div>
+          <dl>
+            <div><dt>Rank</dt><dd>{/^\d+$/.test(profile.rank_label) ? '#' + profile.rank_label : profile.rank_label || '–'}</dd></div>
+            <div><dt>Points</dt><dd>{profile.points?.toLocaleString('en-ZA') ?? '–'}</dd></div>
+          </dl>
         </div>
-        <dl>{[['Rank', profile.rank_label], ['Points', profile.points]].map(([name, value]) =>
-          <div key={name}><dt>{name}</dt><dd>{value ?? '–'}</dd></div>)}</dl>
-      </div>}
-      {state?.profile && <div className="pp-test-actions">
-        <button className="ap-primary" type="button" disabled={!profile.email?.trim()} onClick={() => setAction({ type:'entry' })}>
-          <Plus size={16} aria-hidden="true" />Register for an event
-        </button>
-        <button className="ap-secondary" type="button" onClick={() => setAction({ type:'profile' })}>
-          <SquarePen size={16} aria-hidden="true" />Edit profile
-        </button>
-        {onOpenAdmin && <OpenPlayerAdmin player={profile} userId={userId} scopeId={scopeId} client={client} onOpen={onOpenAdmin} />}
-        {canManageLicences && <a className="ap-secondary" href={'/admin-preview/licenses?license_player=' + encodeURIComponent(profile.id)}
-          target="_blank" rel="noreferrer">Manage licences <ExternalLink size={14} aria-label="Opens in a new tab" /></a>}
-        {!profile.email?.trim() && <p>Add an email in the player directory before registering for an event.</p>}
-      </div>}
+        <div className="pp-test-actions">
+          <button className="ap-primary" type="button" disabled={!state?.profile || !profile.email?.trim()} onClick={() => setAction({ type:'entry' })}>
+            <Plus size={16} aria-hidden="true" />Register for an event
+          </button>
+          <button className="ap-secondary" type="button" disabled={!state?.profile} onClick={() => setAction({ type:'profile' })}>
+            <SquarePen size={16} aria-hidden="true" />Edit profile
+          </button>
+          {canManageLicences && <a className="ap-secondary" aria-disabled={!state?.profile}
+            href={state?.profile ? '/admin-preview/licenses?license_player=' + encodeURIComponent(profile.id) : undefined}
+            target="_blank" rel="noreferrer">Manage licences <ExternalLink size={14} aria-label="Opens in a new tab" /></a>}
+          {state?.profile && !profile.email?.trim() && <p>Add an email in the player directory before registering for an event.</p>}
+        </div>
+      </section>}
       {notice && <p className="pp-notice" role="status">{notice}</p>}
       <nav aria-label="Player account">{tabs.map(([name, Icon]) =>
-        <button type="button" key={name} aria-current={tab === name ? 'page' : undefined} onClick={() => { if (name !== tab) { setNotice(''); setState(null); setTab(name); } }}>
-          {createElement(Icon, { size: 17, 'aria-hidden': true })}{name}
+        <button type="button" key={name} aria-label={name} aria-current={tab === name ? 'page' : undefined} onClick={() => { if (name !== tab) { setNotice(''); setState(null); setTab(name); } }}>
+          {createElement(Icon, { size: 18, 'aria-hidden': true })}<span>
+            {name.startsWith('My ') && <span className="pp-test-prefix">My </span>}{name.replace(/^My /, '')}
+          </span>
         </button>)}</nav>
       <div className="pp-test-content">
         {state?.tab !== tab ? <RecordLoading label={'Loading ' + tab + '…'} />

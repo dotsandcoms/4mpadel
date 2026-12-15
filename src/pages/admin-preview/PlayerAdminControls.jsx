@@ -1,4 +1,4 @@
-import { Building2 } from 'lucide-react';
+import { ArrowRight, Building2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { readPlayerWorkspaces } from './playerWorkspaces.js';
 
@@ -13,7 +13,7 @@ export function PlayerWorkspaceBanner({ workspace, onLeave }) {
 export function OpenPlayerAdmin({ player, userId, scopeId, client, onOpen }) {
   const [state, setState] = useState(null);
   useEffect(() => {
-    if (!state?.loading) return;
+    if (!player || !state?.loading) return;
     const controller = new AbortController();
     const { signal } = controller;
     const context = { userId, scopeId, isCurrent:() => !signal.aborted };
@@ -24,7 +24,10 @@ export function OpenPlayerAdmin({ player, userId, scopeId, client, onOpen }) {
       });
     return () => controller.abort();
   }, [player, userId, scopeId, client, state, onOpen]);
-  return <><button type="button" className="ap-secondary pp-open-admin" disabled={state?.loading}
-    onClick={() => setState({ loading:true })}><Building2 size={16} aria-hidden="true" />{state?.loading ? 'Checking workspaces…' : 'Open Admin'}</button>
+  return <><button type="button" className="ap-primary pp-open-admin" disabled={!player || state?.loading}
+    onClick={() => setState({ loading:true })}>
+      <Building2 size={17} aria-hidden="true" />{state?.loading ? 'Checking…' : 'Open Admin'}
+      <ArrowRight size={16} aria-hidden="true" />
+    </button>
     {state?.error && <p role="alert">{state.error}</p>}</>;
 }
