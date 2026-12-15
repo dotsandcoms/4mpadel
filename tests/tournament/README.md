@@ -27,3 +27,12 @@ Assertions exercise:
 - full group results, SQL standings, qualifier creation and preserved elimination bookings.
 
 Generated synthetic SQL is ignored by Git and can be regenerated. No user data or secrets are included. Hosted RLS, triggers and broader legacy access must also be tested in a development Supabase environment before release.
+
+### Isolated fixed-pair browser rehearsal
+
+For the enrolled fictional tournament in 4M Padel Staging, set
+`VITE_ADMIN_REHEARSAL_FIXED_PAIR_EVENT_ID` to that event's ID when building
+the protected Admin with `npm run build:admin-review -- --rehearsal <project-ref>`.
+The organiser's draw and schedule workspace checks both staging gateways
+before enabling saves. If either gateway is missing, the workspace shows
+an error. Other events keep their regular routes.

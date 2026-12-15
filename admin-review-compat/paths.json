@@ -1,0 +1,12 @@
+[
+  "src/components/PlayerProfileDetailsFields.jsx",
+  "src/components/admin/CancelEventDialog.jsx",
+  "src/components/admin/EventBuilder.jsx",
+  "src/components/admin/QuickEventBuilder.jsx",
+  "src/utils/drawBackplates.js",
+  "src/utils/eventFinanceExport.js",
+  "src/utils/eventFinanceReconciliation.js",
+  "src/utils/eventReceiptReport.js",
+  "src/utils/eventSettlement.js",
+  "src/utils/paymentRegistrationMatch.js"
+]
