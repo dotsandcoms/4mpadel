@@ -15,7 +15,7 @@
 .of-decision-feedback textarea{min-height:85px;width:100%;border:1px solid var(--ap-line-strong);border-radius:8px;padding:12px;background:var(--ap-surface);color:var(--ap-ink)}
 .of-audit-dialog { --audit-gutter: 24px; }
 .of-audit-dialog .pp-dialog-inner { max-height: min(90dvh, 880px); }
-.of-audit-dialog .pp-dialog-header { padding-inline: var(--audit-gutter); }
+.of-audit-dialog .pp-dialog-header { padding-inline: var(--audit-gutter); background: var(--ap-surface-2); }
 .of-audit-dialog .pp-dialog-header h2 { font-weight: 750; line-height: 1.18; }
 .of-audit-dialog .ap-icon-button { flex: none; width: 44px; border-radius: 50%; }
 .of-audit-controls {
@@ -104,8 +104,9 @@
 .of-profile-dialog > .of-profile-header {
   display: grid; grid-template-columns: 64px minmax(0, 1fr) 44px; align-items: center;
   gap: 16px; padding: 22px 24px; border-color: var(--ap-line);
-  background: repeating-linear-gradient(110deg, transparent 0 7px, rgb(22 79 145 / .045) 7px 16px) right / 14% 100% no-repeat,
-    linear-gradient(105deg, var(--ap-surface-2), var(--ap-info-bg));
+  background: repeating-linear-gradient(110deg, transparent 0 7px, rgb(255 255 255 / .045) 7px 16px) right / 14% 100% no-repeat,
+    linear-gradient(105deg, var(--ap-rail), var(--ap-rail-2));
+  color: white;
 }
 .of-profile-mark {
   position: relative; display: grid; place-items: center; width: 64px; height: 64px; overflow: hidden;
@@ -115,8 +116,9 @@
 .of-profile-dialog .of-profile-heading p, .of-event-columns {
   margin: 0; font-size: 10px; text-transform: uppercase; letter-spacing: .1em; font-weight: 750; color: var(--ap-muted);
 }
+.of-profile-dialog .of-profile-heading p { color: #c5cad2; }
 .of-profile-title-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 4px; }
-.of-profile-dialog .of-profile-heading h2 { margin: 0; font-size: clamp(22px, 3vw, 29px); line-height: 1.12; font-weight: 780; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.of-profile-dialog .of-profile-heading h2 { color: white; margin: 0; font-size: clamp(22px, 3vw, 29px); line-height: 1.12; font-weight: 780; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .of-profile-close {
   display: grid; place-items: center; width: 44px; border: 1px solid var(--ap-line); border-radius: 50%;
   background: var(--ap-surface); color: var(--ap-muted);
@@ -137,9 +139,10 @@
 }
 .of-profile-shortcuts button {
   display: flex; flex: 1; align-items: center; justify-content: center; gap: 9px; padding: 12px 8px;
-  background: var(--ap-surface); border: none; font-size: 13px; color: var(--ap-accent); font-weight: 700;
+  background: var(--ap-surface); border: none; font-size: 13px; color: var(--ap-ink); font-weight: 700;
 }
-.of-profile-shortcuts button:hover { background: var(--ap-surface-2); }
+.of-profile-shortcuts svg { color: var(--ap-accent); }
+.of-profile-shortcuts button:hover { background: var(--ap-surface-2); color: var(--ap-accent); }
 .of-profile-shortcuts button:focus-visible { outline-offset: -3px; }
 .of-profile-body h3 { margin: 0; font-size: 17px; font-weight: 700; }
 .of-profile-about { white-space: pre-line; overflow-wrap: anywhere; color: var(--ap-muted); }
@@ -164,7 +167,8 @@
   display: flex; align-items: center; gap: 10px; padding: 15px 0; list-style: none; font-weight: 700; font-size: 14px;
 }
 .of-profile-dialog .of-related > summary::-webkit-details-marker { display: none; }
-.of-related > summary svg { flex: none; color: var(--ap-accent); }
+.of-related > summary svg { flex: none; color: var(--ap-muted); }
+.of-related[open] > summary svg:first-child { color: var(--ap-accent); }
 .of-related > summary svg:last-child { margin-left: auto; color: var(--ap-muted); }
 .of-related[open] > summary svg:last-child { transform: rotate(180deg); }
 .of-related > summary:hover { color: var(--ap-accent); }
@@ -240,3 +244,10 @@
 }
 
 .of-table thead { background: var(--ap-surface-2); color: var(--ap-muted); font-size: 12px; }
+.of-workspace > .ap-filter-bar { align-items: end; gap: 14px; margin-bottom: 18px; }
+.of-workspace > .ap-filter-bar label { font-size: 13px; font-weight: 650; color: var(--ap-muted); }
+.of-workspace > .ap-filter-bar :is(input, .ap-select-trigger) { min-height: 44px; padding-block: 8px; font-size: 14px; color: var(--ap-ink); font-weight: 530; }
+.of-workspace > .of-table tbody tr:is(:hover,:focus-within) { background: var(--ap-surface-2); }
+.of-workspace > .of-table tbody tr:last-child td { border-bottom: 0; }
+.of-workspace > .of-table th { font-size: 10px; letter-spacing: .07em; text-transform: uppercase; padding-block: 12px; }
+.of-result-count { margin: 12px 0 0; font-size: 12px; color: var(--ap-muted); }

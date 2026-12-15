@@ -2,7 +2,9 @@
 
 @font-face { font-family: "4M Court Manrope"; src: url("./features/app-landing/fonts/manrope-latin.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
 body { margin: 0; background: var(--ap-bg, #f2f6fa); }
-.hosted-review-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 9px clamp(18px,3vw,48px); border-bottom: 1px solid var(--ap-line, #d8dcd5); background: var(--ap-info-bg, #e3f2f7); color: var(--ap-ink, #171a17); font: 12px/1.5 var(--fourm-workspace-font); }
+.hosted-review-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; padding: 9px clamp(18px,3vw,48px); border-bottom: 1px solid var(--ap-line, #d8dcd5); background: var(--ap-subtle, #eef0f1); color: var(--ap-ink, #171a17); font: 12px/1.5 var(--fourm-workspace-font); }
+.hosted-review-notice[aria-label="Live Admin"] strong::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--ap-positive); }
+.hosted-review-notice[aria-label="Isolated rehearsal"] { background: var(--ap-warning-bg); color: var(--ap-warning); }
 .hosted-review-notice p { margin: 0; display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .hosted-review-notice a { flex-shrink: 0; padding: 8px 0; color: var(--ap-info, #126b88); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
 .hosted-review-notice a:focus-visible { outline: 2px solid var(--ap-info, #126b88); outline-offset: 4px; }

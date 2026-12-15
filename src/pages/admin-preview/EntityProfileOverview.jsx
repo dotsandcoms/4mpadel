@@ -26,7 +26,7 @@ export function EntityProfileHeader({ kind, row, creating, busy, onClose, media 
     </header>;
 }
 
-function ProfileStatus({ value, fallback = 'Status pending' }) {
+export function ProfileStatus({ value, fallback = 'Status pending' }) {
     return <span className={`ap-status ap-status--${statusTone(value)}`}>{value ? labelStatus(value) : fallback}</span>;
 }
 

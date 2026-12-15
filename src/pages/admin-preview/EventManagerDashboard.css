@@ -3,12 +3,14 @@
 .em-workspace > .ap-page-heading h1 + p { margin-top:7px; color:var(--ap-muted); }
 .em-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:24px 0; }
 .em-stats > button {
-  --tint:var(--ap-accent);
+  --tint:var(--ap-rail-2);
   display:flex; justify-content:space-between; flex-direction:column; gap:9px; padding:16px 19px;
   text-align:left; border-radius:14px; border:1px solid var(--ap-line); background:var(--ap-surface);
   color:var(--ap-ink); box-shadow:0 2px 5px #214a7205; transition:border-color .15s, background .15s;
 }
 .em-stats > button[data-state="In progress"] { --tint:var(--ap-positive); }
+.em-stats > button[data-state="Upcoming"] { --tint:var(--ap-violet); }
+.em-stats > button[data-state="Completed"] { --tint:var(--ap-muted); }
 .em-stats > button:hover { border-color:var(--tint); }
 .em-stats > button:focus-visible { outline:3px solid var(--tint); outline-offset:3px; }
 .em-stat-label, .em-stats small {

@@ -9,7 +9,7 @@
     --tm-positive: var(--ap-positive, #00746e);
     --tm-positive-bg: var(--ap-positive-bg, #e2f5f2);
     --tm-ink: var(--ap-ink, #122f4a);
-    --tm-ice: #e6f1ff;
+    --tm-ice: var(--ap-accent-soft, #e6f1ff);
     --tm-shadow: 0 2px 5px #214a7205;
     color: var(--tm-ink);
     background: var(--tm-bg);
@@ -205,7 +205,7 @@
 .ap-tournament .tm-player-summary small { font-size:10px; }
 .ap-tournament .tm-button:hover:not(:disabled) { border-color:#9cb5cf; background:#fafcff; color:var(--tm-accent); }
 .ap-tournament .tm-button.primary:hover:not(:disabled) { background:#103e74; border-color:#103e74; color:var(--tm-on-accent); }
-.ap-tournament tbody tr:hover { background:#e6f1ff66; }
+.ap-tournament tbody tr:hover { background:var(--ap-surface-2, #f7f8f8); }
 .ap-tournament .tm-sr-only { position:absolute; width:1px; height:1px; padding:0; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; }
 @media(max-width:1100px) {
  .ap-tournament .tm-division-card { gap:12px; grid-template-columns:22px minmax(120px,1.5fr) minmax(110px,1fr) auto; }

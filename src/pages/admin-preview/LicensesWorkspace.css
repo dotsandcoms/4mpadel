@@ -50,15 +50,15 @@
 .lw-register-table .lw-scroll { border-width:1px 0; border-radius:0; box-shadow:none; }
 .lw-root table { border-collapse:collapse; width:100%; text-align:left; font-size:13px; min-width:760px; }
 .lw-root th {
-  background:#f6f9fc; color:var(--ap-muted); font-size:10px; font-weight:800;
+  background:var(--ap-surface-2); color:var(--ap-muted); font-size:10px; font-weight:800;
   text-transform:uppercase; letter-spacing:.09em;
 }
-.lw-root :is(th,td) { padding:12px 14px; border-bottom:1px solid #e5edf4; vertical-align:middle; }
+.lw-root :is(th,td) { padding:12px 14px; border-bottom:1px solid var(--ap-line); vertical-align:middle; }
 .lw-root td { font-weight:620; }
 .lw-root :is(th,td):first-child { padding-left:20px; }
 .lw-root tbody tr:last-child td { border-bottom:none; }
 .lw-root tbody tr:has(.lw-player) { cursor:pointer; }
-.lw-root tbody tr:is(:hover,:focus-within) { background:#f4f9ff; }
+.lw-root tbody tr:is(:hover,:focus-within) { background:var(--ap-surface-2); }
 .lw-root .lw-player {
   background:none; border:0; padding:0; color:var(--ap-ink); font-size:14px;
   font-weight:760; text-align:left; letter-spacing:-.015em; overflow-wrap:anywhere;
@@ -160,7 +160,7 @@
   background:var(--ap-surface); color:var(--ap-ink); min-width:0; white-space:normal;
   box-shadow:0 2px 5px #214a7205;
 }
-.lw-sales-cards .ap-secondary:hover { background:#f4f9ff; border-color:var(--ap-accent); }
+.lw-sales-cards .ap-secondary:hover { background:var(--ap-surface-2); border-color:var(--ap-accent); }
 .lw-register-counts dt, .lw-counts small, .lw-sales-cards .ap-secondary span {
   display:flex; align-items:center; gap:7px; margin:0; color:var(--ap-muted);
   font-size:13px; font-weight:700; line-height:1.4; overflow-wrap:anywhere;
@@ -251,7 +251,7 @@
 }
 
 .lw-root .lw-sapa .license-table th {
-  background: #f6f9fc;
+  background: var(--ap-surface-2);
   color: var(--license-muted);
   border-color: var(--license-border);
 }
@@ -282,7 +282,7 @@
 .lw-identity { display: flex; align-items: center; gap: 12px; min-width: 190px; }
 .lw-initials {
   flex: 0 0 36px; height: 36px; display: grid; place-items: center; border-radius: 50%;
-  background: #e6f1ff; color: var(--ap-accent); font-size: 12px; font-weight: 780;
+  background: var(--ap-accent-soft); color: var(--ap-accent); font-size: 12px; font-weight: 780;
 }
 .lw-initials[data-tone="1"] { background: var(--ap-positive-bg); color: var(--ap-positive); }
 .lw-initials[data-tone="2"] { background: var(--ap-violet-bg); color: var(--ap-violet); }
