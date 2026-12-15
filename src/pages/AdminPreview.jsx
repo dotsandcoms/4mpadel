@@ -1790,6 +1790,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     canReadLedger={permissions?.role === 'super_admin' && scope.id === 'all'} canOpenMessages={canOpen('messaging')} canOpenPlayer={canOpen('player')} go={go} />;
   else if (page === 'payment') content = <PaymentException registration={activeRegistration} event={activeEvent} payments={data.payments} registrations={data.registrations} refunds={data.refunds} go={go} />;
   else content = <OperationsDashboard reviewCounts={reviewCounts} client={supabase} data={data} go={go} userName={userName} scope={displayedScope}
+    hostIds={(permissions?.orgs || []).filter(org => org.status === 'approved' && ['admin', 'owner'].includes(org.member_role)).map(org => org.id)}
     canReadEvents={mayLoadEvents} canOpen={canOpen} userId={userId}
     platform={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope.id === 'all'}
     revision={playerRefresh} fixture={localFixture} />;

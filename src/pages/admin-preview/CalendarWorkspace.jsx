@@ -1,3 +1,5 @@
+import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
+import { pendingHostEvents } from '../../utils/organiserApproval.js';
 import PendingTabCount from './PendingTabCount.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
@@ -95,11 +97,11 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   }, [client, event.id, retry]);
   const url = publicEventUrl(event);
   const phase = eventPhase(event);
-  const pendingApproval = event.sanction_status === 'pending' && event.event_status !== 'cancelled';
+  const pendingApproval = event.sanction_status === 'pending' && event.event_status !== 'cancelled' && !event.cancelled_at;
   const canReviewApproval = canManageRecords && pendingApproval && Boolean(event.organisation_id);
   const canShowEvent = canShowCalendarEvent(event);
   const websiteVisible = canShowEvent && event.is_visible !== false;
-  const websiteStatus = pendingApproval ? 'Pending approval'
+  const websiteStatus = pendingApproval ? 'Under review by 4M' : event.sanction_status === 'draft' ? 'Draft'
     : event.sanction_status === 'rejected' ? 'Declined' : websiteVisible ? 'Visible' : 'Hidden';
   const activeRankedinId = calendarRankedinId(event);
   const canReviewHandover = canManageRecords && canReviewCompetitionHandover(event);
@@ -120,6 +122,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
       <div><dt>Event status</dt><dd><Tag tone={phaseTone(phase)}>{phase}</Tag></dd></div>
       <div><dt>Website visibility</dt><dd><Tag tone={pendingApproval ? 'warning' : websiteVisible ? 'positive' : 'neutral'}>{websiteStatus}</Tag></dd></div>
     </dl></div></div>
+    {!canManageRecords && pendingApproval && <OrganiserReviewBanner events={[event]} />}
     <nav className="pp-tabs cw-record-tabs" aria-label="Calendar event sections">{['Overview', 'Registration', 'Divisions', 'Publishing', 'Source'].map(t => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t}</button>)}</nav>
     <div className="cw-record-body">
       {tab === 'Overview' && <><Facts entries={['city', 'venue', 'address', 'start_time', 'end_time', 'event_dates', 'organiser_name', 'organiser_email', 'organiser_phone', 'organiser_website'].map(k => [label(k), event[k]])} /><h3>Event description</h3><div className="cw-description" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(textValue(event.description), { ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'h3', 'h4'], ALLOWED_ATTR: [] }) }} /><h3>Setup checks</h3><p>Checks highlight missing fields, not a guarantee of readiness.</p>{setupGaps(event).length ? <ul>{setupGaps(event).map(g => <li key={g}>{g}</li>)}</ul> : <p>No missing fields found in these checks.</p>}</>}
@@ -336,6 +339,7 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
       ? 'Create events and edit existing manual events with the live event editor. Saving, publishing and uploads affect live records.'
       : host ? 'New events will be hosted by ' + host.name + ' and follow the usual approval process.'
       : 'You can view this calendar. Creating events requires access to an approved host organisation.'}</div>
+    {host && !selected && <OrganiserReviewBanner events={pendingHostEvents(events, host.id)} />}
     <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}
       {canManageRecords && <button type="button" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>
         Event approvals<PendingTabCount count={approvalCount} />

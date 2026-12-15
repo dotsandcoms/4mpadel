@@ -1,3 +1,5 @@
+import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
+import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -2311,14 +2313,12 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
 
         if (organisation) {
             payload.organisation_id = organisation.id;
-            // Organisation owners/admins publish and maintain their own events.
-            // Federation sanctioning remains a separate workflow.
-            payload.sanction_status = 'approved';
             if (!isEditing) {
                 payload.is_visible = mode === 'publish' ? !!form.is_visible : false;
                 payload.featured_event = false;
                 payload.show_in_recent_results = false;
             }
+            applyOrganiserApproval(payload, activeEvent, mode);
         } else {
             payload.organisation_id = form.organisation_id || null;
             if (!isEditing) {
@@ -2341,7 +2341,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         }
 
         // Finished Gold / Super Gold / Major events auto-enter Recent Results.
-        if (!isWeekly && isRecentResultsAutoTier(payload.sapa_status) && isCalendarEventFinished(payload)) {
+        if (!isWeekly && isRecentResultsAutoTier(payload.sapa_status) && isCalendarEventFinished(payload)
+            && (!organisation || payload.sanction_status === 'approved')) {
             payload.show_in_recent_results = true;
         }
         // Keep Calendar Manager + homepage flag aligned with the Event Builder toggle.
@@ -2772,14 +2773,17 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                 event_name: payload.event_name,
                 slug: payload.slug,
                 registration_access: form.require_access_code ? 'code' : 'public',
-                sanction_status: prev?.sanction_status || activeEvent?.sanction_status
-                    || (organisation ? 'approved' : undefined),
+                sapa_status: payload.sapa_status ?? activeEvent?.sapa_status,
+                sanction_status: payload.sanction_status ?? activeEvent?.sanction_status,
+                is_visible: payload.is_visible,
             }));
             rememberSavedAccessCode();
             await reloadDivisionsForEvent(eventId);
 
             toast.success(
-                organisation
+                organisation && payload.sanction_status === 'pending'
+                    ? 'Event under review by 4M'
+                    : organisation
                     ? (wasNew
                         ? (mode === 'draft'
                             ? (stayOpen ? 'Draft saved — you can keep editing.' : 'Event draft created')
@@ -2825,6 +2829,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
     if (!isOpen) return null;
 
     const namedDivisions = divisions.filter((d) => d.name.trim());
+    const needs4MReview = organisation && !form.is_weekly
+        && organiserApproval(form.sapa_status, activeEvent) === 'pending';
+    const underReview = organisation && activeEvent?.sanction_status === 'pending';
     const reviewIssues = step === 6 ? getReviewIssues() : { errors: [], warnings: [] };
 
     return (
@@ -2890,6 +2897,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                         })}
                     </div>
 
+                    {underReview && <div className="px-6"><OrganiserReviewBanner events={[activeEvent]} /></div>}
                     {/* Body */}
                     <div className="flex-1 overflow-y-auto px-6 py-6 custom-scrollbar">
                         {step === 1 && (
@@ -3139,6 +3147,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                     <div>
                                                         <label className={labelClass}>SAPA Status</label>
                                                         <SelectMenu value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES} />
+                                                        {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                                     </div>
                                                     <div>
                                                         <label className={labelClass}>Event Series / Tag</label>
@@ -4514,6 +4523,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                             <div>
                                                                 <label className={labelClass}>SAPA tier *</label>
                                                                 <SelectMenu value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES.filter((tier) => tier !== 'None')} />
+                                                                {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                                             </div>
                                                         )}
                                                         <div>
@@ -5036,7 +5046,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     </div>
                                 ) : (
                                     <div className="rounded-xl border border-padel-green/30 bg-padel-green/10 px-4 py-3 text-sm text-padel-green font-semibold flex items-center gap-2">
-                                        <Check size={16} /> Ready to publish — no blocking issues found.
+                                        <Check size={16} /> {needs4MReview ? 'Ready for 4M review' : 'Ready to publish — no blocking issues found.'}
                                     </div>
                                 )}
 
@@ -5228,17 +5238,17 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     )
                                 )}
 
-                                <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                                {!needs4MReview && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                                     <p className="text-gray-400 text-xs font-bold uppercase tracking-wide">Event link</p>
                                     <div className="mt-2 flex items-center gap-2">
                                         <code className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-xs text-gray-300">{`${window.location.origin}/calendar/${form.slug || slugify(form.event_name) || 'event'}`}</code>
                                         <button type="button" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}/calendar/${form.slug || slugify(form.event_name) || 'event'}`).then(() => toast.success('Event link copied'))} aria-label="Copy event link" className="rounded-lg border border-white/10 p-2.5 text-gray-300 hover:border-padel-green/40 hover:text-padel-green"><Copy size={16} /></button>
                                     </div>
-                                </div>
+                                </div>}
 
                                 {organisation && (
                                     <div className="bg-padel-green/5 border border-padel-green/20 rounded-xl px-4 py-3 text-xs text-padel-green font-semibold">
-                                        Your organisation can save and publish directly. All changes are retained in the immutable super-admin audit trail.
+                                        {needs4MReview ? '4M must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
                                     </div>
                                 )}
                             </div>
@@ -5305,11 +5315,12 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                         type="button"
                                         onClick={() => handleSave('publish', { stayOpen: true })}
                                         disabled={saving || uploadingEventMedia || reviewIssues.errors.length > 0}
-                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : (form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
+                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : needs4MReview ? 'Submit for 4M review' : (form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"
                                     >
                                         {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                                        {saving ? 'Saving...' : form.sanction_requested ? 'Submit for approval' : isEditing ? 'Update event' : 'Publish event'}
+                                        {saving ? 'Saving...' : needs4MReview ? (underReview ? 'Update submission' : 'Submit for 4M review')
+                                            : form.sanction_requested ? 'Submit for approval' : isEditing ? 'Update event' : 'Publish event'}
                                     </button>
                                 </>
                             )}

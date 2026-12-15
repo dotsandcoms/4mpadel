@@ -1,15 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 
-export function quickRankingFields(selection, editing) {
-    // Absence means the admin did not touch ranking, including on older events.
-    if (!selection) return { event: editing ? {} : { sapa_status: 'None' }, division: {} };
-    return {
-        event: { sapa_status: selection.name, points: selection.points ?? null },
-        division: { ranking_tier_id: selection.tierId ?? null, ranking_category: selection.category ?? null },
-    };
-}
-
 export default function QuickEventSapa({ event, selection, onChange, labelClass, inputClass, fieldProps }) {
     const [rules, setRules] = useState(null);
     const [failed, setFailed] = useState(false);

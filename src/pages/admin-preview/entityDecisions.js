@@ -1,10 +1,11 @@
+import { requires4MReview } from '../../utils/organiserApproval.js';
 import { readAll } from './playersData.js';
 import { entityEqual, verifyEntityAccess } from './organisationFederationData.js';
 
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible';
 const sanctionIdField = 'event_id_text:id::text';
-const sanctionFields = `${eventFields},event_status,cancelled_at,${sanctionIdField}`;
+const sanctionFields = `${eventFields},sapa_status,event_status,cancelled_at,${sanctionIdField}`;
 const amendmentFields = [
   'event_name','slug','organiser_name','organiser_logo_url','organiser_badge_text','city','venue','venues','address',
   'start_date','end_date','start_time','end_time','sapa_status','tournament_tag','description','points','points_breakdown',
@@ -135,6 +136,7 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     if (sanctionEventId(data) !== exactTarget) throw new Error('The event approval response does not match the selected event.');
     if (sanctionCancelled(data)) throw new Error('This event was cancelled.');
     return {action,name:data.event_name,row:{...data,id:targetId},scope,viaHost,decisionField,
+      federationOnly: federation && !!data.organisation_id && requires4MReview(data.sapa_status),
       approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
   }
 
@@ -196,10 +198,13 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
       : {status,rejection_notes:normalizedNotes};
     predicates = [...predicates,'contact_email','created_by'];
   } else if (action === 'sanction') {
-    patch = {sanction_status:status,...(federation ? {federation_sanction_status:status} : {}),
-      ...(approved ? {is_visible:true} : {rejection_notes:normalizedNotes,...(!federation?{is_visible:false}:{})})};
+    // A federation decision cannot substitute for 4M publication approval.
+    patch = fresh.federationOnly
+      ? { federation_sanction_status: status, ...(!approved && { rejection_notes: normalizedNotes }) }
+      : {sanction_status:status,...(federation ? {federation_sanction_status:status} : {}),
+          ...(approved ? {is_visible:true} : {rejection_notes:normalizedNotes,...(!federation?{is_visible:false}:{})})};
     predicates = [...new Set([...predicates, 'sanction_status', 'federation_id', 'federation_sanction_status',
-      'event_status', 'cancelled_at', 'is_visible'])];
+      'event_status', 'cancelled_at', 'is_visible', 'sapa_status'])];
   } else {
     patch = approved ? {...fresh.patch,pending_changes:null,pending_changes_status:null,pending_changes_notes:null,pending_changes_submitted_at:null}
       : {pending_changes_status:'rejected',pending_changes_notes:normalizedNotes};
@@ -238,6 +243,10 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
     }
   }
   ensureCurrent(context);
+  if (fresh.federationOnly && approved) {
+    // The event_sanctioned email announces publication. Send it only after 4M approves.
+    return {message:'Federation approval saved. 4M publication approval is separate.',targetId:row.id,action,status};
+  }
   let delivery;
   if (action === 'application') {
     delivery = await notifyEntityDecision(client,row.contact_email,approved?'org_approved':'org_rejected',{orgName:row.name,notes:normalizedNotes});

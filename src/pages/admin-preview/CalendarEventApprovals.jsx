@@ -110,10 +110,11 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
       <section className="ap-section cw-panel" aria-label="Events waiting for approval">
         <h2>{data.count} {data.count === 1 ? 'event' : 'events'} waiting for approval</h2>
         {data.rows.length > 0 ? <div className="pp-table-wrap"><table className="pp-table cw-table">
-          <thead><tr><th scope="col">Event</th><th scope="col">Host</th><th scope="col">Federation</th><th scope="col">Action</th></tr></thead>
+          <thead><tr><th scope="col">Event</th><th scope="col">Host</th><th scope="col">SAPA tier</th><th scope="col">Federation</th><th scope="col">Action</th></tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.id}>
             <th scope="row"><strong>{row.event_name}</strong><small>{eventDate(row)}</small></th>
             <td>{row.organisations?.name || 'Organisation name unavailable'}</td>
+            <td>{row.sapa_status || 'None'}</td>
             <td>{federationLabels[row.federation_sanction_status] || 'Not recorded'}</td>
             <td><button type="button" className="ap-secondary" aria-label={`Review approval for ${row.event_name}`}
               onClick={() => onChooseEvent(row.id)}>Review approval</button></td>

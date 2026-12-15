@@ -1,8 +1,8 @@
 /**
  * Public event visibility — sanction filtering.
  *
- * Org-created events enter the calendar with sanction_status = 'pending'
- * and must never appear on public surfaces until a 4M admin approves them.
+ * Higher-tier organiser events stay private in draft or pending review.
+ * Unranked, Bronze and Silver events can be approved automatically.
  * Legacy/admin-created events have sanction_status = 'approved' (column
  * default); null is tolerated defensively for pre-migration rows.
  *
