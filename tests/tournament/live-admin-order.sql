@@ -52,7 +52,7 @@ create function public.player_license_eligibility(bigint,bigint) returns jsonb l
 -- Load the actor enrichment migration after the legacy Tournament Manager.
 \ir ../../supabase/migrations/20260916140000_tournament_activity_actors.sql
 
--- Apply only the snapshot substitutions from 20261015093222_annual_player_licenses.sql.
+-- Apply the snapshot substitutions from 20261015093222_annual_player_licenses.sql.
 do $licence_snapshot$
 declare definition text;
 begin
@@ -169,6 +169,27 @@ reset role;
 \ir composed-tournament-prerequisites.sql
 \ir composed-checkout-prerequisites.sql
 \endif
+do $predecessors$
+declare definition text;
+begin
+  -- These are the deployed annual licence migration's changes to old RPCs.
+  definition := pg_get_functiondef('public.tm_confirm(bigint,uuid,text,jsonb,integer)'::regprocedure);
+  definition := replace(definition,'lower(p.license_type)=''full''','public.has_full_license(p.id,(select extract(year from start_date)::integer from public.calendar where id=p_event))');
+  definition := replace(definition,'t.event_id=p_event','t.event_id=p_event and t.revoked_at is null');
+  execute definition;
+  definition := pg_get_functiondef('public.tm_player_fingerprint(uuid)'::regprocedure);
+  definition := replace(definition,'p.id,p.email,p.license_type','p.id,p.email,(select jsonb_agg(jsonb_build_array(a.season_year,a.revoked_at) order by a.season_year) from public.annual_licenses a where a.player_id=p.id)');
+  definition := replace(definition,'WHERE t.player_id=p.id','WHERE t.player_id=p.id and t.revoked_at is null');
+  execute definition;
+end;
+$predecessors$;
+do $$ begin
+  assert (select md5(regexp_replace(prosrc,'[[:space:]]+','','g'))='6ea986adfb6f8ab44044d5699360338c'
+    from pg_proc where oid='public.tm_confirm(bigint,uuid,text,jsonb,integer)'::regprocedure), 'confirm differs from production';
+  assert (select md5(regexp_replace(prosrc,'[[:space:]]+','','g'))='176f4a1abe7b7a668ca6dda650fd6d9c'
+    from pg_proc where oid='public.tm_player_fingerprint(uuid)'::regprocedure), 'player fingerprint differs from production';
+end $$;
+
 create table test_fixture.baseline(actor integer primary key,snapshot jsonb not null);
 grant select,insert on test_fixture.baseline to authenticated;
 set role authenticated;
@@ -263,6 +284,11 @@ create temp table live_order_before as select pg_temp.live_order_existing_record
 \i :tournament_live_release_order
 
 do $$ begin
+  assert (select strpos(prosrc,'public.has_full_license(p.id,')>0 and strpos(prosrc,'t.revoked_at is null')>0
+    and strpos(prosrc,'private.tm_division_licence_optional(p_division)')>0
+    and strpos(prosrc,'private.tm_platform_native_seeding_scope(')>0
+    from pg_proc where oid='public.tm_confirm(bigint,uuid,text,jsonb,integer)'::regprocedure),
+    'The installed seeding routine must retain annual, temporary and division licence checks';
   assert (select evidence=pg_temp.live_order_existing_records() from live_order_before),
     'Installing the fixed-pair wave changed existing tournament or finance records';
   assert (select sheet=public.get_event_points_sheet(940032) from baseline_points);

@@ -94,7 +94,9 @@ begin
     if exists (
         select from (values
             ('private.tm_fixed_native_sapa_review(bigint,uuid,text,integer,uuid)'::regprocedure,'b8c5c71ea21f2c581327557a7d5ec6e7'),
-            ('public.tm_confirm(bigint,uuid,text,jsonb,integer)'::regprocedure,'0ae46f714c5674374b5838fbd296d4fe'),
+            -- Live has annual and revoked temporary licence checks (20261015093222)
+            -- plus the per-division switch installed by 20261209064613 above.
+            ('public.tm_confirm(bigint,uuid,text,jsonb,integer)'::regprocedure,'dfeaba47a4ff45bc649af72b5ef95159'),
             ('public.tm_save_draw(bigint,uuid,integer,jsonb)'::regprocedure,'94a0cf4801f1c53c201ffe370e0d8397'),
             ('public.tm_publish_draw(bigint,uuid,timestamptz)'::regprocedure,'87439086cf6fd14e455e931b6d8f146b')
         ) expected(routine,body_hash)

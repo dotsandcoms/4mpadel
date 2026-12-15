@@ -39,6 +39,10 @@ with migrations(version, area, routine, body_anchor) as (values
   left join pg_catalog.pg_proc p on p.oid=to_regprocedure(m.routine)
 ), baseline_routines(signature, accepted_digests, volatility, security_definer, search_config) as (values
   ('private.permission_actor_active()',array['3d0fe2fa06ecc85a959445087727ac54'],'s',true,'search_path=""'),
+  ('public.tm_confirm(bigint,uuid,text,jsonb,integer)',array['6ea986adfb6f8ab44044d5699360338c'],'v',true,'search_path=public'),
+  ('public.tm_player_fingerprint(uuid)',array['176f4a1abe7b7a668ca6dda650fd6d9c'],'s',true,'search_path=public'),
+  ('public.tm_save_draw(bigint,uuid,integer,jsonb)',array['94a0cf4801f1c53c201ffe370e0d8397'],'v',true,'search_path=public'),
+  ('public.tm_publish_draw(bigint,uuid,timestamptz)',array['87439086cf6fd14e455e931b6d8f146b'],'v',true,'search_path=public'),
   ('public.tm_snapshot(bigint)',array['04ace81c76843843ee7a94422214dd42'],'s',true,'search_path=public'),
   ('public.get_event_points_sheet(bigint)',array['f08f4bb0422af2ef52ae3957f6feb3dc','e86e44841dc4e94739205b321acceba3'],'s',true,'search_path=""'),
   ('public.tm_record_result(bigint,uuid,timestamptz,jsonb)',array['cbd2a6b430b7dbbc68eb0c7238aef2f9'],'v',true,'search_path=public'),
