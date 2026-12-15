@@ -67,7 +67,7 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout, isOpen, onClose, isDe
                                 exit={{ opacity: 0, width: 0 }}
                                 className="text-xl font-bold text-white whitespace-nowrap"
                             >
-                                South Africa
+                                Legacy Admin
                             </Motion.span>
                         )}
                     </div>
@@ -154,6 +154,14 @@ const AdminSidebar = ({ activeTab, setActiveTab, onLogout, isOpen, onClose, isDe
                             )}
                         </div>
                     )}
+                    <a
+                        href="/admin"
+                        aria-label="Open new Admin"
+                        className={`w-full flex items-center ${isDesktopCollapsed ? 'justify-center px-0' : 'gap-3 px-4'} py-3 text-white hover:bg-white/10 rounded-xl transition-colors font-medium`}
+                    >
+                        <LayoutDashboard size={20} className="shrink-0" />
+                        {!isDesktopCollapsed && <span className="truncate">Open new Admin</span>}
+                    </a>
                     <a
                         href="/"
                         target="_blank"
