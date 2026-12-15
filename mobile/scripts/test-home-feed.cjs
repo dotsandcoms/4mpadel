@@ -40,6 +40,23 @@ const { resultHighlight, resultHighlights, resultPortraits, resultHighlightKey }
 const { createHomePortraitCache } = load('src/lib/home-pro-portraits.ts');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
+test('On now excludes cancelled events and keeps events with no recorded status', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const mod = { exports: {} }, requests = [];
+  const supabase = createClient('https://example.test', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async url => { requests.push(new URL(url)); return Response.json([]); } },
+  });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: mod, exports: mod.exports, require: id => id === '@/lib/supabase' ? { supabase } : {} });
+
+  await mod.exports.fetchHappeningNow(true);
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].pathname, '/rest/v1/calendar');
+  assert.ok(requests[0].searchParams.getAll('or').includes('(event_status.is.null,event_status.not.in.(cancelled,canceled))'));
+});
+
 test('Premier Padel news uses official photos and renders published story blocks as native text', () => {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/premier-news.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
@@ -148,6 +165,7 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
+    '@/components/home-sky': { HomeSky: 'HomeSky', HomeSun: 'HomeSun', useHomeSkyAnimation: () => ({}) },
     '@/components/guided-tour': { useGuidedTour: () => null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
     '@/lib/profile-completion': load('src/lib/profile-completion.ts'),
     '@/lib/home': { profileGaps: () => [] },

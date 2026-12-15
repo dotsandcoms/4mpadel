@@ -3,7 +3,7 @@ import { useMessagingInbox } from '@/components/messaging/messaging-provider';
 import { useNotificationUnread } from '@/hooks/use-notification-unread';
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useEffect } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -30,9 +30,10 @@ type Props = {
   onNotifications: () => void;
   followers?: { playerId: string; onPress: () => void };
   transparent?: boolean;
+  decoration?: ReactNode;
 };
 
-export function HomeHeader({ onSearch, onNotifications, followers, transparent }: Props) {
+export function HomeHeader({ onSearch, onNotifications, followers, transparent, decoration }: Props) {
   const drawer = useDrawerOptional();
   const help = useHelpInbox();
   const { owner } = useMessagingInbox();
@@ -55,6 +56,8 @@ export function HomeHeader({ onSearch, onNotifications, followers, transparent }
           accessibilityLabel="4M Padel"
         />
       </View>
+
+      {decoration}
 
       <View className="flex-row items-center">
         <TourTarget id="header.notifications" onActivate={onNotifications}>
