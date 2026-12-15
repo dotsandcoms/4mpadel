@@ -156,7 +156,7 @@ export default function OperationsDashboard({ client, data, userName, scope, can
         return [{ id: row.id, kind, event, registration: row, createdAt: row.created_at,
             title: payment ? 'Review payment issue' : 'Review registration',
             detail: [row.full_name || 'Unnamed player', row.division].filter(Boolean).join(' · '),
-            target: payment ? 'payment' : 'registrations', tone: payment ? 'danger' : 'warning', priority: payment ? 'High' : 'Medium' }];
+            target: canOpen('registrations') ? (payment ? 'payment' : 'registrations') : 'event', tone: payment ? 'danger' : 'warning', priority: payment ? 'High' : 'Medium' }];
     });
     if (draft) issues.push({ id: 'draft-' + draft.id, kind: 'draft', event: draft, createdAt: draft.created_at, title: 'Review unpublished event',
         detail: setupGaps(draft).slice(0, 2).join(' · ') || 'Ready for a publishing review', target: 'event', tone: 'warning', priority: 'Medium' });
@@ -190,7 +190,7 @@ export default function OperationsDashboard({ client, data, userName, scope, can
                             {issues.map(item => <AttentionRow key={item.id} item={item} go={go} />)}
                         </div>}
                         {summary && issues.length === 0 && <div className="ap-empty"><CheckCircle2 size={24} aria-hidden="true" /><p>No issues found in current events.</p></div>}
-                        {summary && (summary.failed > 2 || summary.pending > 2) && <div className="ap-dashboard-message">
+                        {canOpen('registrations') && summary && (summary.failed > 2 || summary.pending > 2) && <div className="ap-dashboard-message">
                             <button className="ap-text-button" type="button" onClick={() => go('registrations')}>View registrations <ArrowRight size={15} aria-hidden="true" /></button>
                         </div>}
                     </section>

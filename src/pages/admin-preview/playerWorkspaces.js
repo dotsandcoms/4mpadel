@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { startTransition, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { SUPER_ADMIN_EMAILS } from '../../hooks/useAdminPermissions';
 import { verifyPlayerAccountAccess, verifySelectedPlayer } from './playerAccountActions.js';
-import { canOpenReviewPage, reviewPages } from './access.js';
+import { canOpenPlayerPage, reviewPages } from './access.js';
 import { workspaceDirectory } from './hostedReviewAccess.js';
 import { readAll } from './playersData.js';
 
@@ -44,7 +44,7 @@ export async function readPlayerWorkspaces(client, player, context, signal) {
   await verifyPlayerAccountAccess(client, context);
   check();
   // Account security is personal to the operator. Super-admin status alone provides no player session.
-  const pages = reviewPages.filter(page => page !== 'security' && canOpenReviewPage(directory, page));
+  const pages = reviewPages.filter(page => canOpenPlayerPage(directory, page));
   if (!pages.length) throw new Error('This player has no organisation, club, federation or Admin workspaces assigned.');
   const first = pages.includes('events') ? 'events' : pages[0];
   return { directory, first };
@@ -54,21 +54,26 @@ export function usePlayerWorkspace(client, userId, operator) {
   const location = useLocation();
   const navigate = useNavigate();
   const [view, setView] = useState(null);
+  const [revision, setRevision] = useState(0);
   const verified = operator?.role === 'super_admin' && userId && userId === view?.userId;
   const returning = verified && location.state?.playerTesting && location.pathname === view.pathname
     && location.search === view.search;
   const current = verified && !returning ? view : null;
   const open = (player, menu) => {
     if (!userId || operator?.role !== 'super_admin' || !location.state?.playerTesting) return;
-    setView({ userId, player: { id:player.id, name:player.name, email:player.email },
+    setRevision(0);
+    setView({ userId, player: { id:player.id, name:player.name, email:player.email, image_url:player.image_url },
       menu, pathname:location.pathname, search:location.search });
     navigate('/admin/' + menu.first, { state:{ openingPlayerWorkspace:true } });
   };
   const leave = (resume = false) => {
     if (!view) return;
-    if (!resume) setView(null);
-    navigate({ pathname:view.pathname, search:view.search }, {
-      replace:true, state:resume ? { playerTesting:true } : { managePlayer:true },
+    // Restore the operator's menu together with their original page.
+    startTransition(() => {
+      if (!resume) setView(null);
+      navigate({ pathname:view.pathname, search:view.search }, {
+        replace:true, state:resume ? { playerTesting:true } : { managePlayer:true },
+      });
     });
   };
   useEffect(() => {
@@ -84,9 +89,9 @@ export function usePlayerWorkspace(client, userId, operator) {
       if (!signal.aborted) setView(previous => previous === view ? { ...view, expired:true } : previous);
     };
     // Entry was just checked by Open Admin. Recheck on navigation or return to this tab.
-    if (!location.state?.openingPlayerWorkspace) refresh();
+    if (revision || !location.state?.openingPlayerWorkspace) refresh();
     window.addEventListener('focus', refresh);
     return () => { controller.abort(); window.removeEventListener('focus', refresh); };
-  }, [client, userId, verified, view, returning, location.pathname, location.state?.openingPlayerWorkspace]);
-  return { current, resume: returning ? view.player : null, open, leave };
+  }, [client, userId, verified, view, returning, revision, location.pathname, location.state?.openingPlayerWorkspace]);
+  return { current, resume: returning ? view.player : null, open, leave, recheck: () => setRevision(value => value + 1) };
 }
