@@ -1,3 +1,4 @@
+import { requires4MReview } from '../../utils/organiserApproval.js';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { supabase } from '../../supabaseClient';
@@ -290,7 +291,7 @@ const FederationManager = ({ permissions }) => {
             const [{ data: events }, { data: amendments }] = await Promise.all([
                 supabase
                     .from('calendar')
-                    .select('id, event_name, start_date, organisation_id, sanction_status, federation_sanction_status, federation_id, slug')
+                    .select('id, event_name, start_date, organisation_id, sapa_status, sanction_status, federation_sanction_status, federation_id, slug')
                     .eq('federation_id', federationId)
                     .eq('federation_sanction_status', 'pending')
                     .order('start_date', { ascending: true }),
@@ -553,10 +554,10 @@ const FederationManager = ({ permissions }) => {
                 .from('calendar')
                 .update({
                     federation_sanction_status: 'approved',
-                    sanction_status: 'approved',
-                    is_visible: true,
+                    ...(!(event.organisation_id && requires4MReview(event.sapa_status)) && { sanction_status: 'approved', is_visible: true }),
                 })
-                .eq('id', event.id);
+                .eq('id', event.id).eq('sapa_status', event.sapa_status).eq('federation_sanction_status', 'pending')
+                .select('id').single();
             if (error) throw error;
             toast.success(`Sanctioned ${event.event_name}`);
             loadFederationScoped(selectedId);
@@ -572,7 +573,7 @@ const FederationManager = ({ permissions }) => {
                 .from('calendar')
                 .update({
                     federation_sanction_status: 'rejected',
-                    sanction_status: 'rejected',
+                    ...(!(event.organisation_id && requires4MReview(event.sapa_status)) && { sanction_status: 'rejected' }),
                     rejection_notes: notes,
                 })
                 .eq('id', event.id);

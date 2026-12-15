@@ -1,3 +1,5 @@
+import OrganiserReviewBanner from './OrganiserReviewBanner.jsx';
+import { pendingHostEvents } from '../../utils/organiserApproval.js';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../supabaseClient';
@@ -1002,6 +1004,7 @@ const OrganisationManager = ({ permissions, canReviewEvents = false, initialView
                     is_visible: true // Make live instantly
                 })
                 .eq('id', event.id).eq('sanction_status', 'pending')
+                .eq('sapa_status', event.sapa_status)
                 .or('federation_sanction_status.is.null,federation_sanction_status.in.(not_requested,approved)')
                 .select('id').maybeSingle();
 
@@ -2081,6 +2084,7 @@ const OrganisationManager = ({ permissions, canReviewEvents = false, initialView
                     {activeSection === 'my-events' && (
                         <div className="bg-white/[0.02] border border-white/10 backdrop-blur-md rounded-2xl p-6 shadow-xl">
                             <h3 className="text-lg font-bold text-white mb-6">Manage your events</h3>
+                                <OrganiserReviewBanner events={pendingHostEvents(orgEvents, currentOrg.id)} />
 
                             {orgEvents.length === 0 ? (
                                 <div className="text-center py-12 text-gray-500 text-sm">
@@ -2199,7 +2203,7 @@ const OrganisationManager = ({ permissions, canReviewEvents = false, initialView
                                                                         )}
                                                                         <button
                                                                             onClick={() => handleStartEditEvent(ev)}
-                                                                            title="Edit this event. Saved changes go live immediately and are recorded in the audit trail."
+                                                                            title="Edit this event. Higher SAPA tiers require 4M approval."
                                                                             className="text-[10px] font-black text-gray-400 hover:text-padel-green uppercase tracking-widest flex items-center gap-1.5 cursor-pointer bg-transparent border-0"
                                                                         >
                                                                             <Edit size={12} /> Edit Event Details

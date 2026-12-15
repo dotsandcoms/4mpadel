@@ -25,6 +25,7 @@ export function selectDashboardEvents(events, today = localToday()) {
     const upcoming = current.filter(event => dayKey(event.start_date) >= today && event.is_visible === true
         && (event.sanction_status == null || event.sanction_status === 'approved'));
     const drafts = active.filter(event => event.is_manual === true && event.is_visible === false
+        && event.sanction_status !== 'pending'
         && (!dayKey(event.start_date) || (dayKey(event.end_date) || dayKey(event.start_date)) >= today))
         .sort(newestFirst);
     return { current, upcoming, drafts };

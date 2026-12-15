@@ -1,3 +1,5 @@
+import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
+import { pendingHostEvents } from '../../utils/organiserApproval.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import PendingTabCount from './PendingTabCount.jsx';
 import { Building2, ChartColumn, MapPin, Table2, UserRoundCheck, Users, ArrowRight, CalendarDays, CheckCircle2, ChevronRight, CreditCard, FileText } from 'lucide-react';
@@ -140,7 +142,7 @@ function DashboardNetwork({ client, userId, scopeId, revision, go, reviewCounts 
 
 const byId = events => new Map(events.map(event => [String(event.id), event]));
 
-export default function OperationsDashboard({ client, data, userName, scope, canReadEvents, canOpen, go, userId, platform, revision, fixture, reviewCounts }) {
+export default function OperationsDashboard({ client, data, userName, scope, hostIds = [], canReadEvents, canOpen, go, userId, platform, revision, fixture, reviewCounts }) {
     const calendar = useMemo(() => selectDashboardEvents(data.events), [data.events]);
     const draft = calendar.drafts[0];
     const readRegistrations = useCallback(signal => fixture ? Promise.resolve(summariseDashboardRegistrations(
@@ -168,6 +170,8 @@ export default function OperationsDashboard({ client, data, userName, scope, can
                 <CalendarDays size={17} aria-hidden="true" /> Event Manager
             </button></div>}
         </header>
+        {canReadEvents && !platform && !data.loading && !data.error && <OrganiserReviewBanner
+            events={pendingHostEvents(data.events, scope.id === 'all' ? hostIds : scope.recordId)} />}
         {navItems.some(([target]) => canOpen(target)) && <nav aria-label="Dashboard shortcuts" className="ap-dashboard-shortcuts">
             {navItems.filter(([target]) => canOpen(target)).map(([target, text]) => <button type="button" className="ap-secondary" key={target} onClick={() => go(target)}>{text}<PendingTabCount count={reviewCounts?.[target]} /></button>)}
         </nav>}

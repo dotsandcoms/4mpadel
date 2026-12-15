@@ -1,0 +1,19 @@
+.organiser-review-banner {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+    margin-block: 12px;
+    border: 1px solid #f2d296;
+    border-radius: 12px;
+    background: #fff7e6;
+    color: #794208;
+    text-align: left;
+    font-size: 14px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+.organiser-review-banner > svg { flex-shrink: 0; margin-top: 1px; }
+.organiser-review-banner span { display: block; }
+.organiser-review-banner strong { font-weight: 750; }
+.organiser-approval-hint { font-size: 13px; line-height: 1.45; margin-top: 6px; }

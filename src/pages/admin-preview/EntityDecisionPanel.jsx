@@ -43,7 +43,8 @@ export default function EntityDecisionPanel({
     const context = { userId, scopeId, signal: controller.signal };
     const request = sanctionTarget
       ? loadEntityDecision(client, kind, entity, 'sanction', sanctionTarget, context).then(item => {
-        if (String(item?.row?.id) !== String(sanctionTarget.id) || item.row.organisation_id !== entity.id) {
+        if (String(item?.row?.id) !== String(sanctionTarget.id) || item.row.organisation_id !== entity.id
+            || item.row.sapa_status !== sanctionTarget.sapa_status) {
           throw new Error('The selected event review could not be verified.');
         }
         if (!controller.signal.aborted) setReview(item);
@@ -126,7 +127,8 @@ export default function EntityDecisionPanel({
       {!sanctionTarget && <h3>{review.name}</h3>}
       {review.action === 'application' && <p>Approve the organisation for public listing and grant the applicant owner access.</p>}
       {review.action === 'sanction' && <p role={review.approvalBlock ? 'status' : undefined}>
-        {review.approvalBlock || 'Approval publishes the sanctioned event.'}
+        {review.federationOnly ? 'This approves federation sanctioning only. 4M reviews publication separately.'
+          : review.approvalBlock || 'Approval publishes the sanctioned event.'}
       </p>}
       {review.action === 'amendment' && <><p>Review the proposed field changes. The current event stays live during review.</p>
         {review.approvalBlock && <p role="status">{review.approvalBlock}</p>}
