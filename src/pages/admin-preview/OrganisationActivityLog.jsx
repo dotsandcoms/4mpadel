@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
+import { ChevronDown, ChevronLeft, ChevronRight, History, RefreshCw } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import { formatAuditDate } from './reviewAuditData.js';
@@ -68,32 +69,51 @@ export default function OrganisationActivityLog({ client, session, scopeId, onCl
         <option value="">All activity</option><option value="organisation">Organisations</option>
         <option value="member">Members</option><option value="event">Events and divisions</option>
       </select></label>
-      <button className="ap-secondary" type="button" onClick={refresh}>Refresh activity</button>
+      <button className="ap-secondary" type="button" disabled={!current} onClick={refresh}>
+        <RefreshCw size={16} aria-hidden="true" /> Refresh activity
+      </button>
     </div>
-    {!current ? <RecordLoading label="Loading organisation activity…" /> : current.error ? <p role="alert">{current.error}</p> :
-      <div className="of-table">
-        {current.rows.length > 0 ? <table>
-          <thead><tr><th scope="col">Time</th><th scope="col">Action</th><th scope="col">Actor</th><th scope="col">Details</th></tr></thead>
-          <tbody>{current.rows.map(row => <Fragment key={row.id}>
-            <tr><td>{formatAuditDate(row.created_at, true)}</td><td id={`organisation-audit-action-${row.id}`}>{humanLabel(row.action)}
-              <small>{[row.event_name, row.division_name].filter(Boolean).join(' · ') || row.name || row.entity_id || row.organization_id}</small></td>
-              <td>{row.actor_email || 'System'}</td><td>
-                <button className="ap-secondary" type="button" aria-expanded={expanded === row.id}
-                  aria-describedby={`organisation-audit-action-${row.id}`}
-                  aria-controls={`organisation-audit-${row.id}`} onClick={() => setExpanded(expanded === row.id ? null : row.id)}>
-                  {expanded === row.id ? 'Hide details' : 'View details'}
-                </button>
+    <div className="of-audit-body" key={requestKey}>
+      {!current ? <RecordLoading label="Loading organisation activity…" detail="The most recent changes appear first." />
+        : current.error ? <div className="of-audit-message" role="alert">
+          <strong>Couldn’t load activity</strong><p>{current.error}</p>
+          <button type="button" className="ap-secondary" onClick={refresh}>Try again</button>
+        </div>
+        : !current.rows.length ? <div className="of-audit-message" role="status">
+          <History size={24} aria-hidden="true" /><strong>No activity on this page</strong>
+          {category && <p>Choose another record type to see more activity.</p>}
+        </div> :
+        <table aria-label="Organisation activity">
+          <thead><tr><th scope="col">Activity</th><th scope="col">Changed by</th><th scope="col">Date and time</th><th scope="col">Details</th></tr></thead>
+          <tbody>{current.rows.map(row => {
+            const open = expanded === row.id;
+            const subject = [row.event_name, row.division_name].filter(Boolean).join(' · ') || row.name || row.entity_id || row.organisation_id;
+            return <Fragment key={row.id}>
+              <tr className="of-audit-entry">
+                <td id={`organisation-audit-action-${row.id}`}><strong>{humanLabel(row.action)}</strong>
+                  {subject && <small>{subject}</small>}</td>
+                <td>{row.actor_email || 'System'}</td>
+                <td><time dateTime={row.created_at}>{formatAuditDate(row.created_at, true)}</time></td>
+                <td><button type="button" aria-expanded={open} aria-describedby={`organisation-audit-action-${row.id}`}
+                  aria-controls={`organisation-audit-${row.id}`} onClick={() => setExpanded(open ? null : row.id)}>
+                  {open ? 'Hide details' : 'View details'} <ChevronDown size={16} aria-hidden="true" />
+                </button></td>
+              </tr>
+              <tr id={`organisation-audit-${row.id}`} hidden={!open}><td colSpan={4}>
+                {open && <ActivityDetails {...{ client, userId, scopeId }} id={row.id} />}
               </td></tr>
-            <tr id={`organisation-audit-${row.id}`} hidden={expanded !== row.id}><td colSpan={4}>
-              {expanded === row.id && <ActivityDetails {...{ client, userId, scopeId }} id={row.id} />}
-            </td></tr>
-          </Fragment>)}</tbody>
-        </table> : <p>No organisation activity on this page.</p>}
-      </div>}
-    <nav className="of-audit-controls" aria-label="Organisation activity pages">
-      <button className="ap-secondary" type="button" disabled={page === 1 || !current} onClick={() => changePage(page - 1)}>Newer</button>
+            </Fragment>;
+          })}</tbody>
+        </table>}
+    </div>
+    {(page > 1 || current?.hasMore) && <nav className="of-audit-controls" aria-label="Organisation activity pages">
+      <button className="ap-secondary" type="button" disabled={page === 1 || !current} onClick={() => changePage(page - 1)}>
+        <ChevronLeft size={16} aria-hidden="true" /> Newer
+      </button>
       <span role="status">Page {page}</span>
-      <button className="ap-secondary" type="button" disabled={!current?.hasMore} onClick={() => changePage(page + 1)}>Older</button>
-    </nav>
+      <button className="ap-secondary" type="button" disabled={!current?.hasMore} onClick={() => changePage(page + 1)}>
+        Older <ChevronRight size={16} aria-hidden="true" />
+      </button>
+    </nav>}
   </Dialog>;
 }

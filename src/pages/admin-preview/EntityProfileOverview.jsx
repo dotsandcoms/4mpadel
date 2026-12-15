@@ -1,6 +1,8 @@
-import { Building2, Globe2, Mail, Phone, ShieldCheck, X } from 'lucide-react';
+import { useState } from 'react';
+import { Building2, ChevronDown, Globe2, Mail, Phone, ShieldCheck, X } from 'lucide-react';
 
-const labelStatus = value => !value ? 'Status pending' : value[0].toUpperCase() + value.slice(1).replace(/_/g, ' ');
+const eventDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
+const labelStatus = value => value[0].toUpperCase() + value.slice(1).replace(/_/g, ' ');
 const statusTone = value => ['approved', 'published'].includes(value) ? 'positive'
     : value === 'rejected' ? 'danger' : ['pending', 'draft'].includes(value) ? 'warning' : 'neutral';
 
@@ -14,20 +16,67 @@ export function EntityProfileHeader({ kind, row, creating, busy, onClose, media 
         <Icon size={24} /></span>
         <div className="of-profile-heading">
             <p>{federation ? 'Federation' : 'Organisation'} profile</p>
-            <h2 id="of-profile-title">{creating ? 'Create federation' : row.name}</h2>
-            {!creating && <div className="of-profile-badges" aria-label="Profile status">
-                <span className={`ap-status ap-status--${statusTone(row.status)}`}>{labelStatus(row.status)}</span>
-                {federation && row.verified && <span className="ap-status ap-status--positive"><ShieldCheck size={13} aria-hidden="true" /> Verified</span>}
-            </div>}
+            <div className="of-profile-title-line">
+                <h2 id="of-profile-title">{creating ? 'Create federation' : row.name}</h2>
+                {!creating && <ProfileStatus value={row.status} />}
+                {!creating && federation && row.verified && <span className="ap-status ap-status--positive"><ShieldCheck size={13} aria-hidden="true" /> Verified</span>}
+            </div>
         </div>
         <button type="button" className="of-profile-close" disabled={busy} onClick={onClose} aria-label="Close profile"><X size={21} aria-hidden="true" /></button>
     </header>;
 }
 
+export function ProfileStatus({ value, fallback = 'Status pending' }) {
+    return <span className={`ap-status ap-status--${statusTone(value)}`}>{value ? labelStatus(value) : fallback}</span>;
+}
+
+export function ProfileSummary({ icon: Icon, children, count, pending = false }) {
+    return <summary>
+        <Icon size={18} aria-hidden="true" />
+        <span>{children}</span>
+        {count != null && <span className={`of-profile-count${pending ? ' is-pending' : ''}`}>{count}</span>}
+        <ChevronDown size={17} aria-hidden="true" />
+    </summary>;
+}
+
+export function LinkedRecords({ events, organisations }) {
+    const [showAll, setShowAll] = useState(false);
+    const previewSize = 3;
+    return <>
+        {organisations && <section className="of-linked-group">
+            <h4>Organisations ({organisations.length})</h4>
+            <ul>{organisations.map(item => <li key={item.id}>
+                <strong>{item.name}</strong><ProfileStatus value={item.status} fallback="Status not recorded" />
+            </li>)}</ul>
+        </section>}
+        <section className="of-linked-group" aria-label="Linked events">
+            {!events.length ? <p>No events linked yet.</p> : <>
+                <div className="of-event-columns" aria-hidden="true"><span>Event</span><span>Start date</span><span>Sanction status</span></div>
+                <ul>{(showAll ? events : events.slice(0, previewSize)).map(item => {
+                    const date = item.start_date && new Date(item.start_date);
+                    return <li className="of-event-row" key={item.id}>
+                        <strong>{item.event_name || `Event #${item.id}`}</strong>
+                        {date && Number.isFinite(date.getTime()) ? <time dateTime={item.start_date}>{eventDate.format(date)}</time>
+                            : <span>Date not recorded</span>}
+                        <div className="of-event-status">
+                            <span className="ap-visually-hidden">Sanction status</span>
+                            <ProfileStatus value={item.federation_sanction_status || item.sanction_status} fallback="Status not recorded" />
+                            {item.pending_changes_status === 'pending' && <span className="ap-status ap-status--warning">Amendment pending</span>}
+                        </div>
+                    </li>;
+                })}</ul>
+                {events.length > previewSize && <button type="button" className="of-event-more" aria-expanded={showAll}
+                    onClick={() => setShowAll(!showAll)}>{showAll ? 'Show fewer events' : `Show all ${events.length} events`}
+                    <ChevronDown size={15} aria-hidden="true" /></button>}
+            </>}
+        </section>
+    </>;
+}
+
 function Facts({ title, facts }) {
     const visible = facts.filter(([, value]) => value != null && value !== '');
     return <section className="of-profile-facts" aria-label={title}>
-        <h4>{title}</h4>
+        <h3>{title}</h3>
         {visible.length ? <dl>{visible.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
             : <p>No details recorded.</p>}
     </section>;
@@ -43,10 +92,8 @@ export default function EntityProfileOverview({ kind, row, media, actions, readO
     const website = media(row.website_url);
     const phone = row.contact_phone?.replace(/[^+\d]/g, '');
     const whatsapp = row.whatsapp_number?.replace(/\D/g, '');
-    return <section className="of-profile-overview" aria-labelledby="of-overview-title">
-        <div className="of-profile-section-heading"><h3 id="of-overview-title">Overview</h3>
-            {readOnly && <span className="ap-status ap-status--neutral">Read-only profile</span>}
-        </div>
+    return <section className="of-profile-overview" aria-label="Overview">
+        {readOnly && <span className="ap-status ap-status--neutral">Read-only profile</span>}
         {actions}
         {row.about?.trim() && <p className="of-profile-about">{row.about}</p>}
         <div className="of-profile-fact-grid">

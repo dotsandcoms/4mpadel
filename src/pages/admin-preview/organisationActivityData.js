@@ -6,7 +6,7 @@ const categories = {
   member: ['member'],
   event: ['event', 'division'],
 };
-const summaryFields = 'id,actor_email,action,entity_type,entity_id,organization_id,created_at,details->>event_name,details->>name,details->>division_name';
+const summaryFields = 'id,actor_email,action,entity_type,entity_id,created_at,details->>event_name,details->>name,details->>division_name';
 
 async function requireAuditAccess(client, context) {
   context.signal?.throwIfAborted();
@@ -21,12 +21,19 @@ export async function loadOrganisationActivity(client, context, category, page) 
   }
   await requireAuditAccess(client, context);
   const start = (page - 1) * organisationActivityPageSize;
-  let query = client.from('org_audit_log').select(summaryFields);
-  if (category) query = query.in('entity_type', categories[category]);
-  query = query.order('created_at', { ascending: false }).order('id', { ascending: false })
-    .range(start, start + organisationActivityPageSize);
-  if (context.signal) query = query.abortSignal(context.signal);
-  const { data, error } = await query;
+  const readPage = organisationColumn => {
+    let query = client.from('org_audit_log').select(`${summaryFields},${organisationColumn}`);
+    if (category) query = query.in('entity_type', categories[category]);
+    query = query.order('created_at', { ascending: false }).order('id', { ascending: false })
+      .range(start, start + organisationActivityPageSize);
+    return context.signal ? query.abortSignal(context.signal) : query;
+  };
+  let { data, error } = await readPage('organisation_id');
+  // The original July migration used US spelling. Keep the same result shape on those databases.
+  if (error?.code === '42703' && /\borg_audit_log\.organisation_id\b/.test(error.message)) {
+    context.signal?.throwIfAborted();
+    ({ data, error } = await readPage('organisation_id:organization_id'));
+  }
   if (error) throw error;
   await requireAuditAccess(client, context);
   const rows = data || [];
