@@ -30,24 +30,32 @@ export function registrationPaymentState(row, payment, refunds = []) {
   return 'pending';
 }
 
-export function filterRegistrationWorkspace(rows, { query, quick, payment, licence, division, sort }, divisions, ledger) {
+export function registrationWorkspaceView(rows, { query, quick, payment, licence, division, sort }, divisions, ledger) {
   const needle = String(query || '').trim().toLowerCase();
   const displayDivision = row => registrationDivisionLabel(row, divisions);
   const byName = (a, b) => registrationName(a).localeCompare(registrationName(b));
-  return rows.filter(row => {
+  const counts = { 'All states': 0, 'Needs review': 0, 'Payment issues': 0, Paid: 0 };
+  const visible = rows.filter(row => {
     const state = registrationPaymentState(row, ledger.payments.get(String(row.id)), ledger.refunds.get(String(row.id)));
     const withdrawn = registrationIsWithdrawn(row);
     if (needle && ![registrationName(row), row.email, row.partner_name, row.partner_email, displayDivision(row), row.id].some(value => String(value || '').toLowerCase().includes(needle))) return false;
-    if (quick === 'Needs review' && !String(row.status).includes('review')) return false;
-    if (quick === 'Payment issues' && (withdrawn || !['failed', 'pending'].includes(state))) return false;
-    if (quick === 'Paid' && (withdrawn || !['paid', 'manual'].includes(state))) return false;
     if (payment === 'withdrawn' ? !withdrawn : payment && payment !== state && !(payment === 'paid' && state === 'manual')) return false;
-    return (!licence || (row._licenseCategory || 'unknown') === licence) && (!division || displayDivision(row) === division);
+    if ((licence && (row._licenseCategory || 'unknown') !== licence) || (division && displayDivision(row) !== division)) return false;
+    // Compute each tab's actual result size before applying the active tab.
+    const matches = {
+      'All states': true,
+      'Needs review': String(row.status).includes('review'),
+      'Payment issues': !withdrawn && ['failed', 'pending'].includes(state),
+      Paid: !withdrawn && ['paid', 'manual'].includes(state),
+    };
+    for (const key of Object.keys(counts)) if (matches[key]) counts[key]++;
+    return matches[quick] ?? true;
   }).sort((a, b) => {
     if (sort === 'recent') return String(b.created_at || '').localeCompare(String(a.created_at || '')) || byName(a, b);
     if (sort === 'name') return byName(a, b);
     return displayDivision(a).localeCompare(displayDivision(b)) || byName(a, b);
   });
+  return { visible, counts };
 }
 
 export function indexRegistrationLedger(rows, payments, refunds) {

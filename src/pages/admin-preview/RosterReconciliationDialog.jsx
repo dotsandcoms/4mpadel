@@ -1,3 +1,4 @@
+import PendingTabCount from './PendingTabCount.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronDown, RefreshCw } from 'lucide-react';
@@ -129,7 +130,7 @@ export default function RosterReconciliationDialog({ client, event, session, sco
           </div>)}
         </dl>
         <nav className="pp-tabs rr-filters" aria-label="Roster comparison filter">
-          <button type="button" aria-current={selected === 'review' ? 'page' : undefined} onClick={() => setFilter('review')}>Needs review</button>
+          <button type="button" aria-current={selected === 'review' ? 'page' : undefined} onClick={() => setFilter('review')}>Needs review <PendingTabCount count={report.summary.needsReview} description="" /></button>
           <button type="button" aria-current={selected === 'all' ? 'page' : undefined} onClick={() => setFilter('all')}>All entries</button>
         </nav>
         {divisions.length ? divisions.map((division, index) => <DivisionComparison key={`${selected}:${division.classId}`}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CalendarDays, CheckCircle2, ChevronRight, CreditCard, FileText } from 'lucide-react';
+import PendingTabCount from './PendingTabCount.jsx';
+import { Building2, ChartColumn, MapPin, Table2, UserRoundCheck, Users, ArrowRight, CalendarDays, CheckCircle2, ChevronRight, CreditCard, FileText } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { setupGaps } from './calendarData.js';
 import { directoryLicense } from './playersData.js';
@@ -7,11 +8,18 @@ import { readDashboardNetwork, readDashboardPlayerTrend, readDashboardRegistrati
 
 const dates = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
 const months = new Intl.DateTimeFormat('en-ZA', { month: 'long', year: 'numeric', timeZone: 'Africa/Johannesburg' });
+const shortMonths = new Intl.DateTimeFormat('en-ZA', { month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
+const monthNames = new Intl.DateTimeFormat('en-ZA', { month: 'short', timeZone: 'Africa/Johannesburg' });
 const numbers = new Intl.NumberFormat('en-ZA');
 const count = value => value == null ? '—' : numbers.format(value);
 const date = value => value && Number.isFinite(Date.parse(value)) ? dates.format(new Date(value)) : 'Date unavailable';
 const navItems = [['calendar', 'Calendar'], ['players', 'Players'], ['blog', 'Blog'], ['settings', 'Settings']];
-const directoryItems = [['players', 'Players'], ['clubs', 'Clubs'], ['organisations', 'Organisations'], ['coaches', 'Coach applications']];
+const directoryItems = [
+    ['players', 'Players', <Users size={18} />],
+    ['clubs', 'Clubs', <MapPin size={18} />],
+    ['organisations', 'Organisations', <Building2 size={18} />],
+    ['coaches', 'Coach applications', <UserRoundCheck size={18} />],
+];
 
 function useDashboardRead(load) {
     const [attempt, retry] = useState(0);
@@ -50,22 +58,44 @@ function AttentionRow({ item, go }) {
 }
 
 function PlayerTrend({ client, userId, scopeId, revision }) {
-    const [open, setOpen] = useState(false);
+    const [table, setTable] = useState(false);
     const load = useCallback(signal => readDashboardPlayerTrend(client, userId, scopeId, signal), [client, userId, scopeId, revision]);
-    const { value, failed, retry } = useDashboardRead(open ? load : null);
-    return <details className="ap-dashboard-trend" onToggle={event => setOpen(event.currentTarget.open)}>
-        <summary>Player registrations over seven months</summary>
-        {open && (failed ? <DashboardError retry={retry}>Player registration history could not load.</DashboardError>
-            : !value ? <p className="ap-dashboard-message" role="status">Loading player registration history…</p>
-                : <table><thead><tr><th scope="col">Month</th><th scope="col">Registered players</th></tr></thead>
+    const { value, failed, retry } = useDashboardRead(load);
+    const ready = value?.length === 7 && value.every(month => Number.isSafeInteger(month.total) && month.total >= 0);
+    const highest = ready ? Math.max(1, ...value.map(month => month.total)) : 1;
+    const change = ready ? value.at(-1).total - value.at(-2).total : 0;
+    const monthLabel = (month, format = months) => format.format(new Date(month.date + 'T12:00:00Z'));
+    return <section className="ap-dashboard-trend" aria-labelledby="dashboard-trend-title">
+        <header>
+            <h3 id="dashboard-trend-title">Player registrations</h3>
+            {ready && <div className="ap-trend-views" role="group" aria-label="Registration history view">
+                <button type="button" aria-label="Chart" title="Chart" aria-pressed={!table} onClick={() => setTable(false)}><ChartColumn size={16} /></button>
+                <button type="button" aria-label="Table" title="Table" aria-pressed={table} onClick={() => setTable(true)}><Table2 size={16} /></button>
+            </div>}
+        </header>
+        {failed || (value && !ready) ? <DashboardError retry={retry}>Player registration history could not load.</DashboardError>
+            : !ready ? <p className="ap-dashboard-message" role="status">Loading player registration history…</p>
+            : <>
+                <div className="ap-trend-caption">
+                    <span>Total players · {monthLabel(value[0], shortMonths)} – {monthLabel(value.at(-1), shortMonths)}</span>
+                    <strong data-negative={change < 0}>{change > 0 ? '+' : ''}{count(change)} this month</strong>
+                </div>
+                {table ? <table><thead><tr><th scope="col">Month</th><th scope="col">Total players</th></tr></thead>
                     <tbody>{value.map(month => <tr key={month.date}>
-                        <th scope="row">{months.format(new Date(month.date + 'T12:00:00Z'))}</th>
+                        <th scope="row">{monthLabel(month)}</th>
                         <td>{count(month.total)}</td>
-                    </tr>)}</tbody></table>)}
-    </details>;
+                    </tr>)}</tbody></table>
+                : <ol className="ap-trend-bars" aria-label="Registered players over seven months">
+                    {value.map(month => <li key={month.date} aria-label={monthLabel(month) + ', ' + count(month.total) + ' players'}>
+                        <div style={{ height: (month.total / highest * 100) + '%' }}><b>{count(month.total)}</b></div>
+                        <time dateTime={month.date.slice(0, 7)}>{monthLabel(month, monthNames)}</time>
+                    </li>)}
+                </ol>}
+            </>}
+    </section>;
 }
 
-function DashboardNetwork({ client, userId, scopeId, revision, go }) {
+function DashboardNetwork({ client, userId, scopeId, revision, go, reviewCounts }) {
     const load = useCallback(signal => readDashboardNetwork(client, userId, scopeId, signal), [client, userId, scopeId, revision]);
     const { value, failed, retry } = useDashboardRead(load);
     return <section aria-labelledby="dashboard-network-title" className="ap-section ap-dashboard-network">
@@ -73,26 +103,32 @@ function DashboardNetwork({ client, userId, scopeId, revision, go }) {
         {failed ? <DashboardError retry={retry}>Network totals could not load.</DashboardError>
             : !value ? <p className="ap-dashboard-message" role="status">Loading network totals…</p>
                 : <>
-                    <div className="ap-dashboard-directory">{directoryItems.map(([page, title]) =>
-                        <button className="ap-secondary" type="button" key={page} onClick={() => go(page)}>
-                            <span>{title}<strong>{count(value[page])}</strong>
-                                {page === 'organisations' && <small>{count(value.approvedOrganisations)} approved</small>}
-                                {page === 'coaches' && <small>{count(value.approvedCoaches)} approved</small>}
-                            </span><ArrowRight size={16} aria-hidden="true" />
+                    <div className="ap-dashboard-directory">{directoryItems.map(([page, title, icon]) =>
+                        <button type="button" key={page} data-page={page} onClick={() => go(page)}>
+                            <span className="ap-network-icon" aria-hidden="true">{icon}</span>
+                            <span>{title}</span>
+                            <PendingTabCount count={reviewCounts?.[page]} />
+                            <ArrowRight size={16} aria-hidden="true" />
+                            <strong>{count(value[page])}</strong>
+                            {page === 'organisations' && <small>{count(value.approvedOrganisations)} approved</small>}
+                            {page === 'coaches' && <small>{count(value.approvedCoaches)} approved</small>}
                         </button>)}
                     </div>
                     <div className="ap-dashboard-network-detail">
                         <section aria-labelledby="dashboard-recent-title">
-                            <h3 id="dashboard-recent-title">Recently registered players</h3>
+                            <header><h3 id="dashboard-recent-title">Recently registered players</h3>
+                                <button className="ap-text-button" type="button" onClick={() => go('players')}>View all <ArrowRight size={14} aria-hidden="true" /></button>
+                            </header>
                             {value.recentPlayers.length ? <ul>{value.recentPlayers.map(player => {
                                 const licence = directoryLicense(player);
+                                const name = player.name?.trim() || 'Unnamed player';
                                 return <li key={player.id}>
-                                    <Link to={'/admin/players?view=directory&player=' + encodeURIComponent(player.id)} className="ap-text-button">
-                                        {player.name || 'Unnamed player'}
-                                    </Link><span className="ap-dashboard-player-meta">
-                                        <span className={'ap-status ap-status--' + licence.tone}>{licence.label}</span>
-                                        <time dateTime={player.created_at}>{date(player.created_at)}</time>
-                                    </span>
+                                    <Link to={'/admin/players?view=directory&player=' + encodeURIComponent(player.id)}>
+                                        <span aria-hidden="true">{name.split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase()}</span>
+                                        <b>{name}</b>
+                                    </Link>
+                                    <span className={'ap-status ap-status--' + licence.tone}>{licence.label}</span>
+                                    <time dateTime={player.created_at}>{date(player.created_at)}</time>
                                 </li>;
                             })}</ul> : <p>There are no recent player registrations.</p>}
                         </section>
@@ -104,7 +140,7 @@ function DashboardNetwork({ client, userId, scopeId, revision, go }) {
 
 const byId = events => new Map(events.map(event => [String(event.id), event]));
 
-export default function OperationsDashboard({ client, data, userName, scope, canReadEvents, canOpen, go, userId, platform, revision, fixture }) {
+export default function OperationsDashboard({ client, data, userName, scope, canReadEvents, canOpen, go, userId, platform, revision, fixture, reviewCounts }) {
     const calendar = useMemo(() => selectDashboardEvents(data.events), [data.events]);
     const draft = calendar.drafts[0];
     const readRegistrations = useCallback(signal => fixture ? Promise.resolve(summariseDashboardRegistrations(
@@ -133,7 +169,7 @@ export default function OperationsDashboard({ client, data, userName, scope, can
             </button></div>}
         </header>
         {navItems.some(([target]) => canOpen(target)) && <nav aria-label="Dashboard shortcuts" className="ap-dashboard-shortcuts">
-            {navItems.filter(([target]) => canOpen(target)).map(([target, text]) => <button type="button" className="ap-secondary" key={target} onClick={() => go(target)}>{text}</button>)}
+            {navItems.filter(([target]) => canOpen(target)).map(([target, text]) => <button type="button" className="ap-secondary" key={target} onClick={() => go(target)}>{text}<PendingTabCount count={reviewCounts?.[target]} /></button>)}
         </nav>}
         {canReadEvents && (data.error ? <section className="ap-section"><DashboardError retry={data.reload}>Dashboard events could not load.</DashboardError></section>
             : data.loading ? <section className="ap-section"><p className="ap-dashboard-message" role="status">Loading upcoming events…</p></section>
@@ -169,6 +205,6 @@ export default function OperationsDashboard({ client, data, userName, scope, can
                     </section>
                 </div>
             </>)}
-        {platform && <DashboardNetwork client={client} userId={userId} scopeId={scope.id} revision={revision} go={go} />}
+        {platform && <DashboardNetwork reviewCounts={reviewCounts} client={client} userId={userId} scopeId={scope.id} revision={revision} go={go} />}
     </>;
 }

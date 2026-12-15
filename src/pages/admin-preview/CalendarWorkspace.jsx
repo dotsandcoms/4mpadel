@@ -1,3 +1,4 @@
+import PendingTabCount from './PendingTabCount.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -235,7 +236,7 @@ export default function CalendarWorkspace(props) {
   />;
 }
 
-function CalendarRecordsWorkspace({ session, permissions, scope, scopeId = 'all', client = supabase, canManageEvents = false, DetailsDialog = AdvancedEventDetailsDialog, CreationDialog = CreateEventDialog, QuickCreationDialog = CreateQuickEventDialog, QuickDetailsDialog = QuickEventDetailsDialog }) {
+function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, scope, scopeId = 'all', client = supabase, canManageEvents = false, DetailsDialog = AdvancedEventDetailsDialog, CreationDialog = CreateEventDialog, QuickCreationDialog = CreateQuickEventDialog, QuickDetailsDialog = QuickEventDetailsDialog }) {
   const [params, setParams] = useSearchParams();
   const [storedData, setData] = useState(null), [error, setError] = useState(''), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(true);
   const [overrides, setOverrides] = useState({}), [action, setAction] = useState(null), [notice, setNotice] = useState(''), [exporting, setExporting] = useState(false);
@@ -258,6 +259,10 @@ function CalendarRecordsWorkspace({ session, permissions, scope, scopeId = 'all'
     }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [sessionId, client, refresh, scopeRevision, readAccess]);
+  // Fall back to the unfiltered calendar when the live inbox is unavailable.
+  const approvalCount = canManageRecords && (pendingApprovals ?? data?.events.filter(event =>
+    event.sanction_status === 'pending' && event.organisation_id != null &&
+    event.event_status !== 'cancelled' && event.cancelled_at == null).length);
   const create = params.get('create');
   useEffect(() => {
     if (create !== 'full' && create !== 'quick') return;
@@ -355,7 +360,9 @@ function CalendarRecordsWorkspace({ session, permissions, scope, scopeId = 'all'
     <div className="pp-notice"><LockKeyhole size={16} />{canManageEvents ? 'Create events and edit existing manual events with the live event editor. Saving, publishing and uploads affect live records.' : 'Read-only calendar connection. Actions labelled Preview are local demonstrations and do not save or publish records.'}</div>
     {Object.keys(overrides).length > 0 && <div className="pp-notice">{Object.keys(overrides).length} local demo changes <button className="ap-text-button" onClick={() => { setOverrides({}); setNotice('Demo reset. Original records restored.'); }}>Reset demo</button></div>}
     <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}
-      {canManageRecords && <button type="button" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>Event approvals</button>}
+      {canManageRecords && <button type="button" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>
+        Event approvals<PendingTabCount count={approvalCount} />
+      </button>}
     </nav>
     <div className="pp-load-status"><span role="status">{loading ? 'Reading calendar records…' : `${events.length.toLocaleString()} accessible events`}</span><button className="ap-text-button" disabled={loading} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={14} />Refresh calendar</button></div>
     {canManageRecords && <div className="cw-actions cw-rankedin-actions">

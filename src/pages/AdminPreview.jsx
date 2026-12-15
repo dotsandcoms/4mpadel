@@ -1,3 +1,4 @@
+import { reviewQueue } from './admin-preview/adminReviewData.js';
 import { usePlayerWorkspace } from './admin-preview/playerWorkspaces';
 import { PlayerWorkspaceBanner } from './admin-preview/PlayerAdminControls';
 import SearchableDropdown from "../components/SearchableDropdown";
@@ -1152,7 +1153,8 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
   const hasLicenseBreakdown = uniqueRegistrations.length > 0 && !financeRestricted;
   const stage = managedEventStage(managedEvent);
   const phase = event.event_status === 'cancelled' ? { label: 'Cancelled', tone: 'danger' }
-    : { label: completion.loading ? 'Loading status…' : completion.error ? 'Status unavailable' : stage, tone: stage === 'Completed' ? 'positive' : stage === 'Upcoming' ? 'info' : 'neutral' };
+    : completion.loading || completion.error ? { label: completion.loading ? 'Loading status…' : 'Status unavailable', tone: 'neutral' }
+    : { label: stage, tone: { Completed: 'positive', 'In progress': 'positive', Upcoming: 'info', 'Awaiting completion': 'amber' }[stage] || 'neutral' };
   const tabs = ['Overview', ...(canManageLeague && tab === 'League' ? ['League'] : []),
     ...(showTeamLeague ? ['Team league'] : []), ...(showClubLeague ? ['Club league'] : []),
     'Teams', 'Solo entries', 'Registrations', 'Needs attention', 'Draws', 'Income statement', 'Activity log'];
@@ -1350,18 +1352,35 @@ export function LiveEventCommandCentre({ event, registrations, payments, divisio
       client={client} event={event} session={session} scopeId={scopeId} initialSeason={league.club} onReload={reloadLeague}
       onSaved={club => setLeagueView(value => ({ ...value, mode: 'club', club }))} /> };
 
-  return <><section className="ap-event-demo-header"><div className="ap-event-demo-top"><button className="ap-back-button" onClick={() => go('events')}><ArrowLeft size={16} /> Events</button><div className="ap-event-title"><span>Operate / Events</span><h1>{eventName(event)}</h1><p><CalendarDays size={14} /> {formatDate(event.start_date)} - {formatDate(event.end_date || event.start_date)}<i /><MapPin size={14} /> {event.venue || event.city || 'Venue to confirm'}</p></div><div className="ap-event-demo-actions">{!canManageLeague && operationAccess && !completion.loading && !completion.error && <EventCompletionControl client={client} session={session} scopeId={scopeId} event={managedEvent} onSaved={receipt => setCompletion({ loading: false, value: receipt.completed_at })} onClose={result => { if (result?.refresh) onRefresh?.(); }} />}{canManageLeague ? (tab !== leagueTab && <button className="ap-primary" onClick={() => setTab(leagueTab)}><Users size={16} />{leagueTab === 'Team league' ? 'Manage team league' : leagueTab === 'Club league' ? 'Manage Club League' : 'Manage league'}</button>) : canAddEntry && <button className="ap-primary" onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}{canSyncRankedin && <button className="ap-secondary" onClick={() => setAction({ type: 'sync' })}><RefreshCw size={16} /> Sync</button>}<button className="ap-secondary" onClick={() => setAction({ type: 'export' })}><Download size={16} /> Export</button><button ref={eventOptionsTrigger} className="ap-icon-button" onClick={() => setAction({ type: 'settings' })} aria-label="Event options"><MoreHorizontal size={18} /></button></div></div><div className={clubRound ? "ap-event-demo-meta ap-club-event-meta" : "ap-event-demo-meta"}><Status tone={phase.tone}>{phase.label}</Status>
-    {clubRound ? <>
-      <div className="ap-event-meta-group" role="group" aria-label={clubRosterLabel}>
-        <span>{clubRosterLabel}</span><span><b>{clubEntries.length}</b> {clubEntryLabel}</span><span><b>{clubPlayerCount}</b> {clubPlayerCount === 1 ? 'player' : 'players'}</span>
-      </div>
-      <div className="ap-event-meta-group" role="group" aria-label="Booking finances">
-        <span>Bookings</span><span><b>{finance.totalEntries}</b> total</span><span><b>{finance.paid4M + finance.paidManual}</b> paid</span>
-        <span><b>{formatMoney(finance.netEntryIncome)}</b> net income</span><span><b>{formatMoney(outstanding)}</b> outstanding</span>
-      </div>
-    </> : <><span><b>{finance.totalEntries}</b> entries</span><span><b>{finance.paid4M + finance.paidManual}</b> paid</span>
-      <span><b>{formatMoney(finance.netEntryIncome)}</b> net entry income</span><span><b>{formatMoney(outstanding)}</b> outstanding</span></>}
-  </div><div className="ap-record-tabs" role="tablist" aria-label="Event record sections">{tabs.map((item) => <button key={item} role="tab" aria-selected={tab === item} onClick={() => setTab(item)}>{item}{item === 'Teams' && <span>{teams.length}</span>}{item === 'Solo entries' && <span>{soloEntries.length}</span>}{item === 'Needs attention' && <span>{paymentIssues.length}</span>}</button>)}</div></section><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .14 }}>{sections[tab]}</Motion.div></AnimatePresence><AnimatePresence>{action && action.type !== 'sync' && (!action.divisionId || canAddEntry && tournamentEntryOpen) && <EventDemoModal canExportFinance={canReadEventStatement} action={modalAction} event={event} divisions={divisions} teamSeeding={teamSeeding} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} onMove={canMovePlatformEntries || !canManagePayments && hostMoveOptions(action.team) ? openDivisionMove : undefined}
+  const summaryMetrics = <>
+    <span><b data-tone="entries">{finance.totalEntries}</b> {clubRound ? 'total' : 'entries'}</span>
+    <span><b data-tone="paid">{finance.paid4M + finance.paidManual}</b> paid</span>
+    <span><b data-tone={finance.netEntryIncome < 0 ? 'attention' : 'income'}>{formatMoney(finance.netEntryIncome)}</b> {clubRound ? 'net income' : 'net entry income'}</span>
+    <span><b data-tone={outstanding > 0 ? 'attention' : 'neutral'}>{formatMoney(outstanding)}</b> outstanding</span>
+  </>;
+  const tabCounts = {
+    Teams: { count: teams.length, tone: 'entries' },
+    'Solo entries': { count: soloEntries.length, tone: 'solo' },
+    'Needs attention': { count: paymentIssues.length, tone: 'attention' },
+  };
+  return <><section className="ap-event-demo-header"><div className="ap-event-demo-top"><button className="ap-back-button" onClick={() => go('events')}><ArrowLeft size={16} /> Events</button><div className="ap-event-title"><span>Operate / Events</span><h1>{eventName(event)}</h1><p><CalendarDays size={14} /> {formatDate(event.start_date)} - {formatDate(event.end_date || event.start_date)}<i /><MapPin size={14} /> {event.venue || event.city || 'Venue to confirm'}</p></div><div className="ap-event-demo-actions">{!canManageLeague && operationAccess && !completion.loading && !completion.error && <EventCompletionControl client={client} session={session} scopeId={scopeId} event={managedEvent} onSaved={receipt => setCompletion({ loading: false, value: receipt.completed_at })} onClose={result => { if (result?.refresh) onRefresh?.(); }} />}{canManageLeague ? (tab !== leagueTab && <button className="ap-primary" onClick={() => setTab(leagueTab)}><Users size={16} />{leagueTab === 'Team league' ? 'Manage team league' : leagueTab === 'Club league' ? 'Manage Club League' : 'Manage league'}</button>) : canAddEntry && <button className="ap-primary" onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}{canSyncRankedin && <button className="ap-secondary" onClick={() => setAction({ type: 'sync' })}><RefreshCw size={16} /> Sync</button>}<button className="ap-secondary" onClick={() => setAction({ type: 'export' })}><Download size={16} /> Export</button><button ref={eventOptionsTrigger} className="ap-icon-button" onClick={() => setAction({ type: 'settings' })} aria-label="Event options"><MoreHorizontal size={18} /></button></div></div>
+    <div className={clubRound ? "ap-event-demo-meta ap-club-event-meta" : "ap-event-demo-meta"}>
+      <Status tone={phase.tone}>{phase.label}</Status>
+      {clubRound ? <>
+        <div className="ap-event-meta-group" role="group" aria-label={clubRosterLabel}>
+          <span>{clubRosterLabel}</span><span><b data-tone="entries">{clubEntries.length}</b> {clubEntryLabel}</span><span><b data-tone="entries">{clubPlayerCount}</b> {clubPlayerCount === 1 ? 'player' : 'players'}</span>
+        </div>
+        <div className="ap-event-meta-group" role="group" aria-label="Booking finances">
+          <span>Bookings</span>{summaryMetrics}
+        </div>
+      </> : summaryMetrics}
+    </div>
+    <div className="ap-record-tabs" role="tablist" aria-label="Event record sections">
+      {tabs.map(item => <button key={item} role="tab" aria-selected={tab === item} onClick={() => setTab(item)}>
+        {item}{tabCounts[item] && <span className="ap-tab-count" data-tone={tabCounts[item].count ? tabCounts[item].tone : 'neutral'}>{tabCounts[item].count}</span>}
+      </button>)}
+    </div>
+  </section><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .14 }}>{sections[tab]}</Motion.div></AnimatePresence><AnimatePresence>{action && action.type !== 'sync' && (!action.divisionId || canAddEntry && tournamentEntryOpen) && <EventDemoModal canExportFinance={canReadEventStatement} action={modalAction} event={event} divisions={divisions} teamSeeding={teamSeeding} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} onMove={canMovePlatformEntries || !canManagePayments && hostMoveOptions(action.team) ? openDivisionMove : undefined}
     onMovePlayer={canMovePlayerFromPair ? (player, stayingPlayer) => openDivisionMove([player], stayingPlayer) : undefined} onRemove={canManagePayments ? team => { setAction(null); setRemoveAction(team); } : withdrawalDivisionFor(action.team) ? openHostWithdrawal : undefined}
     removeLabel={canManagePayments ? undefined : action.team?.length === 2 ? 'Withdraw team' : 'Withdraw player'}
     canRecordHostPayment={canHostRecordPayment ? paymentDivisionFor : undefined} hostPaymentChange={hostPaymentChange} onRecordHostPayment={openHostPayment} onMerge={operationAccess && action?.registration && eligibleRegistrationTeamPartners(action.registration, activeRegistrations, divisions).length ? row => { setAction(null); setTeamOperation({ action: 'merge', registration: row }); } : undefined} onSplit={operationAccess && action?.registration && findRegistrationTeammate(action.registration, activeRegistrations, divisions) ? row => { setAction(null); setTeamOperation({ action: 'split', registration: row }); } : undefined} onPair={canManagePayments && action?.registration && isAvailableSolo(action.registration, activeRegistrations)
@@ -1529,6 +1548,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   const platformAdmin = superAdmin && scope?.id === 'all';
   const inbox = useAdminFeedNotifications(superAdmin ? userId : null,
     [playerRefresh, coachCountRevision, page, shellDialog === 'notifications'].join(':'));
+  const reviewCounts = platformAdmin && !inbox.loading && !inbox.error ? inbox.counts : null;
+  const pageQueue = reviewQueue(reviewCounts, inbox.items, page);
   const tournamentAssignmentReceipt = useMemo(() => {
     if (!userId || scope?.id !== 'all' || !verifiedPermissions || verifiedPermissions.role === 'super_admin'
       || !Array.isArray(verifiedPermissions.tournamentAssignments)) return undefined;
@@ -1664,7 +1685,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     canOpenPushBroadcasts={!localFixture && scope.id === 'all' && canOpen('push')}
     canOpenEmailBroadcast={!localFixture && scope.id === 'all' && canOpen('email')}
     canPreviewOrganiserAccess={!localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} />;
-  else if (page === 'help') content = <HelpRequestsWorkspace session={session} />;
+  else if (page === 'help') content = <HelpRequestsWorkspace pendingCount={pageQueue?.total} session={session} />;
   else if (page === 'security') content = <AccountSecurityWorkspace session={session} permissions={permissions} client={supabase} targetEmail={session?.user?.email} />;
   else if (page === 'audit-log') content = <ReviewAuditWorkspace key={scope.id} client={supabase} permissions={permissions} scope={scope} refreshRevision={playerRefresh} />;
   else if (page === 'integrations') content = <ReviewIntegrationsWorkspace canOpen={canOpen} />;
@@ -1680,13 +1701,17 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     } }} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} scopeId={scope.id} permissions={permissions} canManageLicences={canOpen('licenses')} />;
   else if (page === 'reports') content = <FinanceOverview key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
   else if (page === 'payments') content = <PaymentsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
-  else if (page === 'payouts') content = <PayoutsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} initialEventId={queryParams.get('event')} initialOrganisationId={queryParams.get('organisation')} />;
-  else if (page === 'federations') content = <FederationsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} />;
-  else if (page === 'clubs') content = <ClubsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
-  else if (page === 'coaches') content = <CoachesWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}-${playerRefresh}`} session={session} permissions={permissions} scopeId={scope.id} onPendingCountChange={refreshCoachCount} />;
+  else if (page === 'payouts') content = <PayoutsWorkspace
+    pendingCount={reviewCounts ? reviewCounts.payouts ?? 0 : inbox.loading ? undefined : null}
+    pendingRevision={reviewCounts ? inbox.items.filter(item => item.kind === 'payout' && item.pending).map(item => item.source).join(',') : ''}
+    onPayoutChange={inbox.retry}
+    key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} initialEventId={queryParams.get('event')} initialOrganisationId={queryParams.get('organisation')} />;
+  else if (page === 'federations') content = <FederationsWorkspace queue={pageQueue} onReviewed={inbox.retry} key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'clubs') content = <ClubsWorkspace queue={pageQueue} onReviewed={inbox.retry} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}`} session={session} permissions={permissions} scopeId={scope.id} refreshRevision={playerRefresh} />;
+  else if (page === 'coaches') content = <CoachesWorkspace pendingCount={pageQueue?.total} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}-${playerRefresh}`} session={session} permissions={permissions} scopeId={scope.id} onPendingCountChange={refreshCoachCount} />;
   else if (page === 'organisations') {
     const bankingScope = payoutScope(session, permissions, scope.id);
-    content = <OrganisationsWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
+    content = <OrganisationsWorkspace queue={pageQueue} onReviewed={inbox.retry} key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
       onOpenPayouts={bankingScope && canOpen('payouts') ? organisation => {
         if (bankingScope.organisationId && bankingScope.organisationId !== organisation.id) return;
         go('payouts', { organisationId: organisation.id });
@@ -1752,14 +1777,14 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   else if (page === 'event') content = <EventCommandCentre event={activeEvent} registrations={data.registrations} go={go} />;
   else if (page === 'calendar' && session && (permissionsLoading || !permissions)) content = <section className="ap-section" role="status">Checking Calendar access…</section>;
   else if (page === 'calendar' && session && !canOpen('calendar')) content = <section className="ap-section"><h2>Calendar access is required</h2><p>Your account does not have Calendar admin permission.</p></section>;
-  else if (page === 'calendar') content = <CalendarWorkspace key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} permissions={permissions} scope={scope} scopeId={scope.id} canManageEvents={platformAdmin} />;
+  else if (page === 'calendar') content = <CalendarWorkspace pendingApprovals={reviewCounts ? reviewCounts.calendar ?? 0 : null} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${playerRefresh}`} session={session} permissions={permissions} scope={scope} scopeId={scope.id} canManageEvents={platformAdmin} />;
   else if (page === 'registrations' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading available events…" detail="Reading events for the selected workspace." /></section>;
   else if (page === 'registrations' && data.error) content = <section className="ap-section ap-live-loading" role="alert"><h2>Registrations could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'registrations') content = <RegistrationsWorkspace client={supabase} session={session} scopeId={scope.id}
     events={data.events} eventId={focusEventId} initialRegistrationId={queryParams.get('registration')} fixtureRows={localFixture ? data.registrations : undefined}
     canReadLedger={permissions?.role === 'super_admin' && scope.id === 'all'} canOpenMessages={canOpen('messaging')} canOpenPlayer={canOpen('player')} go={go} />;
   else if (page === 'payment') content = <PaymentException registration={activeRegistration} event={activeEvent} payments={data.payments} registrations={data.registrations} refunds={data.refunds} go={go} />;
-  else content = <OperationsDashboard client={supabase} data={data} go={go} userName={userName} scope={displayedScope}
+  else content = <OperationsDashboard reviewCounts={reviewCounts} client={supabase} data={data} go={go} userName={userName} scope={displayedScope}
     canReadEvents={mayLoadEvents} canOpen={canOpen} userId={userId}
     platform={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope.id === 'all'}
     revision={playerRefresh} fixture={localFixture} />;
@@ -1767,7 +1792,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   return <div className="ap-root" data-collapsed={navCollapsed || undefined}>
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
     <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} workspaces={workspaces} currentAdminUrl={superAdmin ? currentAdminUrl : null}
-      canCountPlatformReviews={platformAdmin} counts={platformAdmin && !inbox.loading && !inbox.error ? inbox.counts : null} reviewRevision={playerRefresh}
+      canCountPlatformReviews={platformAdmin} counts={reviewCounts} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
     <div className="ap-app">{ReviewNotice && <ReviewNotice superAdmin={superAdmin} />}
       {acting && <PlayerWorkspaceBanner workspace={acting} onLeave={leavePlayerWorkspace} />}

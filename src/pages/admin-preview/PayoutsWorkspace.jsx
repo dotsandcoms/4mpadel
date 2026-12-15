@@ -1,3 +1,4 @@
+import PendingTabCount from './PendingTabCount.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React, { useEffect, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
@@ -65,7 +66,6 @@ function RecordedPayouts({ session, permissions, scopeId, client = supabase, ref
   return <section className="fo-root">
     <header className="fo-heading"><div><p className="ap-kicker">Money / Payouts</p><h1>Recorded organiser payouts</h1><p>Review organiser payments recorded against events.</p></div><div className="fo-report-actions"><button className="ap-secondary" disabled={loading || exporting || Boolean(invalid) || !data || (!rows.length && !data.issues.length)} onClick={exportRows}>{exporting ? 'Preparing Excel…' : 'Export Excel'}</button><button className="ap-secondary" disabled={loading} onClick={() => setReload(n => n + 1)}>Refresh payouts</button></div></header>
     {exportStatus && <p role="status" className="fo-note">{exportStatus}</p>}
-    <p className="fo-note">Read-only · These manually recorded payments are not verified bank transfers or Paystack settlements. Payout requests and approvals are not included. No remaining balance is inferred.</p>
     <div className="fo-ledger-filters"><label className="fo-search"><input aria-label="Search recorded payouts" placeholder="Search event, organiser, note or record ID…" value={filters.query} onChange={event => update('query', event.target.value)}/></label><label className="fo-status-filter">Record quality<SearchableDropdown value={filters.reviewOnly ? 'review' : 'all'} onChange={event => update('reviewOnly', event.target.value === 'review')}><option value="all">All records</option><option value="review">Needs review</option></SearchableDropdown></label></div>
     <div className="fo-ledger-filters"><DatePicker label="Start date" value={filters.from} onChange={value => update('from', value)}/><DatePicker label="End date" value={filters.to} onChange={value => update('to', value)}/><button className="ap-secondary" onClick={() => { setFilters({ query: '', from: '', to: '', reviewOnly: false }); setPage(1); }}>Reset filters</button></div>
     <p className="fo-note">Date filters include both selected payment dates. Undated records are excluded when a date filter is applied; reset dates to review them.</p>
@@ -95,7 +95,9 @@ export default function PayoutsWorkspace(props) {
   return <div className="fo-root">
     <nav className="fo-report-actions" aria-label="Payout views">
       <button type="button" className="ap-secondary" aria-pressed={view === 'recorded'} onClick={() => setView('recorded')}>Recorded payouts</button>
-      <button type="button" className="ap-secondary" aria-pressed={view === 'requests'} onClick={() => setView('requests')}>Payout requests</button>
+      <button type="button" className="ap-secondary" aria-pressed={view === 'requests'} onClick={() => setView('requests')}>
+        Payout requests<PendingTabCount count={props.pendingCount} />
+      </button>
     </nav>
     {view === 'recorded' ? <RecordedPayouts {...props} /> : requestView()}
   </div>;

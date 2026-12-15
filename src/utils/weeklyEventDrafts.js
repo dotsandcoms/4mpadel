@@ -12,6 +12,9 @@ export async function weeklyEventDraftRequest(client, action, { host, id, revisi
   if (signal && query.abortSignal) query = query.abortSignal(signal);
   const { data, error } = await query;
   signal?.throwIfAborted();
+  if (error?.code === 'PGRST202' || /could not find the function .*admin_weekly_event_draft/i.test(error?.message)) {
+    throw new Error('Weekly drafts are unavailable. The database needs an update before you can save or open a weekly series.');
+  }
   if (error) throw new Error(error.message || 'The weekly draft action failed.');
   const validDraft = draft => typeof draft?.id === 'string' && Number.isInteger(draft.revision) && draft.revision > 0
     && Number.isInteger(draft.weeks) && draft.weeks >= 2 && draft.weeks <= 26 && (!host || draft.organisation_id === host);

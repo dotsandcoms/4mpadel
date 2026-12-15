@@ -5,7 +5,7 @@ import RecordLoading from './RecordLoading.jsx';
 import { liveClubDecisionApi, loadPendingClubClaims } from './liveClubOperations.js';
 
 const pageSize = 10;
-export default function ClubClaimsQueue({ client, session, scopeId, onOpenClub, onClubUpdated }) {
+export default function ClubClaimsQueue({ onReviewed, client, session, scopeId, onOpenClub, onClubUpdated }) {
   const [state, setState] = useState({ loading: true }), [reload, setReload] = useState(0);
   const [query, setQuery] = useState(''), [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null), [busy, setBusy] = useState(false), [outcome, setOutcome] = useState(null);
@@ -54,7 +54,7 @@ export default function ClubClaimsQueue({ client, session, scopeId, onOpenClub, 
         <button type="button" className="ap-secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>Next claims</button>
       </div>}
       {selected && <ClubApplicationDecision key={selected.id} kind="claim" record={selected} client={client} scopeId={scopeId} session={session}
-        decisionApi={liveClubDecisionApi} onBusyChange={setBusy} onCancel={dismiss} onSaved={result => { setOutcome(result); if (result.clubUpdate) onClubUpdated?.(result.clubUpdate); }}/>}
+        decisionApi={liveClubDecisionApi} onBusyChange={setBusy} onCancel={dismiss} onSaved={result => { setOutcome(result); onReviewed?.(); if (result.clubUpdate) onClubUpdated?.(result.clubUpdate); }}/>}
     </>}
   </section>;
 }
