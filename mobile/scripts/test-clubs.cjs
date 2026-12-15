@@ -37,6 +37,22 @@ test('club parsing refuses unpublished rows, unsafe media and invalid map pins',
   assert.equal(api.coordinate('', ''), null);
   assert.equal(api.coordinate(0, 0).latitude, 0);
 });
+test('event branding shows logos for listed venues without treating a name prefix as a match', () => {
+  const api = setup();
+  const gayle = api.parseClub(fixture({ id: 'gayle', name: '10by20xGaylePadel', logo_url: 'https://example.test/gayle.png' }));
+  const epic = api.parseClub(fixture({ id: 'epic', name: 'Epicentre Padel', short_name: 'Epic', club_groups: {
+    id: 'group', name: 'Epic Padel', slug: 'epic-padel', status: 'published', share_logo: true, logo_url: 'https://example.test/epic.png',
+  } }));
+  const unrelated = api.parseClub(fixture({ id: 'unrelated', name: 'Other venue', logo_url: 'https://example.test/other.png' }));
+  const noLogo = api.parseClub(fixture({ id: 'no-logo', name: 'Venue without a logo' }));
+  const clubs = [gayle, epic, unrelated, noLogo];
+
+  assert.deepEqual(Array.from(api.eventVenueClubs({ venue: ' 10BY20xGaylePadel ', venues: ['Epic, Cape Town', 'Venue without a logo'] }, clubs), club => [club.id, club.logo]), [
+    ['gayle', 'https://example.test/gayle.png'], ['epic', 'https://example.test/epic.png'],
+  ]);
+  assert.equal(api.eventVenueClubs({ venue: 'Epic Forest' }, clubs).length, 0);
+  assert.equal(api.eventVenueClubs({}, clubs).length, 0);
+});
 test('club approval tags match website status and verified rules without inferring membership', () => {
   const api = setup();
   assert.equal(api.parseClub(fixture()).approved, false);
