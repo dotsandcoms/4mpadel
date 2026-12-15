@@ -49,6 +49,7 @@ import HostEntryPaymentDialog from './admin-preview/HostEntryPaymentDialog.jsx';
 import { canRecordHostEntryPayment, hostEntryDivision, hostPaymentChangeFor, hostWithdrawalDivision } from './admin-preview/hostEntryPayments.js';
 import RecordLoading from './admin-preview/RecordLoading.jsx';
 import { useAdminFeedNotifications } from '../hooks/useAdminFeedNotifications.admin.js';
+import AdminTour from './admin-preview/AdminTour.jsx';
 import { CreateEventMenu, ReviewNotifications } from './admin-preview/ReviewNavigationDialogs.jsx';
 import EventActivityLog from './admin-preview/EventActivityLog.jsx';
 import { loadEventActivity } from './admin-preview/reviewAuditData.js';
@@ -541,7 +542,7 @@ function Sidebar({ activeWorkspace, workspaces, setActiveWorkspace, page, go, op
                 const isCoaches = item.page === 'coaches';
                 const hasQueue = isCoaches ? canCountCoachApplications : canCountPlatformReviews && (Object.hasOwn(reviewQueues, item.page) || counts?.[item.page] > 0);
                 const descriptionId = visible && hasQueue ? badgeId + '-' + item.page : undefined;
-                return <button key={item.label} className={`ap-nav-destination ${isActive ? 'is-active' : ''}`}
+                return <button key={item.label} data-tour-page={item.page} className={`ap-nav-destination ${isActive ? 'is-active' : ''}`}
                   aria-current={isActive ? 'page' : undefined} aria-label={item.label} title={item.label}
                   aria-describedby={descriptionId} onClick={() => openDestination(id, item)}>
                   {isActive && <Motion.span className="ap-workspace-active" layoutId="workspace-active" transition={{ type: 'spring', duration: .28, bounce: 0 }} />}
@@ -651,7 +652,7 @@ function CommandPalette({ searchPlayers, open, onClose, events, registrations, w
   </Motion.div>}</AnimatePresence>;
 }
 
-function Topbar({ collapsed, onCollapse, onMenu, scopes, scope, setScope, onCommand, onReload, onNotifications, inbox, onCreate }) {
+function Topbar({ tour, collapsed, onCollapse, onMenu, scopes, scope, setScope, onCommand, onReload, onNotifications, inbox, onCreate }) {
   return <header className="ap-topbar">
     <button className="ap-icon-button ap-mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
     <button type="button" className="ap-icon-button ap-nav-toggle" aria-controls="ap-navigation"
@@ -662,8 +663,9 @@ function Topbar({ collapsed, onCollapse, onMenu, scopes, scope, setScope, onComm
     <button className="ap-search-button" onClick={onCommand}><Search size={18} /><span>Find a workspace</span><kbd><Command size={11} />K</kbd></button>
     <div className="ap-top-actions">
       <PreviewTag />
-      <button className="ap-icon-button" onClick={onReload} aria-label="Reload live data"><RefreshCw size={17} /></button>
-      {onNotifications && <button className="ap-icon-button" aria-label={inbox.unread ? 'Open notifications, ' + inbox.unread + ' unread' : 'Open notifications'} onClick={onNotifications}>
+      {tour}
+      <button data-tour="refresh" className="ap-icon-button" onClick={onReload} aria-label="Reload live data"><RefreshCw size={17} /></button>
+      {onNotifications && <button data-tour="bell" className="ap-icon-button" aria-label={inbox.unread ? 'Open notifications, ' + inbox.unread + ' unread' : 'Open notifications'} onClick={onNotifications}>
         <Bell key={inbox.ring} size={19} className={inbox.ring ? 'ap-bell-new' : undefined} />
         {inbox.unread > 0 && <span className="ap-notification-count" aria-hidden="true">{inbox.unread}</span>}
       </button>}
@@ -1769,7 +1771,12 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
     <div className="ap-app">{ReviewNotice && <ReviewNotice superAdmin={superAdmin} />}
       {acting && <PlayerWorkspaceBanner workspace={acting} onLeave={leavePlayerWorkspace} />}
-      <Topbar collapsed={navCollapsed} onCollapse={() => setNavCollapsed(value => !value)} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
+      <Topbar tour={userId && canSeeWorkspace && !acting && !localFixture && <AdminTour
+        key={JSON.stringify([userId, page, scope.id, permissions?.role, workspaces.map(group => group.items.map(item => item.page))])}
+        userId={userId} page={page} workspaces={workspaces} scopeCount={scopes.length} superAdmin={superAdmin}
+        rehearsal={permissions?.role === 'private_rehearsal'}
+        autoStart={!location.search && (!mayLoadEvents || !data.loading) && !commandOpen && !shellDialog && !sidebarOpen} />}
+        collapsed={navCollapsed} onCollapse={() => setNavCollapsed(value => !value)} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       onRefreshPermissions?.();
       refreshCoachCount();
       if (page === 'home' || REFRESH_WORKSPACE_PAGES.includes(page)) setPlayerRefresh(n => n + 1);

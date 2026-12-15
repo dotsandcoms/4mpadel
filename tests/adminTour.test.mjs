@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+import { build } from 'esbuild';
+import puppeteer from 'puppeteer';
+import { reviewPages } from '../src/pages/admin-preview/access.js';
+import { workspaceGuide } from '../src/pages/admin-preview/adminTourSteps.js';
+
+test('each Admin section has guidance', () => {
+  assert.deepEqual(Object.keys(workspaceGuide).sort(), [...reviewPages].sort());
+});
+
+test('Admin tour follows the real navigation, supports narrow screens and remembers each user separately', { timeout: 45000 }, async t => {
+  const shell = readFileSync('src/pages/AdminPreview.jsx', 'utf8');
+  const extract = (start, end) => shell.slice(shell.indexOf(start), shell.indexOf(end, shell.indexOf(start)));
+  const { outputFiles } = await build({
+    bundle: true, write: false, platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' },
+    define: { 'process.env.NODE_ENV': '"production"' },
+    stdin: { loader: 'jsx', resolveDir: process.cwd(), contents: `
+      import React, { useId, useState, useRef, useEffect } from 'react';
+      import { createRoot } from 'react-dom/client';
+      import { MemoryRouter, useNavigate } from 'react-router-dom';
+      import { AnimatePresence, LayoutGroup, motion as Motion } from 'framer-motion';
+      import { Zap, LayoutDashboard, Trophy, FileText, CalendarDays, MessageSquare, Bell, Network, Building2, MapPin, Users, UserPlus,
+        WalletCards, CreditCard, ShieldCheck, Banknote, FileSpreadsheet, GalleryVerticalEnd, Mail, Settings2, Link2, Clock3, KeyRound,
+        Menu, PanelLeftOpen, PanelLeftClose, ChevronDown, Check, Search, Command, RefreshCw, Plus, LockKeyhole, LogOut } from 'lucide-react';
+      import AdminTour from './src/pages/admin-preview/AdminTour.jsx';
+      const useVisibleRefresh = () => [0];
+      ${extract('const WORKSPACES =', 'const formatMoney')}
+      ${extract('function PreviewTag', 'function LoginGate')}
+      ${extract('function Sidebar', 'function CommandPalette')}
+      ${extract('function Topbar', 'const PageHeading')}
+      const app = createRoot(document.getElementById('app'));
+      window.renderUser = (id, admin, autoStart = true) => {
+        const workspaces = admin ? WORKSPACES : [{ ...WORKSPACES[0], items: [WORKSPACES[0].items[1]] }];
+        app.render(<MemoryRouter><div className="ap-root" data-collapsed={admin || undefined}>
+          <Sidebar workspaces={workspaces} page="events" activeWorkspace="operate" />
+          <div className="ap-app">
+            <Topbar collapsed={admin} scope={{label:'Test club'}} scopes={[]} onNotifications={() => window.clicked++}
+              inbox={{ unread: 2 }} onCreate={admin ? () => window.clicked++ : null}
+              tour={<AdminTour key={id} page="events" scopeCount={1} userId={id} autoStart={autoStart} workspaces={workspaces} superAdmin={admin} />} />
+            <main id="admin-preview-content" className="ap-main">
+              <h1>Event manager</h1><section className="em-directory ap-section">
+                <label className="em-bronze-filter" style={{ display:'block', marginTop:600 }}>
+                  <input type="checkbox" onChange={() => window.clicked++} /> Show Bronze events
+                </label>
+              </section>
+            </main>
+          </div>
+        </div></MemoryRouter>);
+      };
+      window.clicked = 0;
+      window.renderUser('first', true);
+    ` },
+  });
+  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.setViewport({ width: 1440, height: 900 });
+  await page.setRequestInterception(true);
+  page.on('request', request => request.respond({ contentType:'text/html', body:'<!DOCTYPE html><style>body{margin:0}</style><div id="app"></div>' }));
+  await page.goto('https://test.invalid/');
+  for (const path of ['src/styles/admin-court-control.css', 'src/pages/AdminPreview.css', 'src/pages/admin-preview/AdminTour.css']) {
+    await page.addStyleTag({ content: readFileSync(path, 'utf8').replace(/^@import.*$/gm, '') });
+  }
+  await page.addScriptTag({ content: outputFiles[0].text });
+  const open = '.ap-tour[open]';
+  const wait = text => page.waitForFunction(value => document.querySelector('.ap-tour h2')?.innerText === value, { timeout: 4000 }, text);
+  const labels = () => page.$$eval('.ap-tour-jump option', nodes => nodes.map(node => node.innerText));
+  const jump = async text => {
+    const i = (await labels()).indexOf(text);
+    assert.ok(i > 0, text);
+    await page.select('.ap-tour-jump', String(i - 1));
+    await wait(text);
+  };
+  const fits = async () => {
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await page.evaluate(() => {
+      const box = document.querySelector('.ap-tour-card');
+      const a = box.getBoundingClientRect();
+      const b = document.querySelector('.ap-tour-ring').getBoundingClientRect();
+      return [a.left >= 0 && a.top >= 0 && a.right <= innerWidth && a.bottom <= innerHeight,
+        box.scrollWidth <= box.clientWidth, b.width > 0 && b.height > 0, a.top >= b.bottom || b.top >= a.bottom || a.left >= b.right || b.left >= a.right];
+    }), [true, true, true, true]);
+  };
+  await wait('Welcome to Admin');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-next')), true);
+  assert.ok((await labels()).includes('Create an event'));
+  await page.keyboard.press('Tab');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-skip')), true);
+  await page.keyboard.down('Shift');
+  await page.keyboard.press('Tab');
+  await page.keyboard.up('Shift');
+  await page.keyboard.press('Enter');
+  await wait('Navigation');
+  await page.keyboard.press('ArrowRight');
+  await wait('Working in');
+  await fits();
+  await page.keyboard.press('ArrowRight');
+  await wait('Find a workspace');
+  await page.keyboard.press('ArrowLeft');
+  await wait('Working in');
+  await jump('Players');
+  await fits();
+  await page.setViewport({ width: 390, height: 800 });
+  await jump('Account security');
+  await fits();
+  await page.setViewport({ width: 320, height: 568 });
+  await jump('Event manager');
+  await fits();
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(open, { hidden: true });
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-launch')), true);
+  assert.equal(await page.evaluate(() => document.querySelector('.ap-root').hasAttribute('data-tour-nav')), false);
+  await page.evaluate(() => window.renderUser('second', false));
+  await wait('Welcome to Admin');
+  const limited = await labels();
+  assert.ok(limited.includes('Help shortcut') && limited.includes('Event manager'));
+  assert.ok(!limited.includes('Players') && !limited.includes('Create an event') && !limited.includes('Notifications'));
+  await page.evaluate(() => {
+    const late = document.createElement('div');
+    late.className = 'em-status-filter';
+    late.innerText = 'Event status';
+    document.querySelector('main').prepend(late);
+  });
+  await page.waitForFunction(() => document.querySelector('.ap-tour-jump').innerText.includes('Check past events'));
+  await page.evaluate(() => document.querySelector('.em-status-filter').remove());
+  await page.waitForFunction(() => !document.querySelector('.ap-tour-jump').innerText.includes('Check past events'));
+  await page.click('.ap-tour-controls .ap-secondary');
+  await wait('Show Bronze events');
+  await fits();
+  await page.click('.ap-tour-next');
+  await page.waitForSelector(open, { hidden: true });
+  assert.deepEqual(await page.evaluate(() => [window.clicked, window.scrollY, Object.values(localStorage).sort()]), [0, 0, ['finished', 'skipped']]);
+  await page.evaluate(() => window.renderUser('first', true));
+  await page.waitForFunction(() => document.querySelectorAll('.ap-nav-destination').length > 1);
+  await page.waitForSelector('.ap-tour-launch');
+  assert.equal(await page.$(open), null);
+  await page.click('.ap-tour-launch');
+  await wait('Welcome to Admin');
+  await jump('Replay the tour');
+  await page.click('.ap-tour-next');
+  await page.waitForSelector(open, { hidden: true });
+  assert.deepEqual(errors, []);
+});

@@ -1,0 +1,143 @@
+.ap-tour-launch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 10px;
+  min-height: 38px;
+  border: 1px solid var(--ap-line);
+  border-radius: var(--ap-radius);
+  color: var(--ap-accent);
+  background: var(--ap-surface);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ap-tour-launch:hover { background: var(--ap-surface-2); }
+@media (min-width: 821px) and (max-width: 1330px), (max-width: 380px) {
+  .ap-tour-launch { width: 38px; padding: 0; }
+  .ap-tour-launch span { display: none; }
+}
+
+html:has(.ap-tour[open]) { overflow: hidden; scrollbar-gutter: stable; }
+.ap-root[data-tour-nav] #ap-navigation {
+  display: flex;
+  visibility: visible;
+  transform: none;
+  transition: none;
+}
+.ap-tour {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: contain;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+.ap-tour::backdrop { background: transparent; }
+.ap-tour-ring {
+  position: absolute;
+  border-radius: 10px;
+  box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--ap-focus), 0 0 0 200vmax rgb(9 33 59 / 64%);
+}
+.ap-tour-ring[hidden] + .ap-tour-card::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: rgb(9 33 59 / 64%);
+}
+.ap-tour-card {
+  position: absolute;
+  width: min(390px, calc(100% - 24px));
+  padding: clamp(16px, 4vw, 24px);
+  border: 1px solid var(--ap-line);
+  border-radius: 18px;
+  background: var(--ap-surface);
+  box-shadow: 0 16px 58px rgb(7 34 64 / 24%);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ap-tour-head, .ap-tour-progress, .ap-tour-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ap-tour-symbol {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--ap-accent);
+  color: var(--ap-on-accent);
+}
+.ap-tour-caption {
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--ap-accent);
+}
+.ap-tour-skip {
+  flex: none;
+  color: var(--ap-muted);
+  background: transparent;
+  border: none;
+  min-height: 40px;
+  padding: 0 4px;
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 700;
+}
+.ap-tour-skip:hover { color: var(--ap-accent); text-decoration: underline; }
+.ap-tour-description h2 { font-size: 24px; line-height: 1.2; margin: 18px 0 8px; text-wrap: balance; }
+.ap-tour-description p { color: var(--ap-muted); font-size: 14px; line-height: 1.6; margin: 0; }
+.ap-tour-progress { margin-top: 18px; font-size: 12px; color: var(--ap-accent); font-weight: 750; }
+.ap-tour-progress > span:last-child { flex: 1; height: 5px; overflow: hidden; border-radius: 6px; background: var(--ap-line); }
+.ap-tour-progress span span { display: block; height: 100%; background: var(--ap-accent); }
+.ap-tour-jump {
+  appearance: auto;
+  width: 100%;
+  min-height: 44px;
+  margin: 18px 0;
+  padding: 0 10px;
+  border: 1px solid var(--ap-line-strong);
+  border-radius: var(--ap-radius);
+  background: var(--ap-surface-2);
+  color: var(--ap-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+.ap-tour-jump:focus-visible { outline: 3px solid var(--ap-focus); outline-offset: 2px; }
+.ap-tour-controls { justify-content: space-between; }
+.ap-tour-controls button { min-height: 44px; }
+.ap-tour-next { margin-left: auto; }
+@media (max-width: 380px) {
+  .ap-tour-controls button { padding-inline: 10px; }
+  .ap-tour-jump { font-size: 16px; }
+}
+@media (min-width: 600px) and (max-height: 440px) {
+  .ap-tour-card { width: min(44vw, 330px); padding: 14px; }
+  .ap-tour-description h2 { margin-top: 10px; font-size: 20px; }
+  .ap-tour-description p { font-size: 13px; line-height: 1.45; }
+  .ap-tour-progress { margin-top: 10px; }
+  .ap-root .ap-tour .ap-tour-jump { margin-block: 10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ap-tour-progress span span { transition: width .18s ease; }
+}
+@media (forced-colors: active) {
+  .ap-tour-ring { outline: 3px solid Highlight; }
+  .ap-tour-card { border-color: CanvasText; }
+}
