@@ -9,7 +9,7 @@ import { RankingDetails } from '@/components/rankings/ranking-details';
 import { attachRankingProfiles, categoriesFor, fetchRankingProfiles, fetchRankings, organisations, type RankingPlayer } from '@/lib/rankings';
 import { fetchPublishedFederationBranding } from '@/lib/federation-branding';
 import { supabase } from '@/lib/supabase';
-import { rankingTiers } from '@/lib/website/ranking-tiers';
+import { rankingDivisions, rankingTiers } from '@/lib/website/ranking-tiers';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { LocalRankingRow } from '@/components/rankings/local-ranking-row';
 import { LocalFollowButton } from '@/components/players/local-follow-button';
@@ -30,7 +30,7 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
    return () => { live = false; };
  }, [embedded, org, reload]);
  const rankingLogo = org === 15809 && sapaLogoUrl ? { uri: sapaLogoUrl } : org === 16317 ? require('@/assets/images/BrollLogo.png') : null;
- useEffect(()=>{setPage(1);},[query,gender]);
+ useEffect(()=>{setPage(1); if (embedded) setMainTab('Rankings');},[query,gender,embedded]);
  useEffect(()=>{let live=true;fetchRankingProfiles().then(p=>{if(live)setProfiles(p);}).catch(()=>{});return()=>{live=false;};},[]);
  useEffect(()=>{let live=true;setLoading(true);setError('');setPlayers([]);fetchRankings(org,category).then(rows=>{if(live)setPlayers(rows);}).catch(()=>{if(live)setError('Rankings could not be loaded. Please try again.');}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[org,category.id,reload]);
  const enriched=useMemo(()=>attachRankingProfiles(players,profiles),[players,profiles]);
@@ -44,7 +44,13 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  {!embedded&&<View style={{paddingHorizontal:16,paddingTop:8,paddingBottom:20}}>
  <View style={{padding:12,borderRadius:16,backgroundColor:'#FFFFFF',borderWidth:1,borderColor:'#16251f18'}}><View style={{flexDirection:'row',alignItems:'center',paddingHorizontal:12,gap:10,backgroundColor:'#16251f0d',borderWidth:1,borderColor:'#16251f18',borderRadius:12}}><EventIcon name="magnifyingglass" color={muted}/><TextInput accessibilityLabel="Search player name" placeholder="Search player name..." placeholderTextColor="#6b7280" value={search} onChangeText={v=>{setSearch(v);setPage(1);}} autoCorrect={false} style={{flex:1,color:'#16251F',fontFamily:'ui-rounded',fontSize:16,height:46}}/>{!!search&&<Pressable accessibilityLabel="Clear search" onPress={()=>{setSearch('');setPage(1);}}><Text style={{color:muted,fontSize:20}}>×</Text></Pressable>}</View></View>
  <View style={{flexDirection:'row',gap:8,marginTop:12}}><Pressable accessibilityRole="button" accessibilityLabel="Select ranking organisation" onPress={()=>setShowOrgs(true)} style={{flex:1,minHeight:44,flexDirection:'row',alignItems:'center',justifyContent:'space-between',paddingHorizontal:10,borderRadius:8,backgroundColor:'#16251f0d',borderWidth:1,borderColor:'#16251f18'}}>{rankingLogo && <Image source={rankingLogo} style={{width:16,height:16,marginRight:6}} contentFit="contain"/>}<Text numberOfLines={1} style={{fontSize:11,flex:1}}>Official {organisations.find(o=>o.id===org)?.label} Rankings</Text><EventIcon name="chevron.down" size={12} color={muted}/></Pressable><View style={{flexDirection:'row',backgroundColor:'#16251f0d',padding:4,borderRadius:12,borderWidth:1,borderColor:'#16251f18'}}>{['Overview','Rankings'].map(t=><Pressable key={t} accessibilityRole="tab" accessibilityState={{selected:mainTab===t}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'tab',selection:t.toLowerCase()});setMainTab(t);}} style={{paddingHorizontal:10,justifyContent:'center',borderRadius:8,backgroundColor:mainTab===t?selection:'transparent'}}><Text style={{fontSize:9,color:mainTab===t?'#FFFFFF':muted}}>{t.toUpperCase()}</Text></Pressable>)}</View></View></View>}
- {mainTab==='Overview'?<RankingOverview/>:<>{!embedded&&<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:6,paddingBottom:24,flexGrow:1}}>{categories.map((c,i)=><Pressable key={c.id} accessibilityRole="tab" accessibilityState={{selected:categoryIndex===i}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'filter'});setCategoryIndex(i);setPage(1);}} style={{flex:org===16482?undefined:1,alignItems:'center',paddingHorizontal:28,paddingVertical:12,borderRadius:10,backgroundColor:categoryIndex===i?selection:'#16251f0d'}}><Text style={{color:categoryIndex===i?'#FFFFFF':muted,fontSize:10}}>{c.label.toUpperCase()}</Text></Pressable>)}</ScrollView>}
+ {embedded && <Pressable accessibilityRole="button" accessibilityState={{ expanded: mainTab === 'Overview' }}
+   onPress={() => setMainTab(mainTab === 'Overview' ? 'Rankings' : 'Overview')}
+   style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginHorizontal: 16, minHeight: 44 }}>
+   <Text style={{ color: selection, fontSize: 14, fontWeight: '600' }}>SAPA ranking points</Text>
+   <EventIcon name={mainTab === 'Overview' ? 'chevron.down' : 'chevron.right'} color={selection} />
+ </Pressable>}
+ {mainTab==='Overview'?<RankingOverview embedded={embedded}/>:<>{!embedded&&<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{paddingHorizontal:16,gap:6,paddingBottom:24,flexGrow:1}}>{categories.map((c,i)=><Pressable key={c.id} accessibilityRole="tab" accessibilityState={{selected:categoryIndex===i}} onPress={()=>{void trackEvent('feature_interaction',{feature:'rankings',action:'filter'});setCategoryIndex(i);setPage(1);}} style={{flex:org===16482?undefined:1,alignItems:'center',paddingHorizontal:28,paddingVertical:12,borderRadius:10,backgroundColor:categoryIndex===i?selection:'#16251f0d'}}><Text style={{color:categoryIndex===i?'#FFFFFF':muted,fontSize:10}}>{c.label.toUpperCase()}</Text></Pressable>)}</ScrollView>}
  <View onLayout={e=>{tableOffset.current=e.nativeEvent.layout.y;}} />
  {loading?<ActivityIndicator style={{padding:30}} color={loadingBlue}/>:error?<Pressable onPress={()=>setReload(x=>x+1)} style={{padding:24}}><Text>{error}</Text><Text style={{color:"#386018",marginTop:12}}>Retry</Text></Pressable>:!filtered.length?<Text style={{padding:24,color:muted}}>{activeSearch.trim()?`No players found matching “${activeSearch.trim()}”.`:'No rankings available for this category.'}</Text>:null}</>}
  </>}
@@ -54,4 +60,64 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', on
  {selected&&<RankingDetails player={selected} age={category.age} onClose={()=>setSelected(null)}/>}</View>;
 }
 function PageButton({label,disabled,selected,onPress}:{label:string;disabled?:boolean;selected?:boolean;onPress:()=>void}){return <Pressable accessibilityRole="button" accessibilityLabel={label === '‹' ? 'Previous page' : label === '›' ? 'Next page' : `Page ${label}`} accessibilityState={{ selected: !!selected, disabled: !!disabled }} disabled={disabled} onPress={onPress} style={{width:44,height:44,alignItems:'center',justifyContent:'center',borderRadius:8,backgroundColor:selected?selection:'#16251f0d',opacity:disabled?.3:1}}><Text style={{color:selected?'#FFFFFF':'#16251F',fontSize:13}}>{label}</Text></Pressable>;}
-function RankingOverview(){const [open,setOpen]=useState('');return <View style={{padding:16,gap:16}}>{[['Play Tournaments','Compete in SAPA sanctioned events across various tiers, from Bronze up to Major.'],['Earn Points','Your performance dictates your points. Higher tier events offer significantly larger rewards.'],['Climb the Ranks','Only your Best 8 tournaments count towards your official national ranking. (Cat 3 & 4 proportionate where applicable)']].map(([title,body])=><View key={title} style={{padding:24,borderRadius:24,borderWidth:1,borderColor:'#16251f18',backgroundColor:'#16251f05',gap:12}}><EventIcon name="trophy" size={28}/><Text style={{fontSize:18}}>{title}</Text><Text style={{fontSize:14,lineHeight:21,color:muted}}>{body}</Text></View>)}<Text style={{fontSize:24,marginTop:20}}>Points Breakdown for official SAPA Rankings 2026</Text><Text style={{fontSize:14,color:muted}}>Expand each tier to see detailed point structures by category.</Text>{rankingTiers.map((tier,i)=><View key={tier.type} style={{borderWidth:1,borderColor:'#16251f18',borderRadius:20,overflow:'hidden',backgroundColor:'#FFFFFF'}}><Pressable accessibilityRole="button" accessibilityState={{expanded:open===tier.type}} onPress={()=>setOpen(open===tier.type?'':tier.type)} style={{padding:20,flexDirection:'row',gap:12,alignItems:'center'}}><EventIcon name="trophy" color={['#ef4444','#f59e0b','#facc15','#52625A','#c2410c'][i]} size={24}/><View style={{flex:1,gap:4}}><Text>{tier.type}</Text><Text style={{fontSize:12,color:muted}}>Up to {tier.maxPoints} points</Text></View><EventIcon name={open===tier.type?'chevron.down':'chevron.right'} color={muted}/></Pressable>{open===tier.type&&<ScrollView horizontal><View><View style={{flexDirection:'row',padding:12}}>{['Category',...(tier.headers||['Winner','Finalist','Semi-final','Quarter-final','Round of 16','Round of 32'])].map(h=><Text key={h} style={{width:105,fontSize:10,color:muted}}>{h}</Text>)}</View>{tier.rows.map(row=><View key={row.cat} style={{flexDirection:'row',padding:12,borderTopWidth:1,borderColor:'#16251f10'}}>{[row.cat,...('points'in row?row.points:[row.winner,row.finals,row.semis,row.quarters,row.r16,row.r32])].map((v,j)=><Text key={j} style={{width:105,fontSize:13}}>{v}</Text>)}</View>)}</View></ScrollView>}</View>)}</View>;}
+
+const columnWidths = [1.5, 0.8, 1.2, 1.45];
+
+function PointsTable({ title, rows }: { title: string; rows: { label: string; points: number[] }[] }) {
+  return <View style={{ paddingHorizontal: 12, paddingBottom: 16 }}>
+    <Text accessibilityRole="header" style={{ fontSize: 15, marginBottom: 8 }}>{title}</Text>
+    <View style={{ flexDirection: 'row', paddingBottom: 6 }}>
+      {['Finish', ...rankingDivisions].map((label, i) => (
+        <Text key={label} style={{ flex: columnWidths[i], fontSize: 11, textAlign: i ? 'right' : 'left', color: muted }}>{label}</Text>
+      ))}
+    </View>
+    {rows.map(row => (
+      <View key={row.label} accessible accessibilityLabel={`${row.label}, ${row.points.map((v, i) => `${rankingDivisions[i]} ${v}`).join(', ')}`}
+        style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 9, borderTopWidth: 1, borderColor: '#16251f10' }}>
+        <Text style={{ flex: columnWidths[0], fontSize: 12 }}>{row.label}</Text>
+        {row.points.map((value, i) => (
+          <Text key={rankingDivisions[i]} style={{ flex: columnWidths[i + 1], textAlign: 'right', fontSize: 13, color: i ? '#16251F' : selection }}>
+            {value.toLocaleString('en-US')}
+          </Text>
+        ))}
+      </View>
+    ))}
+  </View>;
+}
+
+function RankingOverview({ embedded }: { embedded: boolean }) {
+  const [open, setOpen] = useState('');
+  return <View style={{ padding: 16, gap: 16 }}>
+    {!embedded && [
+      ['Play Tournaments', 'Compete in SAPA sanctioned events across various tiers, from Bronze up to Major.'],
+      ['Earn Points', 'Your event tier, division and finish determine how many points you earn.'],
+      ['Climb the Ranks', 'Your best eight tournaments count towards your national ranking.'],
+    ].map(([title, body]) => (
+      <View key={title} style={{ padding: 24, borderRadius: 24, borderWidth: 1, borderColor: '#16251f18', backgroundColor: '#16251f05', gap: 12 }}>
+        <EventIcon name="trophy" size={28} />
+        <Text style={{ fontSize: 18 }}>{title}</Text>
+        <Text style={{ fontSize: 14, lineHeight: 21, color: muted }}>{body}</Text>
+      </View>
+    ))}
+    {!embedded && <Text style={{ fontSize: 24, marginTop: 20 }}>SAPA ranking points</Text>}
+    <Text style={{ fontSize: 14, lineHeight: 21, color: muted }}>Each player earns points for the round reached. A playoff can increase those points when it decides an exact place.</Text>
+    {rankingTiers.map((tier, i) => (
+      <View key={tier.name} style={{ borderWidth: 1, borderColor: '#16251f18', borderRadius: 20, overflow: 'hidden', backgroundColor: '#FFFFFF' }}>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: open === tier.name }}
+          onPress={() => setOpen(open === tier.name ? '' : tier.name)}
+          style={{ padding: 20, flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+          <EventIcon name="trophy" color={['#ef4444', '#f59e0b', '#facc15', '#52625A', '#c2410c'][i]} size={24} />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text>{tier.name.toUpperCase()}</Text>
+            <Text style={{ fontSize: 12, color: muted }}>Up to {tier.maxPoints.toLocaleString('en-US')} points</Text>
+          </View>
+          <EventIcon name={open === tier.name ? 'chevron.down' : 'chevron.right'} color={muted} />
+        </Pressable>
+        {open === tier.name && <>
+          <PointsTable title="Points by round" rows={tier.rounds} />
+          <PointsTable title="Placement playoffs" rows={tier.playoffs} />
+        </>}
+      </View>
+    ))}
+  </View>;
+}

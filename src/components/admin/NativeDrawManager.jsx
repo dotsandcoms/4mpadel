@@ -1,3 +1,4 @@
+import { sapaScheduleVersion } from '../../utils/sapaSchedule.js';
 import './draw-workflow.css';
 import DrawSideDrawer from './DrawSideDrawer';
 import { DrawDivisionNavigation, DrawWorkflowOverview } from './DrawWorkflowNavigation';
@@ -416,12 +417,16 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
             setRankingPointsLoading(true);
             try {
                 const [{ data: tier, error: tierError }, { data: points, error: pointsError }] = await Promise.all([
-                    supabase.from('ranking_tiers').select('id, code, name').eq('id', division.ranking_tier_id).maybeSingle(),
-                    supabase.from('ranking_points_table').select('id, round_code, round_label, points, display_order').eq('tier_id', division.ranking_tier_id).eq('category', Number(division.ranking_category)).order('display_order'),
+                    supabase.from('ranking_tiers').select('id, code, name, revised_from').eq('id', division.ranking_tier_id).maybeSingle(),
+                    supabase.from('ranking_points_table').select('id, round_code, round_label, points, display_order, schedule_version').eq('tier_id', division.ranking_tier_id).eq('category', Number(division.ranking_category)).order('display_order'),
                 ]);
                 if (tierError) throw tierError;
                 if (pointsError) throw pointsError;
-                if (active) { setRankingTier(tier || null); setRankingPointsTable(points || []); }
+                if (active) {
+                    const version = sapaScheduleVersion(event.start_date, tier);
+                    setRankingTier(tier || null);
+                    setRankingPointsTable((points || []).filter(rule => (rule.schedule_version ?? 1) === version));
+                }
             } catch (error) {
                 console.error('Failed to load ranking-points configuration', error);
                 if (active) { setRankingTier(null); setRankingPointsTable([]); }
@@ -431,20 +436,20 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         };
         loadRankingConfiguration();
         return () => { active = false; };
-    }, [division?.ranking_tier_id, division?.ranking_category]);
+    }, [division?.ranking_tier_id, division?.ranking_category, event.start_date]);
 
     const hasKnockoutStage = useMemo(() => draft?.matches?.some((match) => match.stage === 'knockout') || false, [draft?.matches]);
 
     const rankingReview = useMemo(() => {
         if (activeDrawKind !== 'main' || savedDraw?.status !== 'completed' || !hasKnockoutStage) return [];
         const pointsByRound = new Map(rankingPointsTable.map((item) => [item.round_code, item]));
-        return deriveKnockoutPlacementProposals({ entries: draft.entries, matches: draft.matches, tierCode: rankingTier?.code })
+        return deriveKnockoutPlacementProposals({ entries: draft.entries, matches: draft.matches, tierCode: rankingTier?.code, legacy: sapaScheduleVersion(event.start_date, rankingTier) === 1 })
             .map((proposal) => {
                 const priced = pricePlacement(proposal, rankingPointsTable, savedDraw.scoring_rules?.ranking_points);
                 const selectedRoundCode = placementOverrides[proposal.entry_id] || priced.selectedRoundCode;
                 return { ...priced, selectedRoundCode, pointsRule: selectedRoundCode === priced.selectedRoundCode ? priced.pointsRule : pointsByRound.get(selectedRoundCode) || null };
             });
-    }, [activeDrawKind, savedDraw?.status, draft, hasKnockoutStage, rankingPointsTable, rankingTier?.code, placementOverrides, savedDraw?.scoring_rules]);
+    }, [activeDrawKind, savedDraw?.status, draft, hasKnockoutStage, rankingPointsTable, rankingTier, event.start_date, placementOverrides, savedDraw?.scoring_rules]);
 
     const rankingAwardsByPlayerId = useMemo(() => new Map(rankingAwards.map((award) => [String(award.player_id), award])), [rankingAwards]);
     const unpricedRankingReview = useMemo(() => rankingReview.filter((proposal) => !proposal.pointsRule || !proposal.selectedRoundCode), [rankingReview]);

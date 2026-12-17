@@ -12,6 +12,7 @@ import {
     Info, Layers, FileText, ImageIcon, Check, Eye, EyeOff, Copy, Pencil, ClipboardList, Shield, AlertTriangle,
     UserPlus, RefreshCcw, ExternalLink, Repeat
 } from 'lucide-react';
+import { sapaBuilderSchedule } from '../../utils/sapaSchedule.js';
 import CancelEventButton from './CancelEventButton';
 import CancelEventDialog from './CancelEventDialog.admin.jsx';
 import { supabase } from '../../supabaseClient';
@@ -53,7 +54,6 @@ const STANDARD_DIVISIONS = DIVISION_GROUPS.flatMap((g) => g.items);
 
 const FORMATS = ['TBC','Knockout', 'Groups', 'Groups + Knockout', 'Round Robin', 'Americano', 'Mexicano'];
 const SAPA_STATUSES = ['None', 'Bronze', 'Silver', 'Gold', 'Super Gold', 'Major'];
-const SAPA_WINNER_POINTS = { None: '', Bronze: '300', Silver: '500', Gold: '1000', 'Super Gold': '1500', Major: '2600' };
 const SAPA_LICENSE_TIERS = new Set(['Gold', 'Super Gold', 'Major']);
 const PAYMENT_METHODS = [
     { value: 'platform', label: 'Collect through 4M Event Manager' },
@@ -81,11 +81,6 @@ const resolveScoringPoint = (source) => {
     }
     if (source?.golden_point === false) return 'advantage';
     return 'golden';
-};
-const sapaBadgeText = (status) => {
-    const points = SAPA_WINNER_POINTS[status];
-    if (!status || status === 'None' || !points) return '';
-    return `SAPA ${status.toUpperCase()} ${points}`;
 };
 const ENTRY_FEE_WARN_THRESHOLD = 50;
 
@@ -779,7 +774,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     const [step, setStep] = useState(1);
     const [form, setForm] = useState(blankForm);
     const [divisions, setDivisions] = useState([emptyDivision()]);
-    const [rankingTiers, setRankingTiers] = useState([]);
+    const [rawTiers, setRankingTiers] = useState([]);
+    const { rankingTiers, winnerPoints: SAPA_WINNER_POINTS, categories: rankingDivisions, badge: sapaBadgeText } =
+        useMemo(() => sapaBuilderSchedule(rawTiers, form.start_date), [rawTiers, form.start_date]);
     const [federations, setFederations] = useState([]);
     const [adminEmail, setAdminEmail] = useState(null);
     const [removedDivisionIds, setRemovedDivisionIds] = useState([]);
@@ -837,7 +834,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     }, []);
 
     useEffect(() => {
-        supabase.from('ranking_tiers').select('id, code, name, max_points, display_order')
+        supabase.from('ranking_tiers').select('id, code, name, max_points, display_order, revised_from, previous_max_points')
             .eq('is_active', true).order('display_order')
             .then(({ data, error }) => {
                 if (!error) setRankingTiers(data || []);
@@ -1415,6 +1412,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             }
             // Auto-set registration opens/closes for new events until user edits them.
             if (name === 'start_date' && val && !isEditing) {
+                const schedule = sapaBuilderSchedule(rawTiers, val);
+                if (!pointsTouchedRef.current && prev.sapa_status) next.points = schedule.winnerPoints[prev.sapa_status] ?? '';
+                if (prev.organiser_badge_text === sapaBadgeText(prev.sapa_status)) next.organiser_badge_text = schedule.badge(prev.sapa_status);
                 if (prev.is_weekly) {
                     if (!regCloseTouchedRef.current) {
                         next.registration_closes_at = `${val}T${(prev.start_time || '17:00').slice(0, 5)}`;
@@ -4539,7 +4539,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                                             <label className={labelClass}>Ranking category</label>
                                                                             <SearchableDropdown searchable={previewTheme} value={d.ranking_category} onChange={(e) => updateDivision(d._key, { ranking_category: e.target.value })} className={inputClass} disabled={!d.ranking_tier_id}>
                                                                                 <option value="">Select category</option>
-                                                                                {[1, 2, 3, 4].map((category) => <option key={category} value={category}>Category {category}</option>)}
+                                                                                {rankingDivisions.length < 4 && d.ranking_category === '4' && <option value="4" disabled>Legacy category 4 · choose a division</option>}
+                                                                                {rankingDivisions.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}
                                                                             </SearchableDropdown>
                                                                         </div>
                                                                     </>}
@@ -4849,7 +4850,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                             </div>
                                             <div className="md:col-span-2">
                                                 <label className={labelClass}>Points breakdown</label>
-                                                <RichTextEditor value={form.points_breakdown} onChange={(html) => setField('points_breakdown', html)} placeholder="Optional — e.g. Winner: 1000 pts, Finalist: 750 pts..." />
+                                                <RichTextEditor value={form.points_breakdown} onChange={(html) => setField('points_breakdown', html)} placeholder="Optional — for example, Gold Open awards 1,000 points for first and 600 for second." />
                                             </div>
                                             <div className="md:col-span-2">
                                                 <label className={labelClass}>Prize money breakdown</label>
