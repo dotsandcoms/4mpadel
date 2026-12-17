@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadOrganisationActivity, loadOrganisationActivityDetails } from '../src/pages/admin-preview/organisationActivityData.js';
+import { loadOrganisationActivity, loadOrganisationActivityDetails, loadSanctionHistory } from '../src/pages/admin-preview/organisationActivityData.js';
 
 const context = { userId: 'staff', scopeId: 'all', signal: new AbortController().signal };
 function fixture(...responses) {
@@ -15,7 +15,8 @@ function fixture(...responses) {
       return {
         select(fields) { query.fields = fields; return this; },
         in(...filter) { query.filter = filter; return this; },
-        eq(...filter) { query.filter = filter; return this; },
+        eq(...filter) { (query.matches ??= []).push(filter); return this; },
+        limit(count) { query.limit = count; return this; },
         order(field, options) { query.order.push([field, options.ascending]); return this; },
         range(...range) { query.range = range; return this; },
         abortSignal(signal) { query.signal = signal; return this; },
@@ -73,5 +74,30 @@ test('activity and details stay platform-only and details are loaded for the sel
   assert.equal(queries.length, 0);
   assert.deepEqual(await loadOrganisationActivityDetails(client, context, '42'), details);
   assert.equal(queries[0].fields, 'id,details');
-  assert.deepEqual(queries[0].filter, ['id', '42']);
+  assert.deepEqual(queries[0].matches, [['id', '42']]);
+});
+
+test('sanction history only reads the selected host and exact event for an active platform reviewer', async () => {
+  const venue = { from: 'Central Courts', to: 'Riverside' };
+  const { client, queries } = fixture(
+    { error: { code: '42703', message: 'column org_audit_log.organisation_id does not exist' } },
+    { data: [
+      { created_at: '2026-12-10', venue, payment_account_number: { from: 'private', to: 'private' } },
+      { action: 'event.created', created_at: '2026-12-08', initial: 'pending' },
+    ] },
+    { error: { code: '42501' } },
+  );
+  const id = '9007199254740993';
+  const grant = { superAdmin: true };
+  assert.equal(await loadSanctionHistory(client, context, { superAdmin: false }, id, 'club'), null);
+  assert.equal(await loadSanctionHistory(client, { ...context, scopeId: 'org:club' }, grant, id, 'club'), null);
+  assert.equal(await loadSanctionHistory(client, context, grant, id, null), null);
+  assert.equal(queries.length, 0);
+  const history = await loadSanctionHistory(client, context, grant, id, 'club');
+  assert.deepEqual(history.edits, [{ at: '2026-12-10', fields: { venue } }]);
+  assert.equal(history.submittedAt, '2026-12-08');
+  assert.deepEqual(queries[1].matches, [['entity_type', 'event'], ['entity_id', id], ['organization_id', 'club']]);
+  assert.match(queries[1].fields, /venue:details->changes->venue/);
+  assert.doesNotMatch(queries[1].fields, /actor_email|payment|\*|,details(,|$)/);
+  assert.deepEqual(await loadSanctionHistory(client, context, grant, id, 'club'), { unavailable: true });
 });

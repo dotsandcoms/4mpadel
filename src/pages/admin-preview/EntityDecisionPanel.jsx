@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ClipboardCheck, X } from 'lucide-react';
 import { ProfileSummary } from './EntityProfileOverview.jsx';
-import EntityProfileReviewValue from './EntityProfileReviewValue';
+import { AmendmentReview, SanctionReview } from './EventDecisionDetails.jsx';
 import { loadEntityDecision, loadEntityDecisionTargets, saveEntityDecision } from './entityDecisions';
 import { decisionCount } from './adminReviewData.js';
 import { dateLabel } from './playersData.js';
@@ -31,7 +31,7 @@ function FederationRequests({ data, disabled, inspect, status }) {
           </div>
           <button type="button" className="ap-secondary" disabled={disabled} aria-label={`${button} for ${name}`}
             onClick={event => inspect(type, row, event.currentTarget)}>
-            {active && status.busy ? <span role="status">Checking access…</span> : button}
+            {active && status.busy ? <span role="status">Loading review…</span> : button}
           </button>
         </li>;
       })}</ul>
@@ -63,15 +63,6 @@ function FederationReview({ entity, review, busy, close, lockScroll, children })
     </button></header>
     {children}
   </dialog>;
-}
-
-function AmendmentChanges({ fields }) {
-  return <dl>{Object.entries(fields).map(([field, { from, to }])=><div key={field}><dt>{field.replaceAll('_',' ')}</dt>
-    <dd className="of-review-pair">
-      <div><small>Current</small><EntityProfileReviewValue field={field} value={from}/></div>
-      <div><small>Proposed</small><EntityProfileReviewValue field={field} value={to}/></div>
-    </dd>
-  </div>)}</dl>;
 }
 
 export default function EntityDecisionPanel({
@@ -126,7 +117,7 @@ export default function EntityDecisionPanel({
     setOutcome('');
     setNotes('');
     try {
-      const item = await loadEntityDecision(client,kind,entity,action,target,{userId,scopeId,signal});
+      const item = await loadEntityDecision(client,kind,entity,action,target,{userId,scopeId,signal,includeHistory:true});
       if (!signal?.aborted) {
         onOpenReview?.();
         setReview(item);
@@ -193,23 +184,17 @@ export default function EntityDecisionPanel({
   </>;
   const decision = review && <section className="of-notice" aria-label="Decision review">
       {!sanctionTarget && <h3>{review.name}</h3>}
-      {kind === 'federations' && <RequestDetails row={review.row} />}
-      {review.action === 'application' && <p>Approve the organisation for public listing and grant the applicant owner access.</p>}
-      {review.action === 'sanction' && <p role={review.approvalBlock ? 'status' : undefined}>
-        {review.federationOnly ? 'This approves federation sanctioning only. 4M reviews publication separately.'
-          : review.approvalBlock || 'Approval publishes the sanctioned event.'}
-      </p>}
-      {review.action === 'amendment' && <><p>Review the proposed field changes. The current event stays live during review.</p>
-        {review.approvalBlock && <p role="status">{review.approvalBlock}</p>}
-        <AmendmentChanges fields={review.plan?.fields ?? Object.fromEntries(Object.entries(review.patch || {})
-          .map(([field,to])=>[field,{from:review.row[field],to}]))}/>
-        {review.plan?.divisions.length > 0 && <section aria-label="Division changes"><h4>Division changes</h4>
-          {review.plan.divisions.map(({action,id,name,changes},index)=><div key={id ?? index}>
-            <h5>{({add:'Add',update:'Update',remove:'Remove'})[action]} {name}</h5>
-            {changes && <AmendmentChanges fields={changes}/>}
-          </div>)}
-        </section>}
+      {review.action === 'application' && <p>{review.row.contact_email
+        ? <>Approval lists this organisation publicly and grants owner access to <strong>{review.row.contact_email}</strong>.</>
+        : 'Approval lists this organisation publicly. Owner access requires a contact email.'}</p>}
+      {review.action === 'sanction' && (kind === 'federations'
+        ? <SanctionReview review={review} federation={entity} />
+        : <p role={review.approvalBlock ? 'status' : undefined}>{review.approvalBlock || 'Approval publishes the sanctioned event.'}</p>)}
+      {review.action === 'amendment' && <>
+        {kind === 'federations' && <RequestDetails row={review.row} />}
+        <AmendmentReview review={review} />
       </>}
+      {kind === 'federations' && status.error && <p role="alert">{status.error}</p>}
       <div className="of-decision-actions">
         <button type="button" className="ap-secondary" aria-pressed={outcome==='approve'} disabled={disabled || attempt.current || Boolean(review.approvalBlock)} onClick={()=>setOutcome('approve')}>Approve</button>
         <button type="button" className="ap-secondary" aria-pressed={outcome==='reject'} disabled={disabled || attempt.current} onClick={()=>setOutcome('reject')}>Reject</button>
@@ -233,7 +218,7 @@ export default function EntityDecisionPanel({
         {pendingCount === 0 ? <p>No decisions are waiting for review.</p> : requests}
       </details>}
       {review && <FederationReview {...{entity, review, close}} busy={disabled} lockScroll={Boolean(queued)}>
-        {feedback}{decision}
+        {decision}
       </FederationReview>}
     </>;
   }
