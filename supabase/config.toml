@@ -74,3 +74,9 @@ enabled = true
 # Authenticates the server scheduler in the handler. Requests carry no recipients.
 verify_jwt = false
 entrypoint = "./functions/deliver-annual-license-emails/index.ts"
+
+[functions.deliver-tournament-results]
+enabled = true
+# Only the scheduler's worker secret is accepted. Recipients come from confirmed finishes.
+verify_jwt = false
+entrypoint = "./functions/deliver-tournament-results/index.ts"

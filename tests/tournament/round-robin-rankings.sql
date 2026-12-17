@@ -3,8 +3,11 @@
 savepoint rankings_check;
 reset role;
 select test_fixture.claims(6,6) as claims \gset
-insert into public.players(id,name,email,approved)
-  select n,'Fixture '||n,'fixture-'||n||'@example.invalid',true from generate_series(960001,960008) n;
+insert into public.players(id,name,email,approved,notification_prefs)
+  select n,'Fixture '||n,'fixture-'||n||'@example.invalid',true,
+    jsonb_build_object('tournament_finished',n<>960008) from generate_series(960001,960008) n;
+insert into auth.users(id,email,email_confirmed_at)
+  select gen_random_uuid(),email,now() from public.players where id between 960001 and 960008;
 do $$
 declare
   event bigint;
@@ -19,8 +22,12 @@ declare
   receipt jsonb;
   sheet jsonb;
   expected integer[];
+  batch jsonb;
+  claim jsonb;
 begin
   assert not has_function_privilege('authenticated','private.native_award_placements(uuid,integer)','execute');
+  assert not has_function_privilege('authenticated','public.tournament_result_email_jobs(text,jsonb)','execute');
+  assert not has_table_privilege('service_role','private.tournament_result_emails','select');
   for category in 2..3 loop
     event:=960100+category;
     division:=gen_random_uuid();
@@ -37,6 +44,9 @@ begin
       values(draw,event,division,'group_only','published',1,
         case when category=3 then '{"match_format":{"group":"timed_games_30"}}'::jsonb else '{}'::jsonb end);
     insert into public.draw_groups(id,draw_id,name) values(pool,draw,'A');
+    insert into public.event_registrations(event_id,division_id,division,full_name,email,partner_name,partner_email,status,payment_status)
+      select event,division,'Men''s Advanced','A'||i,'fixture-'||(959999+2*i)||'@example.invalid',
+        'B'||i,'fixture-'||(960000+2*i)||'@example.invalid','registered','paid' from generate_series(1,4) i;
     insert into public.draw_entries(id,draw_id,group_id,team_name,player_one_id,player_two_id,player_one_name,player_two_name)
       select teams[i],draw,pool,'Pair '||i,959999+2*i,960000+2*i,'A'||i,'B'||i from generate_series(1,4) i;
     insert into public.draw_matches(draw_id,group_id,stage,round_code,round_label,round_number,bracket_position,
@@ -51,9 +61,35 @@ begin
     perform public.tm_host_division_finalisation(org,event,division,proof->>'fingerprint');
     assert not exists(select from private.tm_rankings_handoff_candidates(event,null,null,null));
     proof:=public.tm_review_tournament_finish(event,org);
+    assert not exists(select from private.tournament_result_emails where event_id=event);
+    assert not exists(select from public.tournament_notification_jobs where event_id=event and type='tournament_finished');
     perform public.tm_finish_reviewed_tournament(event,org,proof->>'reviewToken');
     perform public.tm_finish_reviewed_tournament(event,org,proof->>'reviewToken');
     assert public.tm_rankings_handoff_status(event,org)#>>'{rows,0,state}'='awaiting_review';
+    assert (select count(*)=8 from private.tournament_result_emails where event_id=event);
+    assert (select count(*)=8 and count(distinct email)=8 and bool_and(path='/events/'||event||'?tab=Results')
+      from public.tournament_notification_jobs where event_id=event and type='tournament_finished');
+    -- Simulate the scheduler in a later transaction (now() is fixed in this rollback).
+    update public.tournament_notification_jobs set fire_at=now() where event_id=event;
+    perform public.refresh_tournament_notifications();
+    perform public.refresh_tournament_notifications();
+    assert (select count(*)=8 and count(*) filter(where status='skipped')=1
+      and bool_and(not (public.push_delivery_context(id) ? 'skip')) filter(where status='pending')
+      from public.push_outbox where type='tournament_finished' and path='/events/'||event||'?tab=Results');
+    perform test_fixture.expect_state('select public.tournament_result_email_jobs(''claim'')','42501');
+    perform set_config('request.jwt.claims','{"role":"service_role"}',true);
+    batch:=public.tournament_result_email_jobs('claim');
+    assert jsonb_array_length(batch)=8 and jsonb_array_length(public.tournament_result_email_jobs('claim'))=0;
+    assert batch#>>'{0,details,summary,matches}'='6';
+    assert batch#>>'{0,details,summary,divisions,0,rows,0,name}'='A1 & B1',batch::text;
+    assert (batch#>'{0,details,summary}')::text not like '%@%';
+    claim:=((batch->0)-'details')||jsonb_build_object('payload','test','email',batch#>>'{0,details,email}',
+      'summary',batch#>'{0,details,summary}');
+    assert public.tournament_result_email_jobs('prepare',claim)='true';
+    assert public.tournament_result_email_jobs('sent',claim||'{"providerId":"fixture"}')='true';
+    assert public.tournament_result_email_jobs('prepare',claim) is null;
+    assert public.tournament_result_email_jobs('prepare',(batch->1)||'{"email":"wrong@example.invalid","payload":"test"}') is null;
+    perform test_fixture.claims(1,1);
     assert not exists(select from public.player_ranking_points where event_id=event);
     perform test_fixture.expect_state(format('select public.review_admin_native_ranking_awards(%s,%L,%L)',event,division,draw),'42501');
     perform test_fixture.claims(6,6);
@@ -89,4 +125,4 @@ begin
   end loop;
 end $$;
 rollback to rankings_check;
-\echo Round-robin review, exact placements, stale data, authorisation, idempotent awards and SAPA edition proof passed.
+\echo Round-robin review, finish-only emails and pushes, exact placements, idempotent awards and SAPA edition proof passed.

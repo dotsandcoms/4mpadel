@@ -5,6 +5,7 @@ reset role;
 \ir ../../supabase/migrations/20261217160619_timed_round_robin_games.sql
 \ir ../../supabase/migrations/20261217160619_timed_round_robin_games.sql
 \ir ../../supabase/migrations/20261217192951_round_robin_ranking_awards.sql
+\ir ../../supabase/migrations/20261217193840_tournament_results_email.sql
 \ir timed-round-robin.sql
 \ir round-robin-rankings.sql
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_quick_event)

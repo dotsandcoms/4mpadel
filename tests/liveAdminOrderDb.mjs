@@ -83,6 +83,10 @@ ${readFunction(delivery, 'public', 'enqueue_push')}
 ${readFunction(delivery, 'public', 'push_preferences_for_email')}
 ${readFunction(notifications, 'public', 'event_notification_participants').replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION')}
 ${readFunction(notifications, 'public', 'plan_tournament_push')}
+${readFunction(notifications, 'public', 'notify_tournament_finalisation')}
+create trigger notify_tournament_finalisation after insert or update on public.tournament_finalisations
+  for each row execute function public.notify_tournament_finalisation();
+${readFunction('supabase/migrations/20261203110148_annual_license_confirmation_email.sql', 'private', 'annual_license_email_recipient')}
 ${readFunction(notifications, 'public', 'notification_quiet_until')}
 ${readFunction('mobile/supabase/migrations/20260928120000_dynamic_event_update_copy.sql', 'public', 'notification_event_details')}
 ${readFunction('mobile/supabase/migrations/20260928140000_followed_registration_closed.sql', 'public', 'refresh_tournament_notifications')}
