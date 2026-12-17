@@ -22,7 +22,7 @@ import { nextPowerOfTwo } from '../../../utils/nativeDrawGenerator.admin.js';
 import { qualificationRuleLabels, qualificationRules, qualificationSize } from '../../../utils/drawQualification.admin.js';
 import { placementRangeOptions, backDrawExplanation } from '../../../utils/drawBackplates.admin.js';
 import { downloadDivisionList } from './utils/tournament/exports';
-import { FORMATS, PUBLISHED, tournamentWorkflow } from './utils/tournament/workflow';
+import { FORMATS, needsFreshDraw, PUBLISHED, tournamentWorkflow } from './utils/tournament/workflow';
 import { canOpenGroupQualification, divisionEntries, generateDivisionDraw, moveDivisionPreviewMatch, swapDivisionPreviewPositions } from './utils/tournament/draws';
 import { listRankingCategories } from './utils/playerRankingSelection';
 import { registrationIssues, registrationPaymentCovered, tournamentDivisionRequiresLicence } from './utils/drawPlayerReview';
@@ -65,7 +65,7 @@ export default function Preparation({ data, workspace, selectedDivision, client,
     const panel = division && <DivisionPanel key={panelKey} {...{ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go, hostEvent }}
         reopenedDrawId={reopenedDrawId} onDrawReopened={setReopenedDrawId} />;
     return <div className="tm-stack">
-        <div className="tm-between"><div><h2>{({ players: 'Players', divisions: 'Classes / Divisions', draws: 'Draws' })[workspace]}</h2><p className="muted">{({ players: (data.hostDrawPreparation ? 'Review entries and eligibility for this draw.' : 'Manage entries, payments and eligibility. Confirm your player lists.'), divisions: 'Set up divisions, match rules and seed order.', draws: 'Create, preview and publish the draw for each division.' })[workspace]}</p></div>{workspace === 'players' && <label className="tm-field">Division<SearchableDropdown className="tm-input" value={divisionId} onChange={e => selectDivision(data.divisions.find(d => String(d.id) === e.target.value).id)}>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>}</div>
+        <div className="tm-between"><div><h2>{({ players: 'Players', divisions: 'Classes / Divisions', draws: 'Draws' })[workspace]}</h2><p className="muted">{({ players: (data.hostDrawPreparation ? 'Review entries and eligibility for this draw.' : 'Manage entries, payments and eligibility. Confirm your player lists.'), divisions: 'Set up divisions, match rules and seed order.', draws: data.privateSchedulePlanning ? 'Save a private draw for each division, then plan courts in Schedule.' : 'Create, preview and publish the draw for each division.' })[workspace]}</p></div>{workspace === 'players' && <label className="tm-field">Division<SearchableDropdown className="tm-input" value={divisionId} onChange={e => selectDivision(data.divisions.find(d => String(d.id) === e.target.value).id)}>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>}</div>
         {!division ? <div className="tm-empty">{data.hostDrawPreparation ? 'This event has no active divisions to prepare.' : 'Add divisions in Event Details to begin.'}</div> : workspace === 'divisions' ? <>
             <div className="tm-division-cards">{data.divisions.map(d => {
                 const saved = data.confirmations.find(c => c.division_id === d.id)?.configuration;
@@ -81,7 +81,7 @@ export default function Preparation({ data, workspace, selectedDivision, client,
                     <div><small>Format</small><p>{FORMATS[format] || 'To be configured'}</p></div><div><small>Match format</small><p>{format?.includes('americano') ? 'Rally points' : matchFormat || 'To be configured'}</p></div>
                     <button className="tm-button quiet" aria-expanded={editingDivision && divisionId === d.id} onClick={() => { if (selectedDivision === d.id) setEditingDivision(open => !open); else selectDivision(d.id); }}>{editingDivision && divisionId === d.id ? 'Close' : 'Edit'}<ChevronRight size={13} /></button>
                 </article>;
-            })}</div>{editingDivision && panel}<div className="tm-notice info">{data.hostDrawPreparation ? 'Confirm the format and seeds for each division.' : 'Each division has its own format and seeds. The schedule combines all divisions once their draws are published.'}</div>
+            })}</div>{editingDivision && panel}<div className="tm-notice info">{data.hostDrawPreparation ? 'Confirm the format and seeds for each division.' : 'Each division has its own format and seeds. The schedule combines all active divisions.'}</div>
         </> : workspace === 'draws' ? <div className="tm-draw-layout"><aside className="tm-division-rail" aria-label="Select draw division"><p className="eyebrow">Select division</p>{data.divisions.map(d => <button key={d.id} className={'tm-division-choice ' + (divisionId === d.id ? 'selected' : '')} style={{ '--division-color': colours.get(d.id)?.color }} aria-pressed={divisionId === d.id} onClick={() => selectDivision(d.id)}><strong>{d.name}</strong><small>{data.registrations.filter(r => r.division_id === d.id && r.status !== 'withdrawn').length} entries</small></button>)}</aside>{panel}</div> : panel}
     </div>;
 }
@@ -193,10 +193,15 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const seedsConfirmed = Boolean(confirmation?.seeds_confirmed_at) && confirmation?.seeds_valid !== false && !nativeSourceChanged
         && (!nativeSource || Boolean(currentEdition && !editionIssue?.playerReview && !editionIsWorkingCopy && review.seeds?.length === entries.length));
     const canOpenDraws = data.capabilities.includes('draws');
-    const canPlanCourts = data.capabilities.includes('schedule') && tournamentWorkflow(data).canPlanSchedule;
+    const workflow = tournamentWorkflow(data);
+    const scheduleFirst = workflow.privatePlanning && !rotationFormat;
+    const canPlanCourts = data.capabilities.includes('schedule') && workflow.canPlanSchedule;
+    const remaining = workflow.planningBlockers[0];
+    const needsCourtHours = !data.playDays?.some(day => day.is_active);
     const ready = playersConfirmed && formatConfirmed && (rotationFormat || seedsConfirmed);
-    const draftRevision = draw?.scoring_rules?.preparation_revision;
-    const needsFreshDraft = draftRevision != null && Number(draftRevision) !== Number(confirmation?.revision);
+    const needsFreshDraft = needsFreshDraw(draw, confirmation)
+        || (scheduleFirst && draw?.status === 'draft' && data.privateScheduleBlockers.some(block =>
+            String(block.divisionId) === String(division.id) && block.reason === 'refresh-draft'));
     const replacesPlannedMatches = preview && data.schedule && data.matches.some(match => match.draw_id === draw?.id && data.schedule.assignments?.[match.id]);
     const canSwapSaved = canOpenDraws && ready && !needsFreshDraft && !preview && draw?.status === 'draft'
         && draw.format === 'knockout' && !draw.published_at && typeof client.reviewOpeningPairing === 'function';
@@ -394,9 +399,25 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 ['Seeding', rotationFormat ? 'Rotation format' : seedingSummary || entries.length + ' ranked entries', rotationFormat ? 'Not required' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'],
             ].map(([label, value, status], index) => <div className="tm-draw-setting" key={label}><span aria-hidden="true">{index + 1}</span><div><small>{label}</small><h3>{value}</h3><small className={status === 'Confirmed' ? 'tm-confirmed' : ''}>{status}</small></div></div>)}</section>
             <UnstartedDrawReopening {...{ data, draw, client, act, busy }} onReopened={onDrawReopened} />
-            <section className="tm-panel tm-stack"><div className="tm-between"><div><h3>{FORMATS[config.format] || FORMATS[draw?.format]}</h3><p className="muted">{draw ? 'Saved draw: ' + draw.status : 'Generate a preview when preparation is confirmed.'}</p></div><div className="tm-actions">{!locked && <button className="tm-button primary" disabled={busy || !ready} onClick={generate}>{draw ? 'Regenerate draw preview' : 'Generate draw preview'}</button>}{preview && <button className="tm-button" disabled={busy} onClick={() => act(() => client.saveDraw(data, division.id, preview), 'Private draw saved')}>Save draft</button>}</div></div>
+            <section className="tm-panel tm-stack"><div className="tm-between"><div><h3>{FORMATS[config.format] || FORMATS[draw?.format]}</h3><p className="muted">{draw ? 'Saved draw: ' + draw.status : 'Generate a preview when preparation is confirmed.'}</p></div><div className="tm-actions">{!locked && <button className={preview || (draw && scheduleFirst && !needsFreshDraft) ? 'tm-button quiet' : 'tm-button primary'} disabled={busy || !ready} onClick={generate}>{draw ? 'Regenerate draw preview' : 'Generate draw preview'}</button>}{preview && <button className="tm-button primary" disabled={busy} onClick={() => act(() => client.saveDraw(data, division.id, preview), 'Private draw saved')}>Save draft</button>}</div></div>
+                {preview && <p className="tm-notice info" role="status">Preview only. Check the matchups below, then save the draft to keep your changes private.</p>}
+                {!preview && ready && needsFreshDraft && <p className="tm-notice" role="alert">
+                    The setup changed after this draw was saved. Regenerate the preview, check the matchups and save the new draft before scheduling.
+                </p>}
+                {!preview && ready && !needsFreshDraft && scheduleFirst && draw?.status === 'draft' &&
+                    <div className={'tm-notice tm-between' + (canPlanCourts && !needsCourtHours && !staleCourtPlan ? ' info' : '')} role="status">
+                        <div><strong>Private draw saved</strong>
+                            <p>{!canPlanCourts ? remaining?.message || 'A schedule manager can plan courts for this event.'
+                                : needsCourtHours ? 'Select at least one playing day and save court hours to continue.'
+                                : staleCourtPlan ? 'The schedule needs updating. Review pinned bookings and rebuild the draft.'
+                                : data.schedule ? 'Review the timetable in Schedule. You can publish there when you’re ready.'
+                                : 'Next, set match times and generate a private schedule. Players won’t see the draw or receive alerts.'}</p></div>
+                        {canPlanCourts ? <button className="tm-button primary" onClick={() => go(needsCourtHours && data.capabilities.some(c => ['settings', 'host_schedule_settings'].includes(c)) ? 'details' : 'schedule', division.id)}>
+                            {needsCourtHours ? 'Set court availability' : data.schedule ? 'Review schedule' : 'Plan courts privately'} <ArrowRight size={14} />
+                        </button> : remaining && remaining.divisionId !== division.id && <button className="tm-button primary" onClick={() => go('draws', remaining.divisionId)}>Open next draw</button>}
+                    </div>}
                 <RoundFormatFields config={config} bracketSize={eliminationSize} />
-                {!ready && !locked && <div className="tm-notice tm-stack"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
+                {!ready && !locked && <div className="tm-notice tm-stack" role="alert"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
                     <div className="tm-actions">{!playersConfirmed && canReviewPlayers && <button className="tm-button quiet" onClick={() => go('players', division.id)}>Review player list <ArrowRight size={12} /></button>}{(!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds') && <button className={playersConfirmed ? 'tm-button primary' : 'tm-button quiet'} onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={12} /></button>}</div></div>}
                 {replacesPlannedMatches && <p className="tm-notice">This preview replaces scheduled fixtures. Rebuild the private court plan after saving the draw.</p>}
                 {preview?.format === 'knockout' && <EditOpeningPositions matches={previewMatches} busy={busy}
@@ -407,7 +428,6 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                     onSave={(review, first, second) => act(() => client.swapOpeningPairing(data, draw, review, first, second), 'Opening positions saved in the private draw.')} />}
                 {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr>{drawTable.headers}</tr></thead><tbody>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
-                {draw?.status === 'draft' && !preview && (!ready || needsFreshDraft) && <p className="muted">Save a fresh preview after confirming the current setup to publish this draw.</p>}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
                     {playersWithoutProfiles.length > 0 && <details className="tm-notice">
                         <summary>{playersWithoutProfiles.length} {playersWithoutProfiles.length === 1 ? 'player needs' : 'players need'} a 4M profile link before points can be awarded</summary>
@@ -415,6 +435,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                         {canReviewPlayers && <button type="button" className="tm-button quiet" disabled={busy}
                             onClick={() => go('players', division.id)}>Review player list</button>}
                     </details>}
+                    {!scheduleFirst && <>
                     {client.drawPublication ? <TournamentDrawPublication {...{ client, data, draw, division, busy, act }} /> :
                         <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />{rotationFormat ? 'I have checked the players and rotation.' : 'I have checked the entrants, byes and matchups.'}</label>}
                     <div className="tm-actions">
@@ -423,6 +444,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                     </div>
                     {staleCourtPlan && <p className="muted">Review the court bookings before publishing the timetable.</p>}
                     {hostPreparation && !data.event.is_visible && <p className="muted">Make the event public before publishing its draw.</p>}
+                    </>}
                 </>}
                 {client.drawPublication && ['published', 'in_progress'].includes(draw?.status) &&
                     <TournamentDrawPublication {...{ client, data, draw, division, busy, act }} />}

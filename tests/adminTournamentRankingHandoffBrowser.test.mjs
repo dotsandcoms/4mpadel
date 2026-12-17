@@ -59,6 +59,11 @@ if (window.flowPhase) {
         privateSchedulePlanning: ['private-schedule', 'publish-draw'].includes(phase),
         privateScheduleBlockers: [],
     });
+    if (window.staleDraw) {
+        snapshot.draws[0].scoring_rules = { preparation_revision: 2 };
+        snapshot.confirmations[0].revision = 3;
+        snapshot.privateScheduleBlockers = [{ divisionId, reason: 'refresh-draft' }];
+    }
     if (phase === 'finished' && window.finishedKnockout) {
         // The draw alone still qualifies for a Silver plate. Finishing the event hides this optional setup.
         Object.assign(snapshot.draws[0], { updated_at: finishedAt, scoring_rules: { plate_mode: 'none' } });
@@ -253,6 +258,24 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
         }
     });
 
+    await t.test('private setup shows the saved day, inactive-day requirement and stale draw action', async () => {
+        await withRole('organiser', { flowPhase: 'private-schedule',
+            testRoute: testEventPath.replace('workspace=results', 'workspace=details') }, async page => {
+            await waitForText(page, 'Availability saved');
+            await page.click('.tm-court-day input[type=checkbox]');
+            await waitForText(page, 'Hours on inactive days are excluded');
+            assert.equal(await page.$eval('.tm-court-day + div + [role="alert"] + .tm-actions button', button => button.disabled), true);
+            await page.click('.tm-court-day input[type=checkbox]');
+            await waitForText(page, 'Open court schedule');
+        });
+        await withRole('organiser', { flowPhase: 'private-schedule', staleDraw: true,
+            testRoute: testEventPath.replace('workspace=results', 'workspace=draws') }, async page => {
+            await waitForText(page, 'The setup changed after this draw was saved');
+            assert.equal(await page.$('[aria-label="Publish draw"]'), null);
+            assert.equal(await page.$('[aria-label="Send push notifications"]'), null);
+        });
+    });
+
     await t.test('the organiser sees a missing points profile before publishing a ranked draw', () =>
         withRole('organiser', { flowPhase: 'publish-draw', missingDraftProfile: true,
             testRoute: testEventPath.replace('workspace=results', 'workspace=draws') }, async page => {
@@ -275,7 +298,7 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
             ['format', 'Prepare', 'Review format and seeding', 'divisions', true],
             ['draw', 'Prepare', 'Create the draw', 'draws', true],
             ['private-schedule', 'Schedule', 'Plan the court schedule', 'schedule'],
-            ['publish-draw', 'Prepare', 'Review the draw', 'draws', true],
+            ['publish-draw', 'Schedule', 'Review the private schedule', 'schedule'],
             ['publish-schedule', 'Schedule', 'Publish the court schedule', 'schedule'],
             ['live', 'Live', 'Run matches and enter scores', 'results'],
             ['finalise', 'Results', 'Finalise the divisions', 'results'],

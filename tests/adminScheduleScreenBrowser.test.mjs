@@ -46,6 +46,36 @@ window.showLongNames = () => {
     root.render(<App key="long" snapshot={{ ...data, entries, tournamentFinish: { finishedAt: '2034-10-04T18:42:00Z' },
         schedule: { ...data.schedule, status: 'published' } }} />);
 };
+window.startPrivatePlan = () => {
+    const entries = Array.from({ length: 8 }, (_, index) => ({ id: String(index), draw_id: 'draw',
+        team_name: 'Pair ' + index, player_one_name: 'Player ' + index }));
+    const games = [[0,1],[2,3],[0,2],[1,3],[0,3],[1,2]].flatMap(([one,two], i) =>
+        [0,4].map(offset => ({ id: 'game-' + offset + '-' + i, draw_id: 'draw', group_id: 'group-' + offset,
+            status: 'pending', stage: 'group', round_number: Math.floor(i / 2) + 1, bracket_position: i % 2 + 1,
+            entry_one_id: String(one + offset), entry_two_id: String(two + offset) })));
+    const snapshot = { ...data, capabilities: ['settings','schedule','draws'], entries, matches: games,
+        privateSchedulePlanning: true, privateScheduleBlockers: [], schedule: null,
+        draws: [{ ...data.draws[0], format: 'group_knockout', status: 'draft', group_count: 2, advancers_per_group: 4,
+            updated_at: '2034-10-01T08:00:00Z', scoring_rules: {} }],
+        playDays: [{ ...data.playDays[0], start_time: '07:00', end_time: '11:00', courts_count: 2, minimum_break_minutes: 10 }],
+    };
+    window.actions = [];
+    const client = {
+        saveSchedule: async (_, plan) => {
+            window.actions.push('save');
+            window.plan = plan.assignments;
+            snapshot.schedule = { ...plan, revision: 1, status: 'draft', source_fingerprint: 'test' };
+        },
+        drawPublication: async (_, choice) => {
+            if (choice) window.actions.push('publish');
+            return { available: true, scheduleRequired: true, scheduleReady: true, scheduleRevision: 1,
+                draws: [{ ...snapshot.draws[0], notify: false, matches: 12, pairings: [], review: 'review' }] };
+        },
+    };
+    const render = () => root.render(<Schedule key={'private-' + (snapshot.schedule?.revision ?? 0)}
+        data={snapshot} client={client} act={async save => { await save(); render(); }} />);
+    render();
+};
 window.leave = () => root.unmount();
 `;
 
@@ -67,6 +97,32 @@ async function openSchedule(t) {
     t.after(() => assert.deepEqual(errors, []));
     return page;
 }
+
+test('two courts fit a private eight-pair draw before the separate review and release steps', async t => {
+    const page = await openSchedule(t);
+    await page.evaluate(() => window.startPrivatePlan());
+    await page.waitForSelector('.tm-stage-times');
+    assert.equal(await page.$$eval('[role="switch"]', items => items.length), 0);
+    assert.match(await page.$eval('[role="alert"]', node => node.textContent), /1140 court minutes.*480/);
+    const press = label => page.evaluate(name => [...document.querySelectorAll('button,summary')]
+        .find(node => node.textContent.trim() === name).click(), label);
+    await press('Use short match estimates');
+    await press('Generate private schedule');
+    await page.waitForFunction(() => window.plan || document.querySelector('[role="alert"]'));
+    const plan = await page.evaluate(() => window.plan || document.querySelector('[role="alert"]').textContent);
+    assert.equal(typeof plan, 'object', String(plan));
+    assert.equal(Object.keys(plan).length, 19);
+    const start = id => plan['draw:future:' + id].scheduled_start.slice(11,16);
+    // UTC for the 08:40, 09:00, 09:30 and 10:15 SAST knockout waves.
+    assert.deepEqual(['r1-m1','r1-m2','r1-m3','r1-m4','r2-m1','r2-m2','r3-m1'].map(start),
+        ['06:40','06:40','07:00','07:00','07:30','07:30','08:15']);
+    assert.equal(plan['draw:future:r3-m1'].scheduled_end.slice(11,16), '08:55');
+    await page.waitForSelector('[aria-label="Publish draw"]');
+    await press('Final review · Publish draws and choose player alerts');
+    assert.deepEqual(await page.$$eval('[role="switch"]', items => items.map(item => item.checked)), [false, false]);
+    assert.deepEqual(await page.evaluate(() => window.actions), ['save']);
+    assert.doesNotMatch(await page.$eval('#root', node => node.textContent), /Publish schedule/);
+});
 
 test('schedule fills the viewport without losing draft moves, scroll or nested dialog focus', async t => {
     const page = await openSchedule(t);

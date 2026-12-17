@@ -74,6 +74,9 @@ do $$ begin
   assert not has_table_privilege('authenticated','private.draw_player_alerts','SELECT');
 end $$;
 select test_fixture.claims(3,3) as claims \gset
+\if :quick_draw
+\ir private-scheduling.sql
+\endif
 do $$ declare review jsonb:=public.tm_draw_publication(947810,null); saved jsonb;
 begin
   assert review#>>'{draws,0,pairings,0,one}'='Team 1';

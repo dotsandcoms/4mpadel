@@ -59,7 +59,11 @@ export default function EventDrawWorkspace({
             <span className={'ap-status ap-status--' + (['published', 'in_progress', 'completed'].includes(draw?.status) ? 'positive' : draw ? 'warning' : 'neutral')}>{draw?.status || 'Not generated'}</span>
             <ChevronRight size={16} />
           </button>
-          {draw?.review && <DrawPublication key={draw.review} draw={draw} division={name} publication={publication} />}
+          {draw?.review && (draw.status === 'draft' && publication.result?.scheduleRequired && (canOpen('schedule') || !publication.result.scheduleReady)
+            ? <p className="draw-release-note" role="status">{publication.result.scheduleReady
+              ? 'Schedule saved. Open the court schedule for final review and player alerts.'
+              : 'Private draw saved. Complete the court schedule before publishing to 4M.'}</p>
+            : <DrawPublication key={draw.review} draw={draw} division={name} publication={publication} />)}
           </Fragment>;
         })}</div>
         {divisions.length === 0 && <p className="ap-empty-inline">Add a division in Tournament Manager before generating a draw.</p>}

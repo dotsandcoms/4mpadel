@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from 'react';
 import TournamentWorkspace from './tournament/TournamentWorkspace.jsx';
-import AdvancedEventDetailsDialog from './AdvancedEventDetailsDialog.jsx';
+import EventEditingDialog from './EventEditingDialog.jsx';
 import CreateEventDialog from './CreateEventDialog.jsx';
 
 const QuickPlayerDrawer = lazy(() => import('./QuickPlayerDrawer'));
@@ -25,6 +25,6 @@ export default function TournamentAdminWorkspace({ client, session, scopeId, ref
         scopeId={scopeId} {...playerAccess} onClose={() => setPlayerId(null)}/>
     </Suspense>}
     {canBuildEvents && editor?.mode === 'create' && <CreateEventDialog client={client} session={session} scopeId={scopeId} onClose={close}/>}
-    {canBuildEvents && editor?.mode === 'edit' && <AdvancedEventDetailsDialog client={client} session={session} scopeId={scopeId} event={editor.event} initialSection={editor.section} initialDivisionId={editor.divisionId} onClose={close}/>}
+    {canBuildEvents && editor?.mode === 'edit' && <EventEditingDialog client={client} session={session} scopeId={scopeId} event={editor.event} initialSection={editor.section} initialDivisionId={editor.divisionId} onClose={close}/>}
   </>;
 }

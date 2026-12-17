@@ -8,7 +8,13 @@ export const localStamp = (date, time) => Date.parse(`${date}T${String(time).sli
 export const localDay = stamp => new Date(Date.parse(stamp) + 120 * minute).toISOString().slice(0, 10);
 export const localTime = stamp => new Date(Date.parse(stamp) + 120 * minute).toISOString().slice(11, 16);
 const iso = ms => new Date(ms).toISOString();
-const intersect = (a, b) => a.some(key => b.includes(key));
+// Future knockout bookings carry the entire qualifying field. Each qualifier
+// can only occupy one slot in a round. Still enforce court and feeder checks.
+function sharePlayers(a, b) {
+    if (a.virtual && b.virtual && a.stage === 'knockout' && b.stage === 'knockout'
+        && a.draw_id === b.draw_id && a.round_number === b.round_number) return false;
+    return a.players.some(key => b.players.includes(key));
+}
 const bookingMoveStates = ['pending', 'scheduled'];
 const fixedPairFormats = ['knockout', 'group_only', 'group_knockout'];
 const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -158,9 +164,10 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
         }
         for (const other of rows) {
             if (other.id <= m.id) continue;
-            const rest = intersect(m.players, other.players) ? minimumRest : 0;
-            if ((rest || intersect(m.players, other.players) || m.court_name === other.court_name)
-                && start < Date.parse(other.scheduled_end) + rest && end + rest > Date.parse(other.scheduled_start)) issues.push(`${m.label} / ${other.label}: ${intersect(m.players, other.players) ? 'shared player or insufficient rest' : 'court overlap'}.`);
+            const shared = sharePlayers(m, other);
+            const rest = shared ? minimumRest : 0;
+            if ((shared || m.court_name === other.court_name)
+                && start < Date.parse(other.scheduled_end) + rest && end + rest > Date.parse(other.scheduled_start)) issues.push(`${m.label} / ${other.label}: ${shared ? 'shared player or insufficient rest' : 'court overlap'}.`);
         }
     }
     return [...new Set(issues)];
@@ -225,7 +232,8 @@ export function reviewBookingShift({ fixtures, assignments, playDays, settings, 
 }
 
 const compareFixtureOrder = (a, b) => a.round_number - b.round_number
-    || String(a.division_id).localeCompare(String(b.division_id)) || a.bracket_position - b.bracket_position;
+    || String(a.division_id).localeCompare(String(b.division_id))
+    || String(a.group_id || '').localeCompare(String(b.group_id || '')) || a.bracket_position - b.bracket_position;
 
 const fixtureRoundKey = match => `${match.draw_id}:${match.stage}:${match.round_number}`;
 
@@ -290,10 +298,19 @@ function roundDeadlines(fixturesById, preference) {
     return deadlines;
 }
 
+export function matchMinutes(match, settings) {
+    const stage = match.stage === 'group' ? 'group' : match.round_code;
+    const estimate = match.format === 'group_knockout' && settings.stageDurations?.[stage];
+    return Number(match.match_duration_minutes || estimate || settings.divisionDurations?.[match.division_id] || settings.duration);
+}
+
 /** Deterministic placement around reserved finals and manually pinned bookings. */
 export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, roundPlan = []) {
     const workflow = tournamentWorkflow(data);
     if (!workflow.canPlanSchedule) throw new Error(workflow.planningBlockers.map(b => b.message).join('; ') || 'Add divisions first.');
+    if (Object.values(suppliedSettings?.stageDurations || {}).some(value => !Number.isInteger(value) || value < 1 || value > 1440)) {
+        throw new Error('Enter 1 to 1,440 whole minutes for each stage.');
+    }
     const settings = { ...defaultSettings(data.divisions), ...suppliedSettings };
     if (!Number.isInteger(Number(settings.duration)) || settings.duration < 1 || !Number.isInteger(Number(settings.rest)) || settings.rest < 0) throw new Error('Match duration must be positive and rest cannot be negative.');
     const finalsTime = settings.finalsTime ?? '';
@@ -323,7 +340,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
     const orderedFinals = finals.filter(m => finalsTime || settings.divisionFinalTimes?.[m.division_id])
         .sort((a, b) => ['ladies_open', 'mens_advanced', 'mens_open', 'other'].indexOf(settings.divisionRoles[a.division_id] || 'other') - ['ladies_open', 'mens_advanced', 'mens_open', 'other'].indexOf(settings.divisionRoles[b.division_id] || 'other'));
     const duration = m => {
-        const minutes = Number(m.match_duration_minutes || settings.divisionDurations?.[m.division_id] || settings.duration);
+        const minutes = matchMinutes(m, settings);
         if (!Number.isInteger(minutes) || minutes < 1) throw new Error('Each division match duration must be a positive whole number.');
         return minutes * minute;
     };
@@ -341,7 +358,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
         return Object.entries(assignments).every(([id, a]) => {
             if (id === m.id) return true;
             const other = fixturesById.get(id);
-            const shared = other && intersect(m.players, other.players);
+            const shared = other && sharePlayers(m, other);
             const rest = shared ? minimumRest : 0;
             return !(shared || court === a.court_name) || start >= Date.parse(a.scheduled_end) + rest || end + rest <= Date.parse(a.scheduled_start);
         });
@@ -371,7 +388,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
             const name = data.divisions.find(d => d.id === m.division_id)?.name || 'Division';
             const conflict = Object.entries(assignments).find(([id, a]) => {
                 const other = fixtures.find(f => f.id === id);
-                return other && intersect(m.players, other.players) && start < Date.parse(a.scheduled_end) + minimumRest && start + duration(m) + minimumRest > Date.parse(a.scheduled_start);
+                return other && sharePlayers(m, other) && start < Date.parse(a.scheduled_end) + minimumRest && start + duration(m) + minimumRest > Date.parse(a.scheduled_start);
             });
             const reason = conflict ? (() => {
                 const other = fixtures.find(f => f.id === conflict[0]);
