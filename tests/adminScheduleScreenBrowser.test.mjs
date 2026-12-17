@@ -148,6 +148,8 @@ test('one court per group keeps the six fixtures in order and the ten-minute sta
             assert.equal(Date.parse(game.scheduled_start), Date.parse('2034-10-03T05:00:00Z') + i * 900000);
         }
     }
+    // The save resolves before React commits the new schedule board.
+    await page.waitForSelector('[aria-label*="QF1 · Group A"]');
     const label = id => page.$eval('[aria-label*="' + id + '"]', node => node.getAttribute('aria-label'));
     assert.match(await label('QF1 · Group A'), /Group A #1 vs Group B #4.*08:40/);
     assert.match(await label('QF2 · Group A'), /Group A #2 vs Group B #3.*08:40/);

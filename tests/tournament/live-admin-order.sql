@@ -319,6 +319,7 @@ savepoint regular_publication;
 rollback to savepoint regular_publication;
 \set quick_draw true
 \ir draw-publication.sql
+\ir quick-match-day.sql
 \unset quick_draw
 \endif
 \endif
