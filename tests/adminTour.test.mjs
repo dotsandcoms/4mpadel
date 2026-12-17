@@ -33,10 +33,11 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
       const app = createRoot(document.getElementById('app'));
       window.renderUser = (id, admin, autoStart = true) => {
         const workspaces = admin ? WORKSPACES : [{ ...WORKSPACES[0], items: [WORKSPACES[0].items[1]] }];
+        const navToggle = <NavigationToggle collapsed={admin} />;
         app.render(<MemoryRouter><div className="ap-root" data-collapsed={admin || undefined}>
-          <Sidebar workspaces={workspaces} page="events" activeWorkspace="operate" />
+          <Sidebar navToggle={!admin && navToggle} workspaces={workspaces} page="events" activeWorkspace="operate" />
           <div className="ap-app">
-            <Topbar collapsed={admin} scope={{label:'Test club'}} scopes={[]} onNotifications={() => window.clicked++}
+            <Topbar navToggle={admin && navToggle} scope={{label:'Test club'}} scopes={[]} onNotifications={() => window.clicked++}
               inbox={{ unread: 2 }} onCreate={admin ? () => window.clicked++ : null}
               tour={<AdminTour key={id} page="events" scopeCount={1} userId={id} autoStart={autoStart} workspaces={workspaces} superAdmin={admin} />} />
             <main id="admin-preview-content" className="ap-main">
