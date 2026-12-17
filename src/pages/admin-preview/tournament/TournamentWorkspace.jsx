@@ -59,7 +59,7 @@ export default function TournamentWorkspace(props) {
         ? { client: raw, session: props.session, scopeId } : undefined;
     return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
 }
-function TournamentController({ client, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, onOpenEventMessages, hostEvent, returnHref, rankingAccess, initialEvents }) {
+function TournamentController({ client, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, renderEventMessages, hostEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const canOpenRankingQueue = Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
@@ -156,14 +156,30 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
             && draw.scoring_rules?.americano?.fixtures?.length > 0))));
     const hostScoring = Boolean(hostEvent && data?.hostDrawPreparation === true && client.scoringStaff
         && !data.event.is_quick_event && !data.event.is_weekly && !data.event.is_league);
-    const hostTabs = ['overview', 'players', 'divisions', 'draws', ...(data?.hostSchedule ? ['schedule', 'details'] : []),
+    const hostTabs = ['overview', 'players', 'divisions', 'draws', 'messaging', ...(data?.hostSchedule ? ['schedule', 'details'] : []),
         ...(hostResults ? ['results'] : []), ...(hostScoring ? ['access'] : [])];
-    const tabs = hostEvent
-        ? visibleWorkspaces([...caps, ...(hostResults ? ['results'] : []), ...(hostScoring ? ['access'] : [])]).filter(([id]) => hostTabs.includes(id))
-        : visibleWorkspaces(caps);
+    const canMessage = !demo && typeof renderEventMessages === 'function';
+    const availableTabs = visibleWorkspaces([...caps, ...(hostResults ? ['results'] : []), ...(hostScoring ? ['access'] : [])], canMessage);
+    const tabs = hostEvent ? availableTabs.filter(([id]) => hostTabs.includes(id)) : availableTabs;
     const fallback = hostEvent ? 'overview' : defaultWorkspace(caps);
     const requested = params.get('workspace') || fallback;
     const workspace = tabs.some(([id]) => id === requested) ? requested : fallback;
+    const workspaceNav = useRef(null);
+    useLayoutEffect(() => {
+        const nav = workspaceNav.current;
+        const active = nav?.querySelector('[aria-current="page"]');
+        if (!active) return;
+        // A deep link or a shortcut can select a tab beyond the visible row.
+        const observer = new ResizeObserver(() => {
+            const row = nav.getBoundingClientRect();
+            const tab = active.getBoundingClientRect();
+            if (tab.left < row.left || tab.right > row.right) {
+                nav.scrollLeft += tab.left - row.left - (row.width - tab.width) / 2;
+            }
+        });
+        observer.observe(nav);
+        return () => observer.disconnect();
+    }, [workspace, loading]);
     const selectedDivision = data ? tournamentDivisionForLink(data.divisions, params.get('division')) : undefined;
     const go = (workspace, division = selectedDivision) => setParams(href(workspace, division).slice(1));
     const checkFinish = ['overview', 'schedule', 'results'].includes(workspace) && canReviewTournamentFinish(data, client, hostResults);
@@ -238,14 +254,14 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                     className={'tm-phase ' + (phaseStep === phase ? 'current' : '')}
                     aria-current={phaseStep === phase ? 'step' : undefined}><span aria-hidden="true">{i + 1}</span>{phase}</li>)}</ol>
             </header>
-            <nav className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>{hostEvent ? ({ details: 'Playing days & courts', access: 'Scoring staff' }[id] || label) : label}</Link>)}</nav>
+            <nav ref={workspaceNav} className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>{hostEvent ? ({ details: 'Playing days & courts', access: 'Scoring staff' }[id] || label) : label}</Link>)}</nav>
             <main className="tm-body tm-stack">
                 {error && <div role="alert" className="tm-notice">{error}</div>}
                 {message && <div role="status" className="tm-notice info">{message}</div>}
                 {hostEvent && !data.hostSchedule && ['schedule', 'details'].includes(requested) && <p className="tm-notice" role="status">Court scheduling for this organisation requires the tournament scheduling update.</p>}
                 {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
-                    {hostNext && !needsRefresh && !(hostNext.phase === 'Complete' && ['schedule', 'results'].includes(workspace)) && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
+                    {hostNext && workspace !== 'messaging' && !needsRefresh && !(hostNext.phase === 'Complete' && ['schedule', 'results'].includes(workspace)) && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
                     {['overview', 'details', 'divisions', 'draws'].includes(workspace) && (caps.includes('seeds') || caps.includes('draws') || caps.includes('settings'))
                         && <RankingSetupNotice event={data.event} rows={workflow.rows} disabled={busy || needsRefresh}
                             onEdit={canBuildEvents && onEditEvent ? divisionId => onEditEvent(data.event, { section: 'Divisions', divisionId }) : undefined} />}
@@ -256,7 +272,8 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                         ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
                         : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} hostEvent={hostEvent} />}
-                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={onOpenEventMessages} />}
+                    {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={canMessage ? () => go('messaging') : undefined} />}
+                    {workspace === 'messaging' && renderEventMessages(data.event)}
                     {workspace === 'results' && <Results key={hostResultsView} onPlayer={onPlayer}
                         onSchedule={tabs.some(([id]) => id === 'schedule') ? () => go('schedule') : undefined} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent

@@ -137,7 +137,7 @@ function EventModeration({ view, conversation }) {
   </section>;
 }
 
-function EventMessages({ view, accountPreview, canOpenPushBroadcasts, canOpenEmailBroadcast }) {
+function EventMessages({ view, eventOnly, accountPreview, canOpenPushBroadcasts, canOpenEmailBroadcast }) {
   const { events, selected, eventQuery, directoryLoading, directoryError, onSearch, onSelect, analytics, page, channels, kind, onKind, onRefresh, onEarlier, onAction, onReply, busy } = view;
   const activeId = selected ? String(selected.id) : '';
   const selectedOutsideResults = activeId && !events.some(event => String(event.id) === activeId);
@@ -152,28 +152,30 @@ function EventMessages({ view, accountPreview, canOpenPushBroadcasts, canOpenEma
   const searchMessage = directoryLoading ? 'Searching your events…' : directoryError
     || (query ? 'No matching events. Try another name, organiser or venue.' : 'No events are available in your workspace.');
   return <>
-    <section className="ap-section ap-comms-panel" aria-label="Event selection">
-      {accountPreview && <div className="ap-comms-actions">{accountPreview}</div>}
-      <label className="ap-comms-field ap-comms-event-picker">
-        <span>Event</span>
-        <SearchableDropdown value={activeId} onChange={event => onSelect(event.target.value)} remoteSearch={{
-          onQueryChange: onSearch, loading: directoryLoading, maxLength: 120, placeholder: 'Event, organiser or venue', message: searchMessage,
-        }}>
-          <option value="" hidden>Choose an event</option>
-          {selectedOutsideResults && <option value={activeId} hidden>{eventLabel(selected)}</option>}
-          {events.map(event => <option key={event.id} value={String(event.id)}>{eventLabel(event)}</option>)}
-        </SearchableDropdown>
-      </label>
-      {noEvents && !selected && <p className="ap-comms-subtext">Search by event name, organiser or venue.</p>}
+    <section className="ap-section ap-comms-panel" aria-label={eventOnly ? 'Messaging summary' : 'Event selection'}>
+      {!eventOnly && <>
+        {accountPreview && <div className="ap-comms-actions">{accountPreview}</div>}
+        <label className="ap-comms-field ap-comms-event-picker">
+          <span>Event</span>
+          <SearchableDropdown value={activeId} onChange={event => onSelect(event.target.value)} remoteSearch={{
+            onQueryChange: onSearch, loading: directoryLoading, maxLength: 120, placeholder: 'Event, organiser or venue', message: searchMessage,
+          }}>
+            <option value="" hidden>Choose an event</option>
+            {selectedOutsideResults && <option value={activeId} hidden>{eventLabel(selected)}</option>}
+            {events.map(event => <option key={event.id} value={String(event.id)}>{eventLabel(event)}</option>)}
+          </SearchableDropdown>
+        </label>
+        {noEvents && !selected && <p className="ap-comms-subtext">Search by event name, organiser or venue.</p>}
+      </>}
       {selected && <div className="ap-comms-inline-row">
-        <div className="ap-comms-title"><h2>{selected.title}</h2><p className="ap-comms-subtext">
+        {eventOnly ? <h2>Messaging</h2> : <div className="ap-comms-title"><h2>{selected.title}</h2><p className="ap-comms-subtext">
           {[eventDateLabel(selected.date), selected.organisation || selected.venue, selected.past ? 'Past event' : ''].filter(Boolean).join(' · ')}
-        </p></div>
+        </p></div>}
         {announcementOpen != null && <span className={`ap-status ap-status--${announcementOpen ? 'positive' : 'neutral'}`}>
           {announcementOpen ? 'Announcements available' : 'Announcements read only'}
         </span>}
       </div>}
-      {(discussionClosed || noEvents) && (canOpenPushBroadcasts || canOpenEmailBroadcast) && <div className="ap-comms-actions">
+      {!eventOnly && (discussionClosed || noEvents) && (canOpenPushBroadcasts || canOpenEmailBroadcast) && <div className="ap-comms-actions">
         {canOpenPushBroadcasts && <Link className="ap-secondary" to={activeId
           ? { pathname: '/admin/push', search: new URLSearchParams({ event: activeId }).toString() }
           : '/admin/push'}>Open Push broadcasts</Link>}
@@ -226,15 +228,21 @@ function SupportEvidence({ state }) {
   </details>;
 }
 
-function Messenger({ actor, initialEventId, canPreviewOrganiserAccess, canOpenPushBroadcasts, canOpenEmailBroadcast }) {
-  const state = useEventMessaging({ initialEventId, initialActorId: actor.id });
+function Messenger({ actor, initialEventId, eventOnly, canPreviewOrganiserAccess, canOpenPushBroadcasts, canOpenEmailBroadcast }) {
+  const state = useEventMessaging({ initialEventId, initialActorId: actor.id, eventOnly });
   const { status, workspace, setWorkspace, canUsePlayerMessages, error, feedback, busy } = state;
   const refresh = () => void (workspace === 'events' && status?.enabled && state.eventId ? state.open() : state.load());
-  return <section className="ap-communications" aria-label="Messaging">
-    <CommunicationHeading eyebrow="Operate" title="Messaging" description="Event announcements, player conversations and group messages." onRefresh={refresh} refreshing={busy} />
+  const waitingForEvent = eventOnly && !state.eventPanel.selected;
+  if (eventOnly && state.eventId !== initialEventId) {
+    return <p className="ap-comms-error" role="alert">Your account changed. Reopen this event to load its messages.</p>;
+  }
+  return <section className="ap-communications ap-messaging" aria-label="Messaging">
+    {!eventOnly && <CommunicationHeading eyebrow="Operate" title="Messaging" description="Event announcements, player conversations and group messages." onRefresh={refresh} refreshing={busy} />}
     <CommunicationFeedback error={error} message={feedback} />
     {!status && !error && <p role="status">Checking messaging access…</p>}
     {status && !status.enabled && <p className="ap-comms-notice">Messaging is awaiting activation.</p>}
+    {waitingForEvent && (error || status?.enabled === false) &&
+      <div><button type="button" className="ap-secondary" onClick={refresh} disabled={busy}>Retry messaging</button></div>}
     {status?.enabled && <>
       {!status.rulesAccepted && <section className="ap-section ap-comms-panel"><h2>Messaging community rules</h2><p>Respect other players. Threats, harassment, exploitation, scams, spam and sharing private contact or identity details are prohibited. Authorised teams review reports.</p>
         <div className="ap-comms-actions"><button className="ap-primary" type="button" disabled={busy} onClick={() => void state.act('accept_rules', { version: '2026-11-05' }, 'Messaging rules accepted.')}>Accept messaging rules</button></div>
@@ -246,19 +254,24 @@ function Messenger({ actor, initialEventId, canPreviewOrganiserAccess, canOpenPu
       {workspace === 'players' && (status.needsBirthDate
         ? <div className="ap-section ap-comms-panel"><h2>Complete your private profile</h2><p>Add your date of birth to use private player messages.</p><div className="ap-comms-actions"><a className="ap-primary" href={`${FOURM_PUBLIC_ORIGIN}/profile`}>Update my profile</a></div></div>
         : <PlayerMessagesWorkspace rpc={state.rpc} owner={state.owner.current} />)}
-      {workspace === 'events' && <EventMessages view={state.eventPanel}
+      {waitingForEvent && !error && <p role="status">Loading event messages…</p>}
+      {workspace === 'events' && !waitingForEvent && <EventMessages view={state.eventPanel} eventOnly={eventOnly}
         canOpenPushBroadcasts={canOpenPushBroadcasts} canOpenEmailBroadcast={canOpenEmailBroadcast}
         accountPreview={canPreviewOrganiserAccess && <EventMessagingAccessPreview client={supabase} actor={actor} />} />}
-      {status.supportAllowed && <SupportEvidence state={state} />}
+      {!eventOnly && status.supportAllowed && <SupportEvidence state={state} />}
     </>}
   </section>;
 }
 
-export default function MessagingWorkspace({ session, canPreviewOrganiserAccess = false, canOpenPushBroadcasts = false, canOpenEmailBroadcast = false }) {
+export default function MessagingWorkspace({ session, fixedEventId, canPreviewOrganiserAccess = false, canOpenPushBroadcasts = false, canOpenEmailBroadcast = false }) {
   const { search } = useLocation();
   const initialEventId = eventContext(search);
+  const eventOnly = fixedEventId !== undefined;
+  if (eventOnly && (!initialEventId || initialEventId !== String(fixedEventId))) {
+    return <p className="ap-comms-error" role="alert">Reopen this event to load its messages.</p>;
+  }
   const actor = session?.user;
-  return actor?.id ? <Messenger key={`${actor.id}:${actor.email}:${initialEventId}`} actor={actor}
+  return actor?.id ? <Messenger key={`${actor.id}:${actor.email}:${initialEventId}:${eventOnly}`} actor={actor} eventOnly={eventOnly}
     initialEventId={initialEventId} canPreviewOrganiserAccess={canPreviewOrganiserAccess}
     canOpenPushBroadcasts={canOpenPushBroadcasts} canOpenEmailBroadcast={canOpenEmailBroadcast} /> : null;
 }
