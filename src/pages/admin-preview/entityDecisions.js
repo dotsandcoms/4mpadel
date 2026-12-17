@@ -3,9 +3,9 @@ import { readAll } from './playersData.js';
 import { entityEqual, verifyEntityAccess } from './organisationFederationData.js';
 
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
-const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible';
+const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible,start_date,venue,city,sapa_status';
 const sanctionIdField = 'event_id_text:id::text';
-const sanctionFields = `${eventFields},sapa_status,event_status,cancelled_at,${sanctionIdField}`;
+const sanctionFields = `${eventFields},event_status,cancelled_at,${sanctionIdField}`;
 const amendmentFields = [
   'event_name','slug','organiser_name','organiser_logo_url','organiser_badge_text','city','venue','venues','address',
   'start_date','end_date','start_time','end_time','sapa_status','tournament_tag','description','points','points_breakdown',

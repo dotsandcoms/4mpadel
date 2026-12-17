@@ -173,6 +173,47 @@
 .of-related > summary:hover { color: var(--ap-accent); }
 .of-profile-count { font-size: 12px; color: var(--ap-muted); background: var(--ap-bg); padding: 2px 7px; border-radius: 6px; white-space: nowrap; }
 .of-profile-count.is-pending { color: var(--ap-warning); background: var(--ap-warning-bg); }
+.of-federation-queue + .of-federation-queue { margin-top: 20px; }
+.of-workspace > .of-notice { overflow-wrap: anywhere; }
+.of-federation-queue > .ap-section-heading { flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.of-federation-queue > .of-requests { padding: 16px 18px 4px; }
+.of-profile-dialog .of-profile-decisions {
+  margin-bottom: 20px; border: 1px solid var(--ap-line); border-radius: var(--ap-radius);
+}
+.of-profile-dialog .of-profile-decisions > summary {
+  padding: 13px 16px; background: var(--ap-surface-2); border-radius: inherit; font-size: 16px;
+}
+.of-profile-dialog .of-profile-decisions[open] > summary {
+  background: var(--ap-info-bg); border-radius: var(--ap-radius) var(--ap-radius) 0 0;
+}
+.of-profile-dialog .of-profile-decisions[open] { padding-bottom: 4px; }
+.of-profile-decisions > .of-requests { margin: 16px 16px 0; }
+.of-profile-decisions > p { margin: 12px 16px; }
+.of-requests h3, .of-profile-body .of-requests h3 {
+  margin: 0 0 4px; display: flex; align-items: center; gap: 8px; color: var(--ap-accent); font-size: 14px;
+}
+.of-requests ul { list-style: none; margin: 0; padding: 0; }
+.of-requests li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 18px;
+  padding-block: 12px; overflow-wrap: anywhere; line-height: 1.45;
+}
+.of-requests li + li { border-top: 1px solid var(--ap-line); }
+.of-requests strong { font-weight: 700; font-size: 14px; }
+.of-request-details { display: block; font-size: 13px; margin-top: 4px; color: var(--ap-muted); }
+.of-requests button { min-height: 44px; color: var(--ap-accent); }
+.of-requests [role="alert"] { color: var(--ap-danger); }
+.of-decision-review { width: min(640px, calc(100vw - 24px)); overscroll-behavior: contain; overflow-wrap: anywhere; }
+.of-decision-review .of-profile-close { flex: none; }
+.of-decision-review .of-notice { margin: 0; border: 0; background: var(--ap-surface); padding: 20px 24px; }
+.of-decision-review h3 { font-size: 18px; margin: 0; }
+.of-decision-review section > p { margin-top: 14px; }
+.of-decision-review .of-decision-actions:last-child { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ap-line); }
+@media (max-width: 600px) {
+  .of-requests li { grid-template-columns: minmax(0, 1fr); }
+  .of-requests button { justify-self: start; }
+  .of-decision-review .of-notice { padding: 16px; }
+  .of-decision-review .of-decision-feedback textarea { font-size: 16px; }
+}
 .of-linked-group { border-radius: 10px; border: 1px solid var(--ap-line); overflow: hidden; }
 .of-linked-group + .of-linked-group { margin-top: 12px; }
 .of-linked-group h4, .of-linked-group p { margin: 0; padding: 12px 14px; color: var(--ap-muted); }
@@ -250,3 +291,18 @@
 .of-workspace > .of-table tbody tr:last-child td { border-bottom: 0; }
 .of-workspace > .of-table th { font-size: 10px; letter-spacing: .07em; text-transform: uppercase; padding-block: 12px; }
 .of-result-count { margin: 12px 0 0; font-size: 12px; color: var(--ap-muted); }
+@media (max-width: 700px) {
+  .of-table[data-kind="federations"] :is(table, thead, tbody) { display: block; }
+  .of-table[data-kind="federations"] thead tr {
+    display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 0 14px; border-bottom: 1px solid var(--ap-line);
+  }
+  .of-workspace > .of-table[data-kind="federations"] th { padding: 0; border: 0; }
+  .of-table[data-kind="federations"] th:not(:has(button)) { display: none; }
+  .of-table[data-kind="federations"] tbody tr {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 14px;
+  }
+  .of-table[data-kind="federations"] tr + tr { border-top: 1px solid var(--ap-line); }
+  .of-table[data-kind="federations"] td { padding: 0; border: 0; overflow-wrap: anywhere; }
+  .of-table[data-kind="federations"] td:nth-child(-n+2) { grid-column: 1 / -1; }
+  .of-table[data-kind="federations"] button { min-height: 44px; }
+}
