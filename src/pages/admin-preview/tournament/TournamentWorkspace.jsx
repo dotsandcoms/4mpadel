@@ -1,4 +1,5 @@
 import { useTableSort } from '../useTableSort.jsx';
+import { EventTabCount } from '../EventInbox.jsx';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -180,6 +181,7 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
             }
         });
         observer.observe(nav);
+        observer.observe(active);
         return () => observer.disconnect();
     }, [workspace, loading]);
     const selectedDivision = data ? tournamentDivisionForLink(data.divisions, params.get('division')) : undefined;
@@ -256,7 +258,12 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                     className={'tm-phase ' + (phaseStep === phase ? 'current' : '')}
                     aria-current={phaseStep === phase ? 'step' : undefined}><span aria-hidden="true">{i + 1}</span>{phase}</li>)}</ol>
             </header>
-            <nav ref={workspaceNav} className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>{hostEvent ? ({ details: 'Playing days & courts', access: 'Scoring staff' }[id] || label) : label}</Link>)}</nav>
+            <nav ref={workspaceNav} className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => (
+                <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>
+                    {hostEvent ? ({ details: 'Playing days & courts', access: 'Scoring staff' }[id] || label) : label}
+                    {['messaging', 'help'].includes(id) && <EventTabCount kind={id} />}
+                </Link>
+            ))}</nav>
             <main className="tm-body tm-stack">
                 {error && <div role="alert" className="tm-notice">{error}</div>}
                 {message && <div role="status" className="tm-notice info">{message}</div>}

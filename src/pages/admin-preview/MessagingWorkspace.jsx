@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
@@ -10,6 +10,7 @@ import PlayerMessagesWorkspace from './PlayerMessagesWorkspace';
 import CommunicationThread, { ReplyDraft } from './CommunicationThread';
 import { eventContext } from './communicationEvent.js';
 import EventMessagingAccessPreview from './EventMessagingAccessPreview.jsx';
+import { useEventInbox } from './eventInbox.js';
 
 const count = value => Number(value || 0).toLocaleString('en-ZA');
 const eventDateFormatter = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'Africa/Johannesburg' });
@@ -26,12 +27,56 @@ const pushDeliveryStates = [
   ['pushSkipped', 'skipped', 'neutral'],
 ];
 
-function Audience({ audience, selected, onChange, loading, busy }) {
+function EventPlayerSearch({ eventId, rpc, player, onSelect }) {
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState(null);
+  const term = query.trim();
+  useEffect(() => {
+    if (player || term.length < 2) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const rows = await rpc('admin_players', { scope: 'event:' + eventId, query: term });
+        if (active) setResult({ term, rows });
+      } catch (error) {
+        if (active) setResult({ term, error: error.message });
+      }
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [rpc, eventId, term, player]);
+  if (player) return <div className="ap-comms-inline-row ap-comms-review">
+    <span><strong>{player.name}</strong><small>{player.home_club || 'Player #' + player.id}</small></span>
+    <button type="button" className="ap-secondary" onClick={() => onSelect(null)}>Change player</button>
+  </div>;
+  return <div className="ap-comms-fields">
+    <label className="ap-comms-field"><span>Search registered players</span>
+      <input type="search" placeholder="Search by player name" value={query} maxLength={120}
+        onChange={event => setQuery(event.target.value)} />
+    </label>
+    {term.length < 2 ? <p className="ap-comms-subtext">Enter at least two letters to find an eligible player.</p>
+      : result?.term !== term ? <p role="status">Searching players…</p>
+      : result.error ? <CommunicationFeedback error={result.error} />
+      : !result.rows.length ? <p role="status" className="ap-comms-notice">No eligible players found for this event.</p>
+      : <ul className="ap-comms-list ap-comms-member-results">{result.rows.map(row => <li key={row.id}>
+        <button type="button" className="ap-comms-row-button" onClick={() => { setQuery(''); setResult(null); onSelect(row); }}>
+          {row.name} · {row.home_club ? row.home_club + ' · ' : ''}#{row.id}
+        </button>
+      </li>)}</ul>}
+  </div>;
+}
+
+function Audience({ view, canSend }) {
+  const { audience, targetDivisions: selected, onTargetDivisions: onChange, audienceLoading: loading, busy,
+    playerAccess, individual, player, onTargetPlayer, rpc } = view;
   const segmented = Array.isArray(selected);
   return <fieldset className="ap-comms-fields" disabled={busy}>
     <legend>Send to</legend>
-    <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={!segmented} onChange={() => onChange(null)} /><span>All registered players</span></label>
+    <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={!segmented && !individual} onChange={() => onChange(null)} /><span>All registered players</span></label>
     <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={segmented} onChange={() => onChange([])} /><span>Selected divisions</span></label>
+    {playerAccess && <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={individual}
+      disabled={!canSend} onChange={() => onTargetPlayer(null)} /><span>Individual player</span></label>}
+    {individual && playerAccess && canSend && <EventPlayerSearch key={view.selected.id} eventId={view.selected.id}
+      rpc={rpc} player={player} onSelect={onTargetPlayer} />}
     {segmented && <div className="ap-comms-fields">
       {audience?.divisions?.map(division => <label key={division.id} className="ap-comms-check"><input type="checkbox" checked={selected.includes(division.id)}
         onChange={event => onChange(event.target.checked ? [...selected, division.id].sort() : selected.filter(id => id !== division.id))} />
@@ -39,10 +84,10 @@ function Audience({ audience, selected, onChange, loading, busy }) {
       </label>)}
       {audience && !audience.divisions?.length && <p className="ap-comms-subtext">This event has no divisions yet.</p>}
     </div>}
-    <p className="ap-comms-subtext" role="status">
+    {!individual && <p className="ap-comms-subtext" role="status">
       {loading ? 'Updating audience…' : !audience ? 'Audience unavailable. Refresh to try again.' : segmented && !selected.length
         ? 'Select at least one division.' : `${count(segmented ? audience.selectedCount : audience.allCount)} eligible app accounts · one copy per player`}
-    </p>
+    </p>}
     {segmented && audience?.unassignedCount > 0 && <p className="ap-comms-subtext">{audience.unassignedCount} event accounts lack a verified division link and receive only event-wide announcements.</p>}
   </fieldset>;
 }
@@ -81,36 +126,39 @@ function Announcement({ row, pinned, busy, act }) {
 
 function EventComposer({ view, conversation, announcement }) {
   const composer = useRef(null);
-  const { audience, targetDivisions, audienceLoading, onTargetDivisions, reply, onCancelReply,
+  const { audience, targetDivisions, audienceLoading, individual, player, playerAccess, reply, onCancelReply,
     body, onBody, review, busy, onPublish, onAction, selected, analytics } = view;
   const summary = analytics?.summary || {};
   const chosen = targetDivisions === null ? null : (audience?.divisions || []).filter(division => targetDivisions.includes(division.id));
   const recipientCount = chosen === null ? audience?.allCount : audience?.selectedCount;
-  const valid = !busy && body.trim() && conversation?.canSend
-    && (!announcement || !audienceLoading && audience && targetDivisions?.length !== 0);
+  const limit = individual ? 300 : 4000;
+  const valid = !busy && body.trim() && body.length <= limit && conversation?.canSend
+    && (!announcement || (individual ? playerAccess && player : !audienceLoading && audience && targetDivisions?.length !== 0));
   useEffect(() => { if (reply) composer.current?.focus(); }, [reply]);
   return <section className="ap-section ap-comms-panel" aria-label="Compose event message">
-    <h3>{announcement ? 'New announcement' : reply ? 'Reply to a message' : 'Join the discussion'}</h3>
-    {announcement && <p className="ap-comms-subtext">Announcements appear in the 4M app Messages inbox for eligible registered players. Players may also receive a push alert based on their notification settings.</p>}
-    {announcement ? <Audience audience={audience} selected={targetDivisions} loading={audienceLoading} onChange={onTargetDivisions} busy={busy} />
+    <h3>{individual ? 'Private message' : announcement ? 'New announcement' : reply ? 'Reply to a message' : 'Join the discussion'}</h3>
+    {announcement && <p className="ap-comms-subtext">{individual
+      ? 'Only the selected player receives this message. New conversations start with an invitation. Replies stay private in Player messages.'
+      : 'Announcements appear in the 4M app Messages inbox for eligible registered players. Players may also receive a push alert based on their notification settings.'}</p>}
+    {announcement ? <Audience view={view} canSend={conversation?.canSend} />
       : <p className="ap-comms-subtext">{count(summary.discussionAudience)} confirmed discussion participants</p>}
-    {conversation?.pinned && <div className="ap-comms-review"><strong>Pinned announcement</strong><p>{conversation.pinned.body}</p>
+    {!individual && conversation?.pinned && <div className="ap-comms-review"><strong>Pinned announcement</strong><p>{conversation.pinned.body}</p>
       <div className="ap-comms-actions"><button type="button" className="ap-secondary" disabled={busy} onClick={() => void onAction('pin', { messageId: null }, 'Announcement unpinned.')}>Unpin</button></div>
     </div>}
     {!announcement && <ReplyDraft reply={reply} onCancel={onCancelReply} />}
     {selected.accessMode === 'super_admin' && <p className="ap-comms-subtext">Your Admin role is visible to players. This action is recorded.</p>}
     <label className="ap-comms-field"><span>{reply ? 'Your reply' : 'Message'}</span>
-      <textarea id="em-message" ref={composer} disabled={conversation?.canSend === false} rows={5} maxLength={4000} value={body} onChange={event => onBody(event.target.value)} />
+      <textarea id="em-message" ref={composer} disabled={busy || !conversation?.canSend} rows={5} maxLength={limit} value={body} onChange={event => onBody(event.target.value)} />
     </label>
-    <p className="ap-comms-subtext">{Array.from(body).length}/4,000 · Push alerts keep your message text private.</p>
+    <p className="ap-comms-subtext">{Array.from(body).length}/{individual ? '300' : '4,000'} · Push alerts keep your message text private.</p>
     {review && <div className="ap-comms-review"><strong>Review · {selected.title}</strong><p>{body}</p>
-      <p>{announcement ? `${chosen ? chosen.map(item => item.name).join(', ') : 'All registered players'} · ${count(recipientCount)} eligible app accounts` : 'Authorised discussion participants'}</p>
+      <p>{individual ? `Private message to ${player.name} · #${player.id}` : announcement ? `${chosen ? chosen.map(item => item.name).join(', ') : 'All registered players'} · ${count(recipientCount)} eligible app accounts` : 'Authorised discussion participants'}</p>
     </div>}
     {!conversation?.canSend && conversation?.reason && <p className="ap-comms-notice">{conversation.reason}</p>}
     <div className="ap-comms-actions"><button type="button" className="ap-primary" disabled={!valid} onClick={onPublish}>
-      {busy ? 'Publishing…' : review ? announcement ? 'Publish announcement' : 'Send message' : 'Review message'}
+      {busy ? 'Sending…' : review ? individual ? 'Send private message' : announcement ? 'Publish announcement' : 'Send message' : 'Review message'}
     </button></div>
-    <div className="ap-comms-review"><strong>Notification preview</strong><p>{selected.title} · {announcement ? 'New event announcement' : 'You have a new message'}</p></div>
+    <div className="ap-comms-review"><strong>Notification preview</strong><p>{selected.title} · {announcement && !individual ? 'New event announcement' : 'You have a new message'}</p></div>
   </section>;
 }
 
@@ -143,6 +191,8 @@ function EventMessages({ view, eventOnly, accountPreview, canOpenPushBroadcasts,
   const selectedOutsideResults = activeId && !events.some(event => String(event.id) === activeId);
   const summary = analytics?.summary;
   const announcements = kind === 'event_announcements';
+  const players = kind === 'players';
+  const { unread } = useEventInbox();
   const conversation = channels.find(channel => channel.kind === kind);
   const query = eventQuery.trim();
   const noEvents = !directoryLoading && !directoryError && !query && events.length === 0;
@@ -189,16 +239,22 @@ function EventMessages({ view, eventOnly, accountPreview, canOpenPushBroadcasts,
       </dl>}
     </section>
     {selected && <>
-      <div className="ap-comms-grid">
+      <div className={players ? undefined : 'ap-comms-grid'}>
         <section className="ap-section ap-comms-panel" aria-label="Event message activity">
           <div className="ap-comms-inline-row">
             <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Event channel">
               <button type="button" aria-pressed={announcements} className={announcements ? 'is-active' : ''} onClick={() => onKind('event_announcements')}>Announcements {count(summary?.announcements)}</button>
-              <button type="button" aria-pressed={!announcements} className={!announcements ? 'is-active' : ''} onClick={() => onKind('event_discussion')}>Discussions {count(summary?.discussionMessages)}</button>
+              <button type="button" aria-pressed={!announcements && !players} className={!announcements && !players ? 'is-active' : ''} onClick={() => onKind('event_discussion')}>
+                Discussions {count(summary?.discussionMessages)}{unread?.discussions > 0 && <span className="ap-tab-count" data-tone="entries">{unread.discussions} unread</span>}
+              </button>
+              {view.playerAccess && <button type="button" aria-pressed={players} className={players ? 'is-active' : ''} onClick={() => onKind('players')}>
+                Player messages{unread?.players > 0 && <span className="ap-tab-count" data-tone="entries">{unread.players} unread</span>}
+              </button>}
             </nav>
-            <button type="button" className="ap-secondary" disabled={busy} onClick={onRefresh}>Refresh messages</button>
+            {!players && <button type="button" className="ap-secondary" disabled={busy} onClick={onRefresh}>Refresh messages</button>}
           </div>
-          {announcements ? analytics?.announcements?.length ? analytics.announcements.map(row => <Announcement key={row.id} row={row} pinned={conversation?.pinned} busy={busy} act={onAction} />)
+          {players ? view.playerAccess && analytics && <PlayerMessagesWorkspace key={activeId} rpc={view.rpc} owner={view.owner} eventScope={'event:' + activeId} />
+            : announcements ? analytics?.announcements?.length ? analytics.announcements.map(row => <Announcement key={row.id} row={row} pinned={conversation?.pinned} busy={busy} act={onAction} />)
             : <p className="ap-comms-notice">No announcements yet.</p>
             : <>
               {discussionClosed && <p className="ap-comms-subtext">{selected.past ? 'Event discussions are read only after the final event day.' : 'Event discussion is read only.'}</p>}
@@ -207,9 +263,9 @@ function EventMessages({ view, eventOnly, accountPreview, canOpenPushBroadcasts,
             </>}
           {announcements && analytics?.announcements?.length > 0 && <p className="ap-comms-subtext">Expo acceptance comes before provider confirmation. Reads are recorded separately in the app.</p>}
         </section>
-        <EventComposer view={view} conversation={conversation} announcement={announcements} />
+        {!players && <EventComposer view={view} conversation={conversation} announcement={announcements} />}
       </div>
-      <EventModeration view={view} conversation={conversation} />
+      {!players && <EventModeration view={view} conversation={conversation} />}
     </>}
   </>;
 }
@@ -229,7 +285,8 @@ function SupportEvidence({ state }) {
 }
 
 function Messenger({ actor, initialEventId, eventOnly, canPreviewOrganiserAccess, canOpenPushBroadcasts, canOpenEmailBroadcast }) {
-  const state = useEventMessaging({ initialEventId, initialActorId: actor.id, eventOnly });
+  const { refresh: refreshCounts } = useEventInbox();
+  const state = useEventMessaging({ initialEventId, initialActorId: actor.id, eventOnly, refreshCounts });
   const { status, workspace, setWorkspace, canUsePlayerMessages, error, feedback, busy } = state;
   const refresh = () => void (workspace === 'events' && status?.enabled && state.eventId ? state.open() : state.load());
   const waitingForEvent = eventOnly && !state.eventPanel.selected;

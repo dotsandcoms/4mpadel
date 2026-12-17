@@ -27,6 +27,8 @@ const ticket = {
   status: 'open', topic: 'entry', createdAt: '2034-10-01T09:00:00Z', updatedAt: '2034-10-01T09:30:00Z',
 };
 const messages = [{ id: 'first', role: 'player', body: 'When does check-in open?', createdAt: ticket.createdAt }];
+const unread = { announcements: 1, discussions: 1, players: 1 };
+const personal = { id: 'direct-77', scope: 'event:77', title: 'Sam Hill', participants: ['Sam Hill'], canSend: true };
 window.calls = [];
 export const supabase = {
   auth: {
@@ -52,6 +54,21 @@ export const supabase = {
     const action = args.p_action ?? name;
     const data = args.p_data ?? args;
     window.calls.push({ name, action, data });
+    if (name === 'event_communication_counts') return { abortSignal: async () => ({ data: {
+      eventId: window.wrongCounts ? 78 : 77, unread: { ...unread }, openRequests: ticket.status === 'open' ? 1 : 0,
+    } }) };
+    if (name === 'messaging_admin_inbox') return { data: { rows: [personal, { ...personal, id: 'outside', scope: 'event:78', title: 'Other event' }] } };
+    if (action === 'admin_players') return { data: data.query === 'Sam' ? [
+      { id: '26', name: 'Sam Hill', home_club: 'Island Padel' }, { id: '27', name: 'Sam West' },
+    ] : [] };
+    if (action === 'admin_send') return { data: [{ id: personal.id, status: window.waiting ? 'waiting' : 'requested' }] };
+    if (action === 'read' && data.conversationId === personal.id) return { data: { conversation: personal, messages: [
+      { id: 'response', seq: 2, body: 'See you on court' },
+    ] } };
+    if (action === 'mark_read' && data.conversationId) {
+      const channel = { '77-event_announcements': 'announcements', '77-event_discussion': 'discussions', 'direct-77': 'players' }[data.conversationId];
+      unread[channel] = 0;
+    }
     if (name === 'admin_live_inbox') return { abortSignal: async () => ({ data: { items: [], counts: {} } }) };
     if (name === 'help_api') {
       if (action === 'list') return { data: { rows: [ticket,
@@ -202,7 +219,7 @@ test('Messaging stays on the authorised event in tournament and organiser worksp
   await click('Event messages');
   await waitForText('6 eligible app accounts');
   assert.equal(await page.evaluate(() => window.route), '/admin/event?event=77');
-  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.textContent), 'Messaging');
+  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.firstChild.textContent), 'Messaging');
   assert.deepEqual(await calls('messaging_event_directory'), []);
   assert.ok((await calls('messaging_event_analytics')).every(row => row.p_event === 77));
   await page.evaluate(() => window.switchAccount());
@@ -245,7 +262,10 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
   const queue = '.ap-comms-table .ap-comms-row-button';
   await visit('assigned', tournament + 'schedule');
   await page.waitForSelector(help);
-  assert.equal(await page.$eval(help, el => el.previousElementSibling.textContent), 'Messaging');
+  assert.equal(await page.$eval(help, el => el.previousElementSibling.firstChild.textContent), 'Messaging');
+  await page.waitForSelector(help + ' [title="1 open help request"]');
+  await page.waitForSelector('.tm-tabs [title="3 unread messages"]');
+  assert.deepEqual(await calls('open_event'), []);
   assert.deepEqual(await calls('list'), []);
   await page.click(help);
   await page.waitForSelector(queue);
@@ -264,8 +284,10 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
   assert.equal((await calls('reply'))[0].body, 'At 8 am.');
   await click('Mark resolved');
   await waitForText('This request is resolved.');
+  await page.waitForSelector(help + ' [title="0 open help requests"]');
   assert.equal(await page.$('#help-reply'), null);
   await click('Reopen request');
+  await page.waitForSelector(help + ' [title="1 open help request"]');
   await page.waitForSelector('#help-reply');
   await click('Send to 4M support');
   await waitForText('4M support');
@@ -277,7 +299,7 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
   await visit('organiser', tournament + 'help&ticket=' + ticket);
   await page.waitForSelector('.tm-back[href*="tab=draws"]');
   await page.waitForSelector('#help-reply');
-  assert.equal(await page.$eval('.tm-tabs [aria-current="page"]', el => el.textContent), 'Help requests');
+  assert.equal(await page.$eval('.tm-tabs [aria-current="page"]', el => el.firstChild.textContent), 'Help requests');
   await click('All requests');
   await page.waitForSelector(queue);
   await page.waitForFunction(() => !window.route.includes('ticket='));
@@ -295,14 +317,14 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
   await page.waitForSelector('[aria-label="Event record sections"]');
   await page.locator('[role="tab"]::-p-text(Help requests)').click();
   await page.waitForSelector(queue);
-  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.previousElementSibling.textContent), 'Messaging');
+  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.previousElementSibling.firstChild.textContent), 'Messaging');
   await page.locator('[role="tab"]::-p-text(Overview)').click();
   await page.waitForSelector(queue, { hidden: true });
   await page.click('[aria-label="Event options"]');
   await page.locator('[role="dialog"] button::-p-text(Help requests)').click();
   await page.waitForSelector(queue);
   assert.equal(await page.evaluate(() => window.route), '/admin/event?event=77');
-  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.textContent), 'Help requests');
+  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.firstChild.textContent), 'Help requests');
 
   await visit('organiser', '/admin/event?event=77&tab=help&ticket=00000000-0000-4000-8000-000000000078');
   await waitForText('This help request is unavailable for this event.');
@@ -320,5 +342,73 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
     assert.equal(await page.$(help + ', .ap-communications'), null);
   }
   assert.equal((await calls('list')).length, checks);
+  assert.deepEqual(errors, []);
+});
+
+test('organisers can search for one event player, send privately and read replies from the same event', async t => {
+  const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
+  const badge = label => page.waitForSelector('[role="tab"] [title="' + label + '"]');
+  await visit('organiser', '/admin/event?event=77');
+  await badge('3 unread messages');
+  await badge('1 open help request');
+  assert.deepEqual(await calls('mark_read'), []);
+  await page.locator('[role="tab"]::-p-text(Messaging)').click();
+  await badge('2 unread messages');
+  await waitForText('6 eligible app accounts');
+  await page.locator('label::-p-text(Individual player)').click();
+  const search = '[aria-label="Compose event message"] input[type="search"]';
+  await page.type(search, 'No match');
+  await waitForText('No eligible players found for this event.');
+  await page.type('#em-message', 'Your court is ready');
+  assert.ok(await page.$eval('[aria-label="Compose event message"] .ap-primary', button => button.disabled));
+  await page.locator(search).fill('Sam');
+  await waitForText('Sam West');
+  await page.setViewport({ width: 320, height: 800 });
+  assert.ok(await page.$eval('[aria-label="Event channel"]', el => el.scrollWidth <= el.clientWidth));
+  assert.ok(await page.$eval('[aria-label="Compose event message"]', el => el.scrollWidth <= el.clientWidth));
+  await page.setViewport({ width: 1512, height: 980 });
+  assert.ok((await calls('admin_players')).every(row => row.scope === 'event:77'));
+  await click('Sam West');
+  await click('Review message');
+  await waitForText('Private message to Sam West');
+  await click('Change player');
+  await page.type(search, 'Sam');
+  await click('Sam Hill');
+  assert.deepEqual(await calls('admin_send'), []);
+  await click('Review message');
+  await waitForText('Private message to Sam Hill');
+  await click('Send private message');
+  await waitForText('Private invitation sent to Sam Hill.');
+  const [sent] = await calls('admin_send');
+  assert.deepEqual(sent.playerIds, [26]);
+  assert.equal(sent.scope, 'event:77');
+  assert.equal(sent.mode, 'private');
+  assert.equal(sent.body, 'Your court is ready');
+  assert.ok(sent.clientId);
+  assert.deepEqual(await calls('send'), []);
+  await page.evaluate(() => { window.waiting = true; });
+  await page.type(search, 'Sam');
+  await click('Sam Hill');
+  await page.type('#em-message', 'Private follow-up');
+  await click('Review message');
+  await click('Send private message');
+  await waitForText('This message was not sent.');
+  await page.locator('label::-p-text(All registered players)').click();
+  assert.equal(await page.$eval('#em-message', el => el.value), '');
+  assert.equal(await page.$(search), null);
+  await click('Discussions');
+  await badge('1 unread message');
+  await click('Player messages');
+  await waitForText('Sam Hill');
+  assert.ok(!await page.$eval('[aria-label="Player conversations"]', el => el.innerText.includes('Other event')));
+  assert.ok((await calls('messaging_admin_inbox')).every(row => row.scope === 'event:77'));
+  await click('Sam Hill');
+  await waitForText('See you on court');
+  await badge('0 unread messages');
+  assert.deepEqual(await calls('admin_scopes'), []);
+  assert.deepEqual(await calls('send'), []);
+  assert.ok((await calls('event_communication_counts')).every(row => row.p_event === 77));
+  await page.evaluate(() => { window.wrongCounts = true; window.dispatchEvent(new Event('focus')); });
+  await page.waitForSelector('[role="tab"] [title="0 unread messages"]', { hidden: true });
   assert.deepEqual(errors, []);
 });

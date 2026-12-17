@@ -5,6 +5,7 @@ import { senderOption, usePlayerMessaging } from '../../components/admin/usePlay
 import { CommunicationFeedback, CommunicationPages } from './CommunicationControls';
 import { communicationDate } from './communicationDate';
 import CommunicationThread, { ReplyDraft } from './CommunicationThread';
+import { useEventInbox } from './eventInbox.js';
 
 function PlayerQueue({ state }) {
   const table = useTableSort([
@@ -15,11 +16,11 @@ function PlayerQueue({ state }) {
   ], { pageOnly: true });
   const { rows, scopes, filters, changeFilter, inboxLoading, inboxError, cursors, setCursors, setRows, next, loadInbox, openConversation } = state;
   return <>
-    <div className="ap-comms-filter ap-comms-player-filters">
+    <div className={state.eventScope ? 'ap-comms-filter' : 'ap-comms-filter ap-comms-player-filters'}>
       <label className="ap-comms-field"><span>Search conversations</span><input type="search" value={filters.query} maxLength={120} placeholder="Player or group name" onChange={event => changeFilter('query', event.target.value)} /></label>
-      <label className="ap-comms-field"><span>Send as</span><SearchableDropdown value={filters.scope} onChange={event => changeFilter('scope', event.target.value)}>
+      {!state.eventScope && <label className="ap-comms-field"><span>Send as</span><SearchableDropdown value={filters.scope} onChange={event => changeFilter('scope', event.target.value)}>
         <option value="all">All your senders</option>{scopes.map(item => <option key={item.id} value={item.id}>{senderOption(item).label}</option>)}
-      </SearchableDropdown></label>
+      </SearchableDropdown></label>}
       <label className="ap-comms-field"><span>Status</span><SearchableDropdown value={filters.status} onChange={event => changeFilter('status', event.target.value)}>
         <option value="all">All statuses</option><option value="unread">Unread</option><option value="waiting">Awaiting acceptance</option>
       </SearchableDropdown></label>
@@ -100,13 +101,14 @@ function PlayerComposer({ state }) {
   </form>;
 }
 
-export default function PlayerMessagesWorkspace({ rpc, owner }) {
-  const state = usePlayerMessaging({ rpc, owner });
+export default function PlayerMessagesWorkspace({ rpc, owner, eventScope }) {
+  const { refresh: refreshCounts } = useEventInbox();
+  const state = usePlayerMessaging({ rpc, owner, eventScope, refreshCounts });
   const { scope, scopes, view, error, feedback, busy, clearDraft, setView, showInbox, chooseScope, thread, page, setReview, setReply, remove, loadThread } = state;
   return <section className="ap-communications" aria-label="Player messages">
     <div className="ap-comms-inline-row">
-      <div className="ap-comms-title"><h2>Player messages</h2><p className="ap-comms-subtext">Official private messages and groups.</p></div>
-      {view === 'inbox' ? <button type="button" className="ap-primary" onClick={() => { clearDraft(); setView('compose'); }} disabled={!scopes.length}><Plus size={15} aria-hidden="true" />New message</button>
+      <div className="ap-comms-title"><h2>Player messages</h2><p className="ap-comms-subtext">{eventScope ? 'Your conversations for this event.' : 'Official private messages and groups.'}</p></div>
+      {view === 'inbox' ? !eventScope && <button type="button" className="ap-primary" onClick={() => { clearDraft(); setView('compose'); }} disabled={!scopes.length}><Plus size={15} aria-hidden="true" />New message</button>
         : <button type="button" className="ap-secondary" onClick={showInbox} disabled={busy}>Back to conversations</button>}
     </div>
     <CommunicationFeedback error={error} message={feedback} />
