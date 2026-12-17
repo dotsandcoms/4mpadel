@@ -215,6 +215,10 @@ test('event player rows link only an unambiguous public profile', () => {
 test('payment availability follows the organiser switch and effective division deadline', () => {
   const event = { ...base, registration_closes_at: '2026-09-06', allow_payments_after_close: false };
   assert.equal(registrationPaymentClosed(event, null, now), true);
+  assert.equal(registrationPaymentClosed(event, { allow_payments_after_close: null }, now), true);
+  assert.equal(registrationPaymentClosed(event, { allow_payments_after_close: true }, now), false);
+  assert.equal(registrationPaymentClosed({ ...event, allow_payments_after_close: true }, { allow_payments_after_close: false }, now), true);
+  assert.equal(registrationState(event, { allow_payments_after_close: true }, now), 'closed');
   assert.equal(registrationPaymentClosed({ ...event, allow_payments_after_close: true }, null, now), false);
   assert.equal(registrationPaymentClosed(event, { entries_close_at: '2026-09-08' }, now), false);
   assert.equal(registrationPaymentClosed(event, { entries_close_at: now.toISOString() }, now), true);

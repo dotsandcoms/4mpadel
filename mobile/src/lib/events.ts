@@ -71,6 +71,7 @@ export type Division = {
   name: string;
   entry_fee?: number | string | null;
   entries_close_at?: string | null;
+  allow_payments_after_close?: boolean | null;
   license_required?: boolean;
   format?: string | null;
   gender?: string | null;
@@ -148,7 +149,7 @@ export async function fetchEvent(identifier: string): Promise<EventDetail> {
 
 export async function fetchDivisions(eventId: number): Promise<Division[]> {
   const { data, error } = await supabase.from('tournament_divisions')
-    .select('id, event_id, name, entry_fee, format, entries_close_at, license_required, age_category, gender, sort_order, is_active, details, seeding_ranking_source')
+    .select('id, event_id, name, entry_fee, format, entries_close_at, allow_payments_after_close, license_required, age_category, gender, sort_order, is_active, details, seeding_ranking_source')
     .eq('event_id', eventId).eq('is_active', true).order('sort_order');
   if (error) throw error;
   return data as Division[];
