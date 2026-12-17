@@ -89,7 +89,7 @@ test('a federation can sanction Gold but only a separate 4M decision publishes t
   assert.equal(event.is_visible, true);
 });
 
-test('host builders route Gold for review and the quick event banner replaces the share link', { timeout: 35000 }, async t => {
+async function openHostBuilder(t, league = false) {
   const { outputFiles } = await build({
     bundle: true, write: false, platform: 'browser', jsx: 'automatic',
     loader: { '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
@@ -111,7 +111,9 @@ test('host builders route Gold for review and the quick event banner replaces th
       const root = createRoot(document.getElementById('app'));
       window.quick = () => root.render(<Quick {...props} editingEvent={event} />);
       window.edit = () => root.render(<Full {...props} editingEvent={{...event, id: 16, allow_payments_after_close: true}} initialSection="Registration" />);
-      root.render(<Full {...props} renderEditor={editor => { window.full = editor; return null; }} />);
+      window.showBuilder = showForm => root.render(<Full {...props} initialTeamLeague={${league}}
+        renderEditor={showForm ? undefined : editor => { window.full = editor; return null; }} />);
+      window.showBuilder(false);
     ` },
   });
   const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
@@ -128,6 +130,7 @@ test('host builders route Gold for review and the quick event banner replaces th
       from(table) {
         const data = table === 'ranking_points_table' ? [{ tier_id: 1, category: 1, round_code: 'winner',
           points: 250, ranking_tiers: { name: 'Gold', is_active: true, display_order: 1 } }]
+          : table === 'federations' ? [{ id: 'sapa', short_name: 'SAPA', name: 'South African Padel Association' }]
           : table === 'tournament_divisions' ? [
             { id: 'men', name: 'Mens Open', allow_payments_after_close: false },
             { id: 'ladies', name: 'Ladies Open', allow_payments_after_close: false },
@@ -136,6 +139,7 @@ test('host builders route Gold for review and the quick event banner replaces th
         return {
           select() { return this; }, eq() { return this; }, order() { return this; }, limit() { return this; },
           insert([row]) { window.writes.push({ table, row }); return this; },
+          maybeSingle: async () => ({ data: null }),
           single: async () => ({ data: { id: 15 } }),
           then(resolve, reject) { return Promise.resolve({ data }).then(resolve, reject); },
         };
@@ -144,6 +148,62 @@ test('host builders route Gold for review and the quick event banner replaces th
   });
   await page.addScriptTag({ content: outputFiles[0].text });
   await page.waitForFunction(() => window.full?.ready && window.full.form.organiser_name === 'Host');
+  const step = label => page.evaluate(label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label).click(), label);
+  return { page, errors, step };
+}
+
+test('a league can request SAPA approval with no ranking tier or winner points', { timeout: 35000 }, async t => {
+  const { page, errors, step } = await openHostBuilder(t, true);
+  assert.equal(await page.evaluate(() => window.full.form.points_breakdown), '');
+  await page.evaluate(() => {
+    window.full.setForm(prev => ({ ...prev, event_name: 'Winter league', description: '<p>League rules</p>',
+      start_date: '2027-06-01', end_date: '2027-07-31', registration_opens_at: '2027-05-01T09:00',
+      registration_closes_at: '2027-05-31T09:00', city: 'Cape Town', venues: ['Fixture courts'],
+      contact_details: 'Host', organiser_email: 'host@example.test' }));
+    window.full.updateDivision(window.full.divisions[0]._key, { name: 'Open', gender: 'Mixed', entry_fee: '150' });
+    window.full.addDivision();
+    window.full.handleSanctionRequestedChange(true);
+  });
+  await page.waitForFunction(() => window.full.reviewIssues.errors.includes('Select a federation for sanctioning'));
+  await page.evaluate(() => {
+    window.full.updateDivision(window.full.divisions[1]._key, { name: 'Ladies', gender: 'Ladies', entry_fee: '150', license_required: true });
+    window.full.handleFederationChange('sapa');
+  });
+  await page.waitForFunction(() => window.full.selectedFederationIsSapa);
+  assert.deepEqual(await page.evaluate(() => window.full.reviewIssues.errors), []);
+  await page.evaluate(() => window.full.handleSapaStatusChange('Major'));
+  await page.waitForFunction(() => window.full.form.points === '2600' && window.full.form.points_breakdown);
+  assert.equal(await page.evaluate(() => window.full.divisions[0].license_required), true);
+  await page.evaluate(() => window.showBuilder(true));
+  await step('Federation');
+  await step('Federation Sanctioning');
+  const tier = 'button[aria-label="SAPA tier"]';
+  await page.click(tier);
+  const options = '[role="listbox"][aria-label="SAPA tier"] [role="option"]:not([aria-disabled])';
+  assert.deepEqual(await page.$$eval(options, rows => rows.map(row => row.firstChild.textContent)),
+    ['None', 'Bronze', 'Silver', 'Gold', 'Super Gold', 'Major']);
+  await page.click(options);
+  assert.equal(await page.$eval(tier, el => el.textContent), 'None');
+  await step('Review & Publish');
+  await page.click('button[title="Submit for federation approval"]');
+  await page.waitForFunction(() => window.writes.length === 3);
+  const [calendar, division, manual] = await page.evaluate(() => window.writes);
+  assert.equal(calendar.row.is_league, true);
+  assert.equal(calendar.row.sapa_status, 'None');
+  assert.equal(calendar.row.federation_id, 'sapa');
+  assert.equal(calendar.row.federation_sanction_status, 'pending');
+  assert.equal(calendar.row.points, null);
+  assert.equal(calendar.row.organiser_badge_text, '');
+  assert.equal(calendar.row.points_breakdown, '');
+  assert.equal(calendar.row.description, '<p>League rules</p>');
+  assert.equal(division.row.ranking_tier_id, null);
+  assert.equal(division.row.license_required, false);
+  assert.equal(manual.row.license_required, true);
+  assert.deepEqual(errors, []);
+});
+
+test('host builders route Gold for review and the quick event banner replaces the share link', { timeout: 35000 }, async t => {
+  const { page, errors, step } = await openHostBuilder(t);
   for (const [tier, status] of [['Silver', 'approved'], ['Gold', 'pending'], ['Major', 'pending']]) {
     await page.evaluate(value => window.full.handleSapaStatusChange(value), tier);
     await page.waitForFunction(value => window.full.form.sapa_status === value, {}, tier);
@@ -159,7 +219,6 @@ test('host builders route Gold for review and the quick event banner replaces th
   await page.evaluate(() => window.edit());
   const lateSwitch = '[aria-labelledby="late-payment-label"]';
   await page.waitForSelector(lateSwitch + '[aria-checked="true"]');
-  const step = label => page.evaluate(label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label).click(), label);
   await step('Divisions');
   await page.waitForSelector('button[title="Edit"]');
   await page.click('button[title="Edit"]');

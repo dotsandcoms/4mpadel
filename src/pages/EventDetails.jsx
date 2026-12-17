@@ -4179,7 +4179,9 @@ const EventDetails = () => {
                                             },
                                             ...(quickPoints == null ? [] : [{ label: 'Points', value: quickPoints, icon: Trophy }]),
                                         ] : !event.is_weekly ? [
-                                            { label: 'Points', value: event.points || '1000', icon: Trophy },
+                                            ...(event.sapa_status === 'None' && !event.points ? [] : [
+                                                { label: 'Points', value: event.points || '1000', icon: Trophy },
+                                            ]),
                                             { label: 'Divisions', value: event.is_manual ? playerDivisions.length : (playerDivisions.length > 0 ? playerDivisions.length : (tournamentClasses.length || event.allowed_divisions?.length || 0)), icon: Grid2x2 },
                                         ] : []),
                                         { label: 'Entry Fee', value: entryFeeStatLabel, sublabel: entryFeeStatSublabel, icon: Coins },
