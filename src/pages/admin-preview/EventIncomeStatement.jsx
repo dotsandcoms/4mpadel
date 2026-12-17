@@ -6,13 +6,13 @@ import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
 import { reviewableEventReceipts } from './eventReceiptRecipient.js';
 import { canRemoveRecordedPayout } from './payoutOperations.js';
 import { buildEventIncomeLines, summarizeEventCheckouts } from './eventIncomeCalculations.js';
-import { ENTRY_COMMISSION_RATE } from '../../utils/registrationFinance.js';
+import { formatEventFee } from '../../utils/registrationFinance.js';
+import EventFeeEditor from './EventFeeEditor.jsx';
 import './EventIncomeStatement.css';
 
 const money = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
 const date = value => value ? new Intl.DateTimeFormat('en-ZA', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' }).format(new Date(value)) : '—';
 const pageSize = 25;
-const commissionRate = new Intl.NumberFormat('en-ZA', { style: 'percent' }).format(ENTRY_COMMISSION_RATE);
 const reportNames = { full: 'Full Event Report', organiser: 'Organisers Consolidated Event Report' };
 const downloadWorkbook = async (payload, options) => {
     const { downloadEventFinanceWorkbook } = await import('../../utils/eventFinanceExport.admin.js');
@@ -121,10 +121,10 @@ export default function EventIncomeStatement({
 
     const statement = useMemo(() => data ? buildEventIncomeLines({ ...data, reportStats: data.settlement }) : [], [data]);
     const checkouts = useMemo(() => data ? summarizeEventCheckouts(data.payments.filter(payment => payment.is_test !== true)) : null, [data]);
-    const canCorrectReceipts = Boolean(data?.platform && canManagePayments && scopeId === 'all');
-    const canRecordInterim = canCorrectReceipts && data.event.is_manual === true && data.event.organisation_id === null
+    const canManageFinance = Boolean(data?.platform && canManagePayments && scopeId === 'all');
+    const canRecordInterim = canManageFinance && data.event.is_manual === true && data.event.organisation_id === null
         && (data.event.organiser_interim_payments === null || Array.isArray(data.event.organiser_interim_payments));
-    const reviewableReceipts = useMemo(() => canCorrectReceipts ? reviewableEventReceipts(data) : new Map(), [canCorrectReceipts, data]);
+    const reviewableReceipts = useMemo(() => canManageFinance ? reviewableEventReceipts(data) : new Map(), [canManageFinance, data]);
     const selectable = data?.platform ? onRegistration : undefined;
     const searchable = statement.filter(row => data?.platform || (row.type !== 'license' && row.category !== 'License refund'));
     const search = query.trim().toLowerCase();
@@ -163,38 +163,44 @@ export default function EventIncomeStatement({
             <ul>{issueRows.map(issue => <li key={issue}>{issue}</li>)}</ul></section>}
         <section className="ap-section ap-income-summary ap-income-summary--eight">{cards.map(([label, value, tone]) =>
             <div key={label} className={tone}><span>{label}</span><strong>{money(value)}</strong></div>)}</section>
-        <section className="ap-section ap-settlement">
-            <div className="ap-section-heading"><h2>Payout calculation</h2></div>
-            <dl className="ap-finance-breakdown" aria-label="Payout calculation">
-                <div><dt>Paid to 4M</dt><dd>{money(settlement.collected4M)}</dd></div>
-                <div><dt>4M fee ({commissionRate} of payments to 4M)</dt><dd>{money(0 - settlement.commission)}</dd></div>
-                {settlement.refundFundingAdjustment !== 0 && <div><dt>Refund funding adjustment</dt><dd>{money(settlement.refundFundingAdjustment)}</dd></div>}
-                {settlement.interimPaid > 0 && <div><dt>Already paid to organiser</dt><dd>{money(-settlement.interimPaid)}</dd></div>}
-                <div className="is-total"><dt>Balance due from 4M</dt><dd>{money(settlement.dueToOrg)}</dd></div>
-            </dl>
-            {(openPayouts || canRecordInterim) && <div className="ap-settlement-actions">
-                {openPayouts}
-                {canRecordInterim && <button type="button" className="ap-secondary" onClick={() => setPayoutReview({ key, client })}>Record interim payment</button>}
-            </div>}
-        </section>
-        <section className="ap-section ap-settlement">
-            <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
-            <dl className="ap-finance-breakdown">
-                <div><dt>Entry receipts across all registrations</dt><dd>{money(settlement.cashHistory.grossEntryFees)}</dd></div>
-                {settlement.subaccountPayouts?.length > 0 && <>
-                    <div><dt>Paystack subaccount receipts</dt><dd>{money(settlement.subaccountSummary.gross)}</dd></div>
-                    <div><dt>Subaccount processing fees</dt><dd>{money(settlement.subaccountSummary.fees)}</dd></div>
-                    <div><dt>Allocated subaccount payout</dt><dd>{money(settlement.subaccountSummary.net)}</dd></div>
-                </>}
-                {settlement.compedEntries > 0 && <div><dt>Complimentary entries</dt><dd>{settlement.compedEntries}</dd></div>}
-                <div><dt>Refunds pending</dt><dd>{money(settlement.refundReserve)}</dd></div>
-                <div><dt>Collection recipient unconfirmed</dt><dd>{money(settlement.unconfirmedCollected)}</dd></div>
-                <div><dt>4M cash excluded from current entry allocations</dt><dd>{money(settlement.unallocatedCash4M)}</dd></div>
-                <div><dt>Unused credit held by 4M</dt><dd>{money(settlement.unallocatedCredit4M)}</dd></div>
-            </dl>
-            {settlement.subaccountPayouts?.length > 0 && <SubaccountPayoutCheck key={key}
-                client={client} session={session} scopeId={scopeId} eventId={eventId} />}
-        </section>
+        <div className="ap-statement-breakdowns">
+            <section className="ap-section ap-settlement">
+                <div className="ap-section-heading"><h2>Payout calculation</h2>
+                    {canManageFinance && <EventFeeEditor key={key} client={client} session={session} scopeId={scopeId}
+                        event={data.event} settlement={settlement} disabled={exporting}
+                        onRefresh={() => { setFeedback(null); setMenuOpen(false); setRevision(value => value + 1); }} />}
+                </div>
+                <dl className="ap-finance-breakdown" aria-label="Payout calculation">
+                    <div><dt>Paid to 4M</dt><dd>{money(settlement.collected4M)}</dd></div>
+                    <div><dt>4M fee ({formatEventFee(settlement.commissionBps)} of payments to 4M)</dt><dd>{money(0 - settlement.commission)}</dd></div>
+                    {settlement.refundFundingAdjustment !== 0 && <div><dt>Refund funding adjustment</dt><dd>{money(settlement.refundFundingAdjustment)}</dd></div>}
+                    {settlement.interimPaid > 0 && <div><dt>Already paid to organiser</dt><dd>{money(-settlement.interimPaid)}</dd></div>}
+                    <div className="is-total"><dt>Balance due from 4M</dt><dd>{money(settlement.dueToOrg)}</dd></div>
+                </dl>
+                {(openPayouts || canRecordInterim) && <div className="ap-settlement-actions">
+                    {openPayouts}
+                    {canRecordInterim && <button type="button" className="ap-secondary" onClick={() => setPayoutReview({ key, client })}>Record interim payment</button>}
+                </div>}
+            </section>
+            <section className="ap-section ap-settlement">
+                <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
+                <dl className="ap-finance-breakdown">
+                    <div><dt>Entry receipts across all registrations</dt><dd>{money(settlement.cashHistory.grossEntryFees)}</dd></div>
+                    {settlement.subaccountPayouts?.length > 0 && <>
+                        <div><dt>Paystack subaccount receipts</dt><dd>{money(settlement.subaccountSummary.gross)}</dd></div>
+                        <div><dt>Subaccount processing fees</dt><dd>{money(settlement.subaccountSummary.fees)}</dd></div>
+                        <div><dt>Allocated subaccount payout</dt><dd>{money(settlement.subaccountSummary.net)}</dd></div>
+                    </>}
+                    {settlement.compedEntries > 0 && <div><dt>Complimentary entries</dt><dd>{settlement.compedEntries}</dd></div>}
+                    <div><dt>Refunds pending</dt><dd>{money(settlement.refundReserve)}</dd></div>
+                    <div><dt>Collection recipient unconfirmed</dt><dd>{money(settlement.unconfirmedCollected)}</dd></div>
+                    <div><dt>4M cash excluded from current entry allocations</dt><dd>{money(settlement.unallocatedCash4M)}</dd></div>
+                    <div><dt>Unused credit held by 4M</dt><dd>{money(settlement.unallocatedCredit4M)}</dd></div>
+                </dl>
+                {settlement.subaccountPayouts?.length > 0 && <SubaccountPayoutCheck key={key}
+                    client={client} session={session} scopeId={scopeId} eventId={eventId} />}
+            </section>
+        </div>
         {(checkouts.activeCheckoutCount > 0 || checkouts.abandonedCheckoutCount > 0) && <section className="ap-section ap-settlement" aria-label="Checkout activity">
             <div className="ap-section-heading"><h2>Checkout activity</h2><p>Attempted amounts are excluded from settlement.</p></div>
             <dl className="ap-finance-breakdown">
@@ -257,7 +263,7 @@ export default function EventIncomeStatement({
                 <button type="button" className="ap-secondary" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)}>Next</button>
             </nav>}
         </section>
-        {canCorrectReceipts && receiptReview?.key === key && receiptReview.client === client && <EventReceiptRecipientDialog client={client} session={session}
+        {canManageFinance && receiptReview?.key === key && receiptReview.client === client && <EventReceiptRecipientDialog client={client} session={session}
             scopeId={scopeId} event={data.event} review={receiptReview.receipt} onClose={({ refresh }) => {
                 setReceiptReview(null);
                 if (refresh) setRevision(value => value + 1);
