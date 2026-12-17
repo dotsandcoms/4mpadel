@@ -398,6 +398,34 @@ test('late-payment switch blocks closed event and division checkout before write
     assert.equal(app.gatewayCalls.length, 0);
   }
 });
+test('mixed division payment rules limit discovery but reject a closed selection before checkout', async () => {
+  for (const eventDefault of [true, false]) {
+    const divisions = [
+      { id: 'division-1', name: 'Ladies Open', entry_fee: 350, allow_payments_after_close: eventDefault ? false : null },
+      { id: 'division-2', name: 'Mixed', entry_fee: 200, allow_payments_after_close: eventDefault ? null : true },
+    ];
+    const app = server({ gateway: true, tables: {
+      calendar: { id: 1, is_manual: true, registration_closes_at: '2000-01-01', allow_payments_after_close: eventDefault },
+      tournament_divisions: divisions,
+      event_registrations: divisions.map(d => ({ id: 'entry-' + d.id, email: 'player@example.com', full_name: 'Player',
+        division_id: d.id, division: d.name, payment_status: 'pending', status: 'registered' })),
+    } });
+    for (const divisionIds of [[], ['division-2']]) {
+      const result = await app.call({ mode: 'pay', divisionIds });
+      assert.equal(result.status, 200, JSON.stringify(result.body));
+      assert.deepEqual(result.body.quote.entries.map(row => row.division), ['Mixed']);
+      assert.equal(result.body.quote.total, 210);
+    }
+    for (const divisionIds of [['division-1'], ['division-1', 'division-2'], []]) {
+      const result = await app.call({ action: 'checkout', mode: 'pay', divisionIds, agreed: true, acceptedTotal: 210 });
+      assert.match(result.body.error, /Payments have closed/);
+    }
+    assert.match((await app.call({ divisionIds: ['division-2'] })).body.error, /Registration has closed/);
+    assert.equal(app.writes.length, 0);
+    assert.equal(app.gatewayCalls.length, 0);
+  }
+});
+
 test('late-payment switch leaves pre-deadline payments and a later division override available', async () => {
   const entry = { id: 'existing', email: 'player@example.com', full_name: 'Test player', division_id: 'division-1', division: 'Open', payment_status: 'pending', status: 'registered' };
   for (const [eventClose, divisionClose] of [['2099-01-01', null], ['2000-01-01', '2099-01-01']]) {

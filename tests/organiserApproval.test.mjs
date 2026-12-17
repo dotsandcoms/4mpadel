@@ -110,6 +110,7 @@ test('host builders route Gold for review and the quick event banner replaces th
         venue: 'Fixture courts', max_players: 12, default_match_format: 'Americano', payment_method: 'free' };
       const root = createRoot(document.getElementById('app'));
       window.quick = () => root.render(<Quick {...props} editingEvent={event} />);
+      window.edit = () => root.render(<Full {...props} editingEvent={{...event, id: 16, allow_payments_after_close: true}} initialSection="Registration" />);
       root.render(<Full {...props} renderEditor={editor => { window.full = editor; return null; }} />);
     ` },
   });
@@ -126,7 +127,12 @@ test('host builders route Gold for review and the quick event banner replaces th
       auth: { getUser: async () => ({ data: { user: { email: 'staff@example.test' } } }) },
       from(table) {
         const data = table === 'ranking_points_table' ? [{ tier_id: 1, category: 1, round_code: 'winner',
-          points: 250, ranking_tiers: { name: 'Gold', is_active: true, display_order: 1 } }] : [];
+          points: 250, ranking_tiers: { name: 'Gold', is_active: true, display_order: 1 } }]
+          : table === 'tournament_divisions' ? [
+            { id: 'men', name: 'Mens Open', allow_payments_after_close: false },
+            { id: 'ladies', name: 'Ladies Open', allow_payments_after_close: false },
+            { id: 'mixed', name: 'Mixed', allow_payments_after_close: null },
+          ] : [];
         return {
           select() { return this; }, eq() { return this; }, order() { return this; }, limit() { return this; },
           insert([row]) { window.writes.push({ table, row }); return this; },
@@ -142,11 +148,39 @@ test('host builders route Gold for review and the quick event banner replaces th
     await page.evaluate(value => window.full.handleSapaStatusChange(value), tier);
     await page.waitForFunction(value => window.full.form.sapa_status === value, {}, tier);
     const [payload, draft] = await page.evaluate(() => [window.full.buildPayload('publish'), window.full.buildPayload('draft')]);
+    assert.equal(payload.allow_payments_after_close, false);
+    assert.equal(draft.allow_payments_after_close, false);
     assert.equal(payload.sanction_status, status);
     assert.equal(payload.is_visible, status === 'approved');
     assert.equal(draft.is_visible, false);
     assert.equal(draft.sanction_status, status === 'approved' ? 'approved' : 'draft');
   }
+  assert.equal(await page.evaluate(() => window.full.divisionRecord(window.full.divisions[0], 0).allow_payments_after_close), null);
+  await page.evaluate(() => window.edit());
+  const lateSwitch = '[aria-labelledby="late-payment-label"]';
+  await page.waitForSelector(lateSwitch + '[aria-checked="true"]');
+  const step = label => page.evaluate(label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label).click(), label);
+  await step('Divisions');
+  await page.waitForSelector('button[title="Edit"]');
+  await page.click('button[title="Edit"]');
+  const option = 'select[aria-label="Payments after registration closes for Mens Open"]';
+  await page.waitForSelector(option);
+  assert.equal(await page.$eval(option, el => el.value), 'false');
+  await page.select(option, 'true');
+  await step('Registration');
+  await page.click(lateSwitch);
+  await step('Divisions');
+  await page.waitForSelector(option);
+  assert.equal(await page.$eval(option, el => el.value), 'true');
+  assert.match(await page.$eval(option, el => el.options[0].text), /default .No./);
+  await page.select(option, '');
+  await step('Review & Publish');
+  const lateSettings = () => page.$$eval('table tbody tr', rows => rows.map(row => [row.cells[0].innerText, row.cells[4].innerText]));
+  assert.deepEqual(await lateSettings(), [['Mens Open', 'No'], ['Ladies Open', 'No'], ['Mixed', 'No']]);
+  await step('Registration');
+  await page.click(lateSwitch);
+  await step('Review & Publish');
+  assert.deepEqual(await lateSettings(), [['Mens Open', 'Yes'], ['Ladies Open', 'No'], ['Mixed', 'Yes']]);
   await page.evaluate(() => window.quick());
   await page.waitForSelector('#quick-event-title');
   await page.click('nav button:nth-child(2)');
@@ -163,6 +197,7 @@ test('host builders route Gold for review and the quick event banner replaces th
   assert.match(banner, /Fixture Open/);
   assert.doesNotMatch(await page.$eval('body', el => el.innerText), /copy the link|event link/i);
   const [calendar, division] = await page.evaluate(() => window.writes);
+  assert.equal(calendar.row.allow_payments_after_close, false);
   assert.equal(calendar.row.sanction_status, 'pending');
   assert.equal(calendar.row.is_visible, false);
   assert.equal(calendar.row.sapa_status, 'Gold');

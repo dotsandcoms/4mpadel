@@ -72,17 +72,25 @@ Deno.serve(async req => {
     if (payOnly && !payable.length) fail('No outstanding entry payment found. Return to the event to refresh your entries.');
     const requestedPayIds = Array.isArray(input.divisionIds) && input.divisionIds.length ? input.divisionIds : selections.length ? selections.map((s: any) => s.divisionId) : null;
     if (payOnly && requestedPayIds && (new Set(requestedPayIds).size !== requestedPayIds.length || requestedPayIds.some((id: string) => !payable.some((r: any) => r.division_id === id)))) fail('Choose your own outstanding divisions.');
-    const divisionIds = payOnly ? requestedPayIds || payable.map((r: any) => r.division_id) : selections.length ? selections.map((s: any) => s.divisionId) : Array.isArray(input.divisionIds) ? input.divisionIds : [];
-    const divisions = event.is_weekly ? [{ id: null, name: 'Open', entry_fee: event.entry_fee, license_required: false }]
-      : (await checked(client.from('tournament_divisions').select('*').eq('event_id', eventId).eq('is_active', true).in('id', Array.isArray(divisionIds) ? divisionIds : []))).filter((d: any) => divisionIds.includes(d.id));
-    if (!divisions.length || (!event.is_weekly && divisions.length !== new Set(divisionIds).size)) fail('Choose valid active divisions.');
-    for (const d of divisions) if (!payOnly && d.entries_close_at && new Date(d.entries_close_at).getTime() <= Date.now()) fail(`${d.name}: entries have closed.`);
-    if (payOnly && event.allow_payments_after_close === false) {
-      for (const d of divisions) {
-        const closesAt = d.entries_close_at || event.registration_closes_at;
-        if (closesAt && new Date(closesAt).getTime() <= Date.now()) fail('Payments have closed. Contact the organiser about your outstanding entry fees.');
+    const requestedIds = payOnly ? requestedPayIds || payable.map((r: any) => r.division_id) : selections.length ? selections.map((s: any) => s.divisionId) : Array.isArray(input.divisionIds) ? input.divisionIds : [];
+    const requestedDivisions = event.is_weekly ? [{ id: null, name: 'Open', entry_fee: event.entry_fee, license_required: false }]
+      : (await checked(client.from('tournament_divisions').select('*').eq('event_id', eventId).eq('is_active', true).in('id', Array.isArray(requestedIds) ? requestedIds : []))).filter((d: any) => requestedIds.includes(d.id));
+    if (!requestedDivisions.length || (!event.is_weekly && requestedDivisions.length !== new Set(requestedIds).size)) fail('Choose valid active divisions.');
+    const now = Date.now();
+    const divisions = requestedDivisions.filter((d: any) => {
+      if (!payOnly) {
+        if (d.entries_close_at && new Date(d.entries_close_at).getTime() <= now) fail(`${d.name}: entries have closed.`);
+        return true;
       }
+      const closesAt = d.entries_close_at || event.registration_closes_at;
+      return (d.allow_payments_after_close ?? event.allow_payments_after_close) !== false
+        || !closesAt || new Date(closesAt).getTime() > now;
+    });
+    // The initial quote discovers payable entries. Never silently drop a selected entry or change a checkout.
+    if (!divisions.length || (divisions.length !== requestedDivisions.length && (requestedPayIds || input.action !== 'quote'))) {
+      fail('Payments have closed. Contact the organiser about your outstanding entry fees.');
     }
+    const divisionIds = divisions.map((d: any) => d.id);
     const eligibility = await checked(client.rpc('player_license_eligibility', { p_player_id: profile.id, p_event_id: eventId }));
     const hasLicence = eligibility?.full || eligibility?.temporary;
     const commerce = await checked(client.from('commerce_config').select('*').eq('id', 'default').maybeSingle());
