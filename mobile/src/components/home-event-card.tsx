@@ -25,6 +25,7 @@ import {
 import { formatHomeWhen, matchTiming } from '@/lib/when';
 import { sapaLabel, lightSapaTone as sapaTone } from '@/theme/sapa';
 import { lightBrand as brand, onAccent } from '@/theme/tokens';
+import { SapaProTourBadge } from '@/components/events/sapa-pro-tour-badge';
 import { EventNotificationBell } from '@/components/events/follow-tournament';
 
 const MATCH_ORANGE = '#F97316';
@@ -152,7 +153,7 @@ export function EventRow({ event, showStartCountdown = false, onPress, onCta }: 
     <PressableScale
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${event.event_name || 'Event'}. ${parts.weekday} ${parts.day} ${parts.month}. ${location}`}>
+      accessibilityLabel={`${event.event_name || 'Event'}. ${parts.weekday} ${parts.day} ${parts.month}. ${location}${event.is_sapa_pro_tour ? '. SAPA Pro Tour' : ''}`}>
       <View className="w-full gap-2 px-3.5 py-3">
         <View className="flex-row items-center">
           <View className="mr-2.5 shrink-0 flex-row items-start self-start pt-0.5">
@@ -188,6 +189,7 @@ export function EventRow({ event, showStartCountdown = false, onPress, onCta }: 
                 className="min-w-0 flex-1 text-[13px] font-normal uppercase text-court-ink">
                 {event.event_name}
               </Text>
+              {event.is_sapa_pro_tour && <SapaProTourBadge />}
               {label ? (
                 <View
                   className="ml-2 shrink-0 rounded-full border px-2 py-0.5"

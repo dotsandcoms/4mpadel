@@ -71,13 +71,13 @@ test('Spotlight includes the next three active SAPA Pro Tour events plus all man
   const rows = [
     event(1, { sapa_status: 'Major', featured_event: true }),
     event(2, { sapa_status: 'Gold', is_spotlight: true }),
-    event(8, { sapa_status: 'Major', event_status: 'cancelled' }),
+    event(8, { sapa_status: 'Major', is_sapa_pro_tour: true, event_status: 'cancelled' }),
     event(9, { is_spotlight: true }),
     event(10, { sapa_status: 'Gold', featured_event: true }),
-    event(11, { sapa_status: 'Silver' }),
-    event(12, { sapa_status: 'S Gold' }),
-    event(13, { sapa_status: 'Major' }),
-    event(14, { sapa_status: 'Super Gold' }),
+    event(11, { is_sapa_pro_tour: true, sapa_status: 'Silver' }),
+    event(12, { is_sapa_pro_tour: true, sapa_status: 'S Gold' }),
+    event(13, { is_sapa_pro_tour: true, sapa_status: 'Major' }),
+    event(14, { is_sapa_pro_tour: true, sapa_status: 'Super Gold' }),
     event(15, { featured_event: true }),
     event(16, { featured_event: true }),
     event(17, { featured_event: true }),
@@ -85,7 +85,7 @@ test('Spotlight includes the next three active SAPA Pro Tour events plus all man
     event(19, { featured_event: true }),
   ];
   const now = Date.parse('2026-12-08T10:00:00Z');
-  assert.deepEqual(Array.from(selectSpotlightEvents(rows, now), row => row.id), [9, 10, 12, 13, 15, 16, 17, 18, 19]);
+  assert.deepEqual(Array.from(selectSpotlightEvents(rows, now), row => row.id), [9, 11, 12, 13, 10, 15, 16, 17, 18, 19]);
   assert.deepEqual(Array.from(selectSpotlightEvents([rows[4], rows[4]], now), row => row.id), [10]);
   assert.equal(selectSpotlightEvents([], now).length, 0);
 });
@@ -119,11 +119,19 @@ test('an open promotion list updates at South African midnight and cancels its t
   assert.equal(scheduled, undefined);
 });
 
-test('spotlight tags show active division ages and the configured series once', () => {
+test('Spotlight only labels an age shared by every active division and keeps the series', () => {
   const division = (age_category, is_active = true) => ({ age_category, is_active });
+  for (const category of ['Open', '50+', 'None', '', null]) {
+    assert.deepEqual(Array.from(eventCardTags({
+      tournament_tag: 'SA Grand',
+      tournament_divisions: [division('40+'), division(category)],
+    })), ['SA Grand']);
+  }
   assert.deepEqual(Array.from(eventCardTags({
     tournament_tag: 'SA Grand',
-    tournament_divisions: [division('40+'), division(' 40+ '), division('Open'), division('50+', false)],
+    tournament_divisions: [division('40+'), division(' 40+ '), division('Open', false), division('50+', false)],
   })), ['40+', 'SA Grand']);
+  assert.deepEqual(Array.from(eventCardTags({ tournament_divisions: [division('Open')] })), []);
+  assert.deepEqual(Array.from(eventCardTags({ tournament_divisions: [division('40+', false)] })), []);
   assert.deepEqual(Array.from(eventCardTags({ tournament_tag: 'SAPA', sapa_status: 'Gold' })), []);
 });

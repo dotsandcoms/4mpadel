@@ -23,7 +23,7 @@ import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 const tierOptions = [
   { value: '', label: 'All' },
   { value: 'sapa-pro-tour', label: 'SAPA Pro Tour', accentColor: '#001489' },
-  { value: 'silver-bronze', label: 'SAPA Other' },
+  { value: 'sapa-other', label: 'SAPA Other' },
 ];
 const defaultFilters: EventFilters = { search: '', timing: 'upcoming', city: '', tier: '', status: 'active' };
 const timings = [{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }, { value: 'saved', label: 'My schedule' }];

@@ -17,6 +17,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 
+import { SapaProTourBadge } from '@/components/events/sapa-pro-tour-badge';
 import { EmptyBlock } from '@/components/home-event-card';
 import { MapPin } from '@/components/map-pin';
 import { PressableScale } from '@/components/pressable-scale';
@@ -127,10 +128,11 @@ function contrastOnFill(fill: string) {
   return onAccent(fill);
 }
 
-type AgendaTag = { label: string; color: string; border: string; bg: string };
+type AgendaTag = { label: 'SAPA Pro Tour'; tour: true } | { tour?: false; label: string; color: string; border: string; bg: string };
 
 function eventTags(event: CalendarEvent, pending: boolean): AgendaTag[] {
   const tags: AgendaTag[] = [];
+  if (event.is_sapa_pro_tour) tags.push({ label: 'SAPA Pro Tour', tour: true });
   const tier = sapaLabel(event.sapa_status);
   if (tier) {
     const tone = sapaTone(event.sapa_status);
@@ -461,8 +463,8 @@ function AgendaRow({
         </View>
         <View className="min-w-0 flex-1 pr-3">
           {tags?.length ? (
-            <View className="mb-1 flex-row flex-wrap" style={{ gap: 6 }}>
-              {tags.map((tag) => (
+            <View className="mb-1 flex-row flex-wrap items-center" style={{ gap: 6 }}>
+              {tags.map((tag) => tag.tour ? <SapaProTourBadge key={tag.label} /> : (
                 <Text
                   key={tag.label}
                   className="rounded px-1.5 py-0.5 text-[7.5px] font-black uppercase tracking-wider"
