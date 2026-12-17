@@ -3,6 +3,9 @@ savepoint rotation_check;
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id)
 select i,'Fictional rotation',current_date+1,current_date+1,'Test venue','local-rotation-'||i,true,test_fixture.draw_object(101)
 from generate_series(941001,941002) i;
+\if :{?quick_draw}
+update public.calendar set is_quick_event=:quick_draw where id in (941001,941002);
+\endif
 insert into public.event_play_days(event_id,play_date,start_time,end_time,courts_count,match_duration_minutes,minimum_break_minutes)
 select i,current_date+1,'08:00','19:00',2,30,5 from generate_series(941001,941002) i;
 insert into public.tournament_divisions(id,event_id,name,format,is_active)

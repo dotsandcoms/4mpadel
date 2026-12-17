@@ -1,5 +1,12 @@
 const changed = 'The tournament or account changed. Refresh and review the draw again.';
 
+// Quick Events can publish draws without entering the ranking workflow.
+export function canRequestDrawPublication(event, { canOperateHostDraw, assignedDrawScoring, tournamentWorkspaces = [] }) {
+  return event.is_manual === true && !event.is_league && !event.is_weekly
+    && !event.cancelled_at && event.event_status !== 'cancelled'
+    && (canOperateHostDraw || assignedDrawScoring || tournamentWorkspaces.includes('draws'));
+}
+
 export function createPublicationRequest(client, { userId, scopeId, hostEvent, isCurrent = () => true }) {
   if (!userId || !client?.rpc || import.meta.env?.VITE_ADMIN_REHEARSAL === true) return undefined;
   return async function request(eventId, choice, active) {
