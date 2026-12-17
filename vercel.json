@@ -25,9 +25,8 @@
       "permanent": true
     },
     {
-      "source": "/admin",
-      "has": [{ "type": "query", "key": "tab" }],
-      "destination": "/admin-legacy",
+      "source": "/admin-legacy",
+      "destination": "/admin",
       "permanent": false
     },
     {
@@ -79,7 +78,7 @@
       ]
     },
     {
-      "source": "/admin-legacy",
+      "source": "/legacy-admin",
       "headers": [
         { "key": "Cache-Control", "value": "private, no-store" },
         { "key": "X-Robots-Tag", "value": "noindex, nofollow, noarchive" }
@@ -168,7 +167,7 @@
       "destination": "/api/seo-preview?path=:path"
     },
     {
-      "source": "/:page(reports|admin-legacy|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|profile|reset-password|claim-club)",
+      "source": "/:page(reports|legacy-admin|players|pro|organisations|federations|clubs|groups|blog|gallery|contact|profile|reset-password|claim-club)",
       "destination": "/index.html"
     },
     {

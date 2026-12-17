@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 // eslint-disable-next-line no-unused-vars
 import { motion } from 'framer-motion';
 import { Home, Calendar, Trophy, Image, User } from 'lucide-react';
-import { requiresAuth } from '../utils/routeAccess';
+import { isAdminPath, requiresAuth } from '../utils/routeAccess';
 
 const MobileBottomNav = ({ session, authLoading, onRestrictedNav }) => {
   const location = useLocation();
@@ -36,7 +36,7 @@ const MobileBottomNav = ({ session, authLoading, onRestrictedNav }) => {
   };
 
   // Skip rendering on admin routes
-  if (location.pathname.startsWith('/admin') || location.pathname.startsWith('/reports')) {
+  if (isAdminPath(location.pathname)) {
     return null;
   }
 

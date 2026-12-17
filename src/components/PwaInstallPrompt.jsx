@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { isAdminPath } from '../utils/routeAccess';
 import { useLocation } from 'react-router-dom';
 import { X, Share, Download, Plus } from 'lucide-react';
 
@@ -111,10 +112,7 @@ const PwaInstallPrompt = () => {
         }
     };
 
-    if (
-        location.pathname.startsWith('/admin') ||
-        location.pathname.startsWith('/reports')
-    ) {
+    if (isAdminPath(location.pathname)) {
         return null;
     }
 

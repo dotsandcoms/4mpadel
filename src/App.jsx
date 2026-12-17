@@ -67,7 +67,8 @@ import MembersOnlyModal from './components/MembersOnlyModal';
 import MobileBottomNav from './components/MobileBottomNav';
 import { MembersOnlyProvider } from './context/MembersOnlyContext';
 
-import { isPrivacyPolicyRoute, requiresAuth } from './utils/routeAccess';
+import { LEGACY_ADMIN_PATH } from './utils/adminRoutes.js';
+import { isAdminPath, isPrivacyPolicyRoute, requiresAuth } from './utils/routeAccess';
 
 // The Draw Lab is deliberately absent from production builds. It has no
 // Supabase dependency and persists simulations only in this browser.
@@ -118,7 +119,7 @@ function AppContent() {
   const isAppLanding = location.pathname === '/';
   const isHeroRoute = isAppLanding || location.pathname === '/calendar' || location.pathname.startsWith('/calendar/') || location.pathname === '/players' || location.pathname === '/rankings' || location.pathname === '/federations' || location.pathname.startsWith('/federations/') || location.pathname === '/clubs' || location.pathname.startsWith('/clubs/') || location.pathname === '/groups' || location.pathname.startsWith('/groups/');
   const isAmericanoShare = /^\/americano\//i.test(location.pathname);
-  const isAdminRoute = location.pathname.startsWith('/admin') || location.pathname.startsWith('/reports');
+  const isAdminRoute = isAdminPath(location.pathname);
   const routeRequiresAuth = requiresAuth(location.pathname);
   const showMembersOnly =
     !isPrivacyPolicyRoute(location.pathname) &&
@@ -154,7 +155,7 @@ function AppContent() {
           )} />
           <Route path="/reports" element={<Reports />} />
           <Route path="/admin/*" element={<AdminEntry />} />
-          <Route path="/admin-legacy" element={<React.Suspense fallback={<div role="status" className="min-h-screen p-8 text-gray-400">Loading admin…</div>}><Admin /></React.Suspense>} />
+          <Route path={LEGACY_ADMIN_PATH} element={<React.Suspense fallback={<div role="status" className="min-h-screen p-8 text-gray-400">Loading admin…</div>}><Admin /></React.Suspense>} />
           {import.meta.env.DEV && <Route path="/admin/draw-lab" element={<React.Suspense fallback={<div className="min-h-screen bg-black p-8 text-white">Loading Draw Lab…</div>}><DrawLab /></React.Suspense>} />}
           <Route path="/players" element={<Players />} /> {/* Added route for Players */}
           <Route path="/calendar" element={<Calendar />} />

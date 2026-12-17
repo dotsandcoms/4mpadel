@@ -1,3 +1,5 @@
+import { calendarApprovalPath } from '../pages/admin-preview/calendarApprovalNavigation.js';
+
 export { eventPublicationLabel as organisationPortalEventStatus } from '../../mobile/src/lib/event-publication.ts';
 
 export function readOrganisationPortalTarget(search) {
@@ -35,10 +37,7 @@ export function pendingOrganisationEvents(client, fields, sort) {
         .order('id', { ascending: false });
 }
 
-export function organisationReviewPath(eventId) {
-    const portal = '/admin?tab=organisations';
-    return eventId == null ? portal : portal + '&reviewEvent=' + encodeURIComponent(eventId);
-}
+export const organisationReviewPath = calendarApprovalPath;
 
 export function organisationReviewNotification(event) {
     return {

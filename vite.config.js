@@ -13,8 +13,8 @@ function adminEntry(server) {
   server.middlewares.use((req, res, next) => {
     const url = new URL(req.url, 'http://localhost')
     if (url.pathname === '/admin/draw-lab' && server.config.command === 'serve' && !server.config.isPreview) return next()
-    if (/^\/admin\/?$/.test(url.pathname) && url.searchParams.has('tab')) {
-      res.writeHead(307, { Location: '/admin-legacy' + url.search })
+    if (/^\/admin-legacy\/?$/.test(url.pathname)) {
+      res.writeHead(307, { Location: '/admin' + url.search })
       return res.end()
     }
     if (/^\/admin(?:\/|$)/.test(url.pathname)) req.url = '/admin.html' + url.search

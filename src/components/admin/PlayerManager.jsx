@@ -1,3 +1,4 @@
+import { legacyAdminTab } from '../../utils/adminRoutes.js';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../../supabaseClient';
 import { isPublicPlayer } from '../../pages/admin-preview/playersData.js';
@@ -1038,7 +1039,7 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                                                     <Mail size={14} />
                                                 </button>
                                                 {canManageLicenses && <button
-                                                    onClick={() => { window.location.href = `/admin?tab=licenses&player=${player.id}`; }}
+                                                    onClick={() => { window.location.href = legacyAdminTab('licenses', { player: player.id }); }}
                                                     title="Manage licenses"
                                                     className="p-1.5 bg-sky-500/10 text-sky-400 rounded-lg hover:bg-sky-500 hover:text-white"
                                                 >
@@ -1353,7 +1354,7 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                                         <div className="h-8 w-px bg-white/10 hidden sm:block" />
 
                                         <div className="flex-1 w-full sm:w-auto">
-                                            {canManageLicenses ? <a className="inline-block px-4 py-3 rounded-xl border border-padel-green/30 text-padel-green text-sm" href={`/admin?tab=licenses&player=${formData.id || ''}`}>Manage licenses</a> : <p className="text-sm text-gray-400">A Licenses administrator can manage this player’s coverage.</p>}
+                                            {canManageLicenses ? <a className="inline-block px-4 py-3 rounded-xl border border-padel-green/30 text-padel-green text-sm" href={legacyAdminTab('licenses', { player: formData.id || '' })}>Manage licenses</a> : <p className="text-sm text-gray-400">A Licenses administrator can manage this player’s coverage.</p>}
                                         </div>
                                     </div>
                                 </fieldset>
