@@ -62,23 +62,30 @@ function relativeTime(date) {
 }
 
 export function ReviewNotifications({ inbox, onClose, go }) {
-  const { items, loading, error, markRead, retry, unread } = inbox;
+  const { items, loading, error, markRead, retry } = inbox;
+  // The feed puts pending work first, even when it's already been read.
+  const unread = items.filter(item => !item.read)
+    .sort((a, b) => (Date.parse(b.happened) || 0) - (Date.parse(a.happened) || 0));
+  const groups = [
+    ['Unread', unread],
+    ['Needs attention', items.filter(item => item.read && item.pending)],
+    ['Recent activity', items.filter(item => item.read && !item.pending)],
+  ];
   return <ReviewDialog title="Notifications" onClose={onClose}>
     <div className="ap-inbox">
       <div className="ap-inbox-tools">
-        <strong role="status">{loading ? 'Loading notifications…' : unread + ' unread'}</strong>
-        <button type="button" className="ap-text-button" disabled={!unread}
-          onClick={() => markRead(items.filter(item => !item.read).map(item => item.id))}>
+        <strong role="status">{loading ? 'Loading notifications…' : unread.length + ' unread'}</strong>
+        <button type="button" className="ap-text-button" disabled={!unread.length}
+          onClick={() => markRead(unread.map(item => item.id))}>
           <CheckCheck size={16} />Mark all as read
         </button>
       </div>
       {error && <p role="alert">Couldn’t sync notifications. <button className="ap-text-button" onClick={retry}>Try again</button></p>}
       {!loading && !error && !items.length && <p>No recent notifications.</p>}
-      {[true, false].map(pending => {
-        const group = items.filter(item => item.pending === pending);
+      {groups.map(([heading, group]) => {
         if (!group.length) return null;
-        return <section key={String(pending)}>
-          <h3>{pending ? 'Needs attention' : 'Recent activity'}</h3>
+        return <section key={heading} aria-label={heading}>
+          {heading !== 'Unread' && <h3>{heading}</h3>}
           {group.map(item => {
             const [title, label, Icon] = actions[item.kind] || ['Update', 'View', ClipboardCheck];
             const visit = () => {
@@ -89,8 +96,9 @@ export function ReviewNotifications({ inbox, onClose, go }) {
               onClose();
             };
             const content = <><span className="ap-inbox-icon"><Icon size={18} /></span>
-              <span className="ap-inbox-copy"><strong>{title}</strong>
-                {item.detail && <span>{item.detail}</span>}
+              <span className="ap-inbox-copy">
+                <strong>{title}{!item.read && <span className="ap-inbox-unread">Unread</span>}</strong>
+                {item.detail && <span className="ap-inbox-detail">{item.detail}</span>}
                 <span className="ap-inbox-link">{label}<ChevronRight size={13} /></span>
               </span></>;
             return <div key={item.id} className="ap-inbox-row" data-unread={!item.read}>
