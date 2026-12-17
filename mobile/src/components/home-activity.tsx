@@ -56,17 +56,18 @@ function ActivityCard({ card, now, onOpen }: { card: HomeUpdateCard; now: number
   </View>;
 }
 
-export function HomeMatchCard({ label, title, detail, changed, onOpen }: {
-  label: string; title: string; detail: string; changed?: boolean; onOpen: () => void;
+export function HomeMatchCard({ label, title, detail, players, changed, onOpen }: {
+  label: string; title: string; detail: string; players?: string; changed?: boolean; onOpen: () => void;
 }) {
   const color = changed ? '#75470A' : '#FFFFFF';
-  return <Pressable accessibilityRole="button" accessibilityLabel={`${label}, ${title}, ${detail}`} onPress={onOpen}
+  return <Pressable accessibilityRole="button" accessibilityLabel={[label, title, detail, players].filter(Boolean).join(', ')} onPress={onOpen}
     style={[s.row, s.match, changed && s.changed]}>
     <Ionicons name={changed ? 'alert-circle-outline' : 'calendar-outline'} size={22} color={color} />
     <View style={s.copy}>
       <Text style={[s.reason, { color }]}>{label}</Text>
-      <Text numberOfLines={1} style={[s.title, { color }]}>{title}</Text>
-      <Text numberOfLines={2} style={[s.detail, { color }]}>{detail}</Text>
+      <Text numberOfLines={players ? undefined : 1} style={[s.title, { color }]}>{title}</Text>
+      <Text style={[s.detail, { color }]}>{detail}</Text>
+      {!!players && <Text style={[s.detail, { color, marginTop: 4, fontWeight: '600' }]}>{players}</Text>}
     </View>
     <Ionicons name="chevron-forward" size={16} color={color} />
   </Pressable>;

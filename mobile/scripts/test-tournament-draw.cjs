@@ -2,6 +2,16 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const mod = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/tournament-draw.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, URL, Intl, Date });
 const { publishedDrawChoices, rankedinDrawSections, nativeDrawSections, drawMatchWhen } = mod.exports;
+test('4M rotation deep links show the actual players and scores for the requested fixture', () => {
+  const rotation = { players: ['A', 'B', 'C', 'D'].map(id => ({ id, name: 'Player ' + id })),
+    fixtures: [{ id: 'r1-m1', one: ['A','B'], two: ['C','D'] }, { id: 'r2-m1', one: ['B','C'], two: ['A','D'], score: [10,14] }] };
+  const games = rotation.fixtures.map((f,i) => ({ id: String(i), americano_fixture_key: f.id, round_number: i+1, status: f.score ? 'completed' : 'scheduled' }));
+  const rounds = nativeDrawSections(games, [], [], [], [], [], rotation)[0].rounds;
+  assert.deepEqual(Array.from(rounds[0].matches[0].two.players, p => p.name), ['Player C','Player D']);
+  assert.deepEqual(Array.from(rounds[1].matches[0].one.players, p => p.name), ['Player B','Player C']);
+  assert.equal(rounds[1].matches[0].winner, 2);
+});
+
 const fixture = require('./fixtures/tournament-draw.json');
 const completedFixture = require('./fixtures/tournament-draw-results.json');
 const adidasFixture = require('./fixtures/tournament-draw-adidas.json');

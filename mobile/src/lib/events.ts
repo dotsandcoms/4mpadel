@@ -214,8 +214,8 @@ export async function fetchEventOrganisation(id?: string | null): Promise<EventO
   if (error) throw error;
   return data;
 }
-export async function fetchDrawStatus(event: EventDetail, preferNative = false) {
-  return loadEventDrawStatus(supabase, event, preferNative);
+export async function fetchDrawStatus(event: EventDetail, requested?: 'native' | 'rankedin') {
+  return loadEventDrawStatus(supabase, event, requested);
 }
 
 /** Same precedence as website imageUtils.getEventImage. */

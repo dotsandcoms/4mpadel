@@ -2,7 +2,7 @@ import { feedEventPhoto, feedMatchResult, feedScheduleLabel, feedScores, type Fe
 import { pathFromNotificationData } from './notification-routing';
 import { isProFinal, type ProMatch, type ProTournament } from './pro-padel';
 import type { PlayerNotification } from './notification-centre';
-import { parseMatchDate, type PlayerMatch } from './matches';
+import { drawMatchPath, drawMatchTime } from './home-draw-fixtures';
 import type { HomeFixture } from './home-fixtures';
 import { tourSource } from './home-feed';
 
@@ -136,33 +136,26 @@ export function ownMatchUpdate(notification: PlayerNotification): HomeUpdate | n
     detail: notification.body, reason: 'Your match', at: Date.parse(notification.created_at), path: eventTab(path, 'Draws') };
 }
 
-export function nextHomeFixture(fixtures: HomeFixture[], now: number, rankedIn: PlayerMatch[] = [],
-  profile?: { name?: string | null; rankedin_id?: string | null } | null) {
-  const fixture = fixtures.find(item => item.status === 'scheduled' && Date.parse(item.startsAt) >= now);
-  const fixtureTime = fixture ? Date.parse(fixture.startsAt) : Infinity;
-  // Native fixtures take priority for the same scheduled time.
-  const fallback = rankedIn.map(match => ({ match, time: parseMatchDate(match.Info?.Date).getTime() }))
-    .filter(row => row.time >= now && row.time < fixtureTime).sort((a, b) => a.time - b.time)[0];
-  if (fallback?.match.Info) {
-    const info = fallback.match.Info;
-    const one = [info.Challenger, info.Challenger1], two = [info.Challenged, info.Challenged1];
-    const isSelf = (player: typeof info.Challenger) => !!player && (
-      !!profile?.rankedin_id && String(player.RankedinId) === String(profile.rankedin_id)
-      || !!profile?.name && player.Name?.trim().toLowerCase() === profile.name.trim().toLowerCase());
-    const opponents = (two.some(isSelf) ? one : two).map(player => player?.Name).filter(Boolean);
-    const date = matchDate.format(fallback.time);
-    return { title: info.EventName || 'Tournament match', path: '/match-result',
-      detail: [date, info.Court, opponents.length ? `vs ${opponents.join(' & ')}` : 'Opponent to be confirmed'].filter(Boolean).join(' · '),
-      match: JSON.stringify({ Info: { EventName: info.EventName, Date: date, Court: info.Court,
-        Venue: info.Venue, Challenger: info.Challenger, Challenger1: info.Challenger1,
-        Challenged: info.Challenged, Challenged1: info.Challenged1 } }) };
-  }
+export function nextHomeFixture(fixtures: HomeFixture[], now: number) {
+  const fixture = fixtures.find(item => item.status === 'scheduled'
+    && (item.startsAt ? Date.parse(item.startsAt) >= now : !!item.draw));
   if (!fixture) return null;
+  const draw = fixture.draw;
+  if (draw) {
+    const against = draw.opponents ? 'vs ' + draw.opponents : 'Opponents to be confirmed';
+    return {
+      title: [fixture.eventName, draw.division].filter(Boolean).join(' · '),
+      detail: [[drawMatchTime(draw.startsAt), draw.court].filter(Boolean).join(' · '), draw.venue].filter(Boolean).join('\n'),
+      players: 'You & ' + draw.partner + '\n' + against,
+      path: drawMatchPath(draw),
+    };
+  }
   const opponents = fixture.playerTeam === 1 ? fixture.teamTwo : fixture.teamOne;
   const path = uuid.test(fixture.id)
     ? `/events/${fixture.eventId}?tab=Draws&match=${fixture.id}` : `/events/${fixture.eventId}`;
-  return { title: fixture.eventName,
-    detail: [matchDate.format(fixtureTime), fixture.court, opponents.length ? `vs ${opponents.join(' & ')}` : 'Opponent to be confirmed'].filter(Boolean).join(' · '), path };
+  return { title: fixture.eventName, path,
+    detail: [fixture.startsAt && matchDate.format(Date.parse(fixture.startsAt)), fixture.court,
+      opponents.length ? `vs ${opponents.join(' & ')}` : 'Opponent to be confirmed'].filter(Boolean).join(' · ') };
 }
 
 export function mergeHomeUpdates(personal: HomeUpdate[], premier: HomeUpdate[], clubs: HomeUpdate[]) {

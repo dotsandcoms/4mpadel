@@ -1,9 +1,11 @@
 import { supabase } from './supabase';
+import { fetchHomeDrawFixtures, type HomeDrawFixture } from './home-draw-fixtures';
 import { joinedOne } from './query-result';
 import { southAfricanEventDay } from './event-publication';
 
 export type HomeFixture = {
-  id: string; eventId: string; eventName: string; startsAt: string; court?: string;
+  id: string; eventId: string; eventName: string; startsAt: string | null; court?: string;
+  draw?: HomeDrawFixture;
   teamOne: string[]; teamTwo: string[]; playerTeam: 1 | 2;
   status: 'scheduled' | 'live';
 };
@@ -14,6 +16,13 @@ type Pair = { player_one_name: string | null; player_two_name: string | null };
 const names = (team: Pair | null) => [team?.player_one_name, team?.player_two_name].filter((name): name is string => !!name);
 
 export async function fetchHomeFixtures(playerId?: number | null): Promise<HomeFixture[]> {
+  const fixtures = await fetchHomeDrawFixtures(supabase);
+  if (fixtures) return fixtures.map(draw => ({
+    id: draw.matchId, eventId: draw.eventId, eventName: draw.eventName, draw, startsAt: draw.startsAt,
+    status: 'scheduled', court: draw.court || undefined,
+    teamOne: ['You', draw.partner], teamTwo: draw.opponents ? [draw.opponents] : [], playerTeam: 1,
+  }));
+  // Older backends have only the published fixed-team tables.
   if (!playerId) return [];
   const now = new Date();
   const today = southAfricanEventDay(now.getTime());

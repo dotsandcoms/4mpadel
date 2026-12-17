@@ -18,6 +18,10 @@ export type PlayerMatch = {
   ChallengeId?: number | string;
   MatchId?: number | string;
   Info?: {
+    NativeEventId?: string;
+    NativeFixtureId?: string;
+    NativeFixtureKind?: 'tournament';
+    EventUrl?: string;
     EventName?: string | null;
     Date?: string | null;
     EventStartDate?: string | null;

@@ -129,19 +129,30 @@ export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[]
   });
 }
 
-export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = []): DrawSection[] {
+export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = [], rotation?: Row | null): DrawSection[] {
+  const players = new Map(rows(rotation?.players).map(p => [p.id, { Name: p.name }]));
+  const fixtures = new Map(rows(rotation?.fixtures).map(f => [f.id, f]));
+  const rotationTeam = (ids: unknown) => team({ Players: Array.isArray(ids) ? ids.map(id => players.get(id)) : [] }, directory);
   const byEntry = new Map(entries.map(e => [e.id, e]));
   const entryTeam = (id: unknown) => {
     const e = byEntry.get(id);
     return team(e ? { Seed: e.seed_number, FirstPlayer: { Name: e.player_one_name || e.team_name, profileId: e.player_one_id }, SecondPlayer: { Name: e.player_two_name, profileId: e.player_two_id } } : null, directory);
   };
-  const normalized = (m: Row): DrawMatch => ({ id: m.id, round: m.round_number, order: m.bracket_position,
-    winnerToMatchId: m.winner_to_match_id,
-    one: entryTeam(m.entry_one_id), two: entryTeam(m.entry_two_id), start: m.scheduled_start, court: m.court_name,
-    completed: ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
-    scores: sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number).map(s => [s.entry_one_games, s.entry_two_games]), summary: false,
-    winner: m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
-  });
+  const normalized = (m: Row): DrawMatch => {
+    const fixture = m.americano_fixture_key && fixtures.get(m.americano_fixture_key);
+    const points = fixture?.score;
+    const scored = Array.isArray(points) && points.length === 2 && points.every(Number.isFinite);
+    return { id: m.id, round: m.round_number, order: m.bracket_position,
+      winnerToMatchId: m.winner_to_match_id,
+      one: fixture ? rotationTeam(fixture.one) : entryTeam(m.entry_one_id),
+      two: fixture ? rotationTeam(fixture.two) : entryTeam(m.entry_two_id),
+      start: m.scheduled_start, court: m.court_name,
+      completed: scored || ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
+      scores: scored ? [points] : sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number).map(s => [s.entry_one_games, s.entry_two_games]), summary: false,
+      winner: scored ? (points[0] === points[1] ? null : points[0] > points[1] ? 1 : 2)
+        : m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
+    };
+  };
   const sections: DrawSection[] = [];
   for (const g of groups) {
     const groupMatches = matches.filter(m => m.group_id === g.id).map(normalized);

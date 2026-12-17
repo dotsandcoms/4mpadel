@@ -56,10 +56,18 @@ export async function fetchTournamentDraw(event: EventDetail, source: EventDrawS
   // Published-only table policies are the same ones used by the website's native draw.
   const [entries, matches, groups, standings] = await Promise.all([
     allRows((from, to) => supabase.from('draw_entries').select('id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number').eq('draw_id', choice.id).order('id').range(from, to)),
-    allRows((from, to) => supabase.from('draw_matches').select('id,group_id,stage,round_number,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,winner_to_match_id,status,scheduled_start,court_name').eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_matches').select('id,group_id,stage,round_number,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,winner_to_match_id,status,scheduled_start,court_name,americano_fixture_key').eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_groups').select('id,name,display_order').eq('draw_id', choice.id).order('display_order').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_standings').select('entry_id,group_id,position,played,won,lost,standings_points').eq('draw_id', choice.id).order('id').range(from, to)),
   ]);
+  if (matches.some(m => m.americano_fixture_key)) {
+    // A rotation stores team membership by fixture key instead of fixed entry IDs.
+    const { data, error } = await supabase.from('draws').select('rotation:scoring_rules->americano')
+      .eq('event_id', event.id).eq('id', choice.id).in('status', ['published', 'in_progress', 'completed']).single();
+    if (error) throw error;
+    if (!data.rotation || typeof data.rotation !== 'object' || Array.isArray(data.rotation)) throw new Error('Rotation not available.');
+    return { sections: nativeDrawSections(matches, entries, [], groups, standings, directory, data.rotation), updatedAt: new Date().toISOString(), stale: false };
+  }
   const sets: any[] = [];
   for (let offset = 0; offset < matches.length; offset += 200) {
     sets.push(...await allRows((from, to) => supabase.from('draw_match_sets').select('match_id,set_number,entry_one_games,entry_two_games').in('match_id', matches.slice(offset, offset + 200).map(m => m.id)).order('id').range(from, to)));

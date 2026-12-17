@@ -81,6 +81,9 @@ export function TournamentDrawBoard({ sections, results = false, matchId, onPlay
   useEffect(() => { setVisible(24); setShowPending(false); }, [section?.id, round?.id]);
   const pending = round?.matches.filter(m => !m.completed && !m.one.players.length && !m.two.players.length && !m.scores.length && m.status !== 'Live') || [];
   const displayed = round?.matches.filter(m => showPending || !pending.includes(m) || m.id === focusMatch) || [];
+  // Open the requested match at the top, even in a large group or bracket.
+  const focusedIndex = focusMatch ? displayed.findIndex(m => m.id === focusMatch) : -1;
+  if (focusedIndex > 0) displayed.unshift(...displayed.splice(focusedIndex, 1));
   if (!section) return <View style={s.empty}><Ionicons name="trophy-outline" size={32} color={b.faint} /><Text style={s.emptyTitle}>{results ? 'No results yet' : 'Draw being prepared'}</Text><Text style={s.emptyCopy}>{results ? 'Completed matches will appear here as results are published.' : 'This draw will appear here when the organiser publishes it.'}</Text></View>;
   return <View style={s.board}>
     {available.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{available.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === section.id }} onPress={() => { setSectionId(item.id); setRoundId(''); }} style={[s.chip, item.id === section.id && s.selectedChip]}><Text style={[s.chipText, item.id === section.id && s.selectedChipText]}>{item.name}</Text></Pressable>)}</ScrollView>}
@@ -93,7 +96,7 @@ export function TournamentDrawBoard({ sections, results = false, matchId, onPlay
         return <Pressable key={direction} disabled={disabled} accessibilityRole="button" accessibilityLabel={results ? direction < 0 ? 'Later round' : 'Earlier round' : direction < 0 ? 'Previous round' : 'Next round'} onPress={() => setRoundId(section.rounds[next].id)} style={[s.arrow, disabled && { opacity: .3 }]}><Ionicons name={direction < 0 ? 'chevron-back' : 'chevron-forward'} size={19} color={b.accent} /></Pressable>;
       })}</View></View>
       {!!pending.length && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPending }} onPress={() => setShowPending(value => !value)} style={{ padding: 16, backgroundColor: b.panel, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}><Ionicons name={showPending ? 'chevron-up' : 'chevron-down'} size={18} color={b.accent} /><Text style={{ flex: 1, color: b.accent, fontSize: 13, fontWeight: '700' }}>{pending.length} {pending.length === 1 ? 'match awaiting players' : 'matches awaiting players'}</Text></Pressable>}
-      <View style={{ gap: 12 }}>{displayed.slice(0, Math.max(visible, displayed.findIndex(m => m.id === focusMatch) + 1)).map(item => <TournamentDrawMatch key={item.id} match={item} roundLabel={round.name} highlighted={item.id === focusMatch} onPlayerOpen={onPlayerOpen} />)}</View>
+      <View style={{ gap: 12 }}>{displayed.slice(0, visible).map(item => <TournamentDrawMatch key={item.id} match={item} roundLabel={round.name} highlighted={item.id === focusMatch} onPlayerOpen={onPlayerOpen} />)}</View>
       {displayed.length > visible && <Pressable accessibilityRole="button" onPress={() => setVisible(n => n + 24)} style={s.retry}><Text style={s.retryText}>Show more matches</Text></Pressable>}
     </>}
   </View>;

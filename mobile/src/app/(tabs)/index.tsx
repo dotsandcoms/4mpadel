@@ -14,6 +14,8 @@ import { HomeAction } from '@/components/home-action';
 import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
 import { NativeSegmentedControl } from '@/components/native-segmented-control';
+import { SwipeCards } from '@/components/swipe-cards';
+import { companionDrawMatch } from '@/lib/home-draw-fixtures';
 import { HomeActivityCards, HomeMatchCard } from '@/components/home-activity';
 import { FeedSection, HomeIdentity, LocalNowRail, LocalResults, MediaRail, OfficialFipRail, SectionState, SpotlightRail, TourLiveRail, TourResults, TourSpotlight, UpcomingEntries } from '@/components/home-feed';
 import { ObserveReady } from '@/components/observe-ready';
@@ -101,7 +103,11 @@ export default function HomeScreen() {
   const latestChange = activity.updates.find(update => update.kind === 'match-change'
     && now.getTime() - update.at < 86400000 && !activity.read.has(update.version)
     && (feed.notices.error || incoming.some(item => item.id === update.id)));
-  const nextMatch = nextHomeFixture(feed.fixturesOwn.data ?? [], now.getTime(), feed.matches.data?.upcoming, feed.profile.data);
+  const matchCards = (feed.signedIn ? feed.fixturesOwn.data ?? [] : []).flatMap(fixture => {
+    const card = nextHomeFixture([fixture], now.getTime());
+    return card ? [card] : [];
+  });
+  const nextMatch = matchCards[0];
   const quiet = activity.ready && groups.fresh.length === 0;
   const sections: Section[] = ['first-updates', 'shortcuts', 'spotlight', ...(quiet ? ['results' as const] : []),
     'more-updates', ...(!quiet ? ['results' as const] : []), 'recent', 'now',
@@ -120,12 +126,12 @@ export default function HomeScreen() {
   }, [feed.active, feed.signedIn, profileChecked, showProfilePrompt, tour?.allowSystemPrompts]);
   // Keep the Watch/widget schedule without loading career results or the player directory.
   useEffect(() => {
-    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.matches.loading || feed.matches.error) return;
+    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.fixturesOwn.loading || feed.fixturesOwn.error) return;
     void publishCompanionSchedule(feed.owner.id, makeCompanionSchedule({ ...EMPTY_HOME,
       player: feed.profile.data ?? null, upcomingSchedule: upcoming, pending,
-      upcomingMatches: feed.matches.data?.upcoming ?? [],
+      upcomingMatches: (feed.fixturesOwn.data ?? []).flatMap(f => f.startsAt && f.draw ? [companionDrawMatch(f.draw)] : []),
     }));
-  }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.matches.data, feed.matches.loading, feed.matches.error]);
+  }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.fixturesOwn.data, feed.fixturesOwn.loading, feed.fixturesOwn.error]);
 
   const open = (path: string) => {
     const [pathname, search = ''] = path.split('?');
@@ -248,9 +254,9 @@ export default function HomeScreen() {
     && new URLSearchParams(nextMatch.path.split('?')[1]).get('match') === new URLSearchParams(latestChange.path.split('?')[1]).get('match');
   const matchPin = latestChange ? <HomeMatchCard changed label={latestChange.title}
     title={sameMatch ? nextMatch.title : latestChange.reason} detail={latestChange.detail} onOpen={() => openUpdate(latestChange)} />
-    : nextMatch ? <HomeMatchCard label="Your next match" title={nextMatch.title} detail={nextMatch.detail}
-      onOpen={() => nextMatch.match ? router.push({ pathname: '/match-result', params: { match: nextMatch.match, context: 'home-schedule' } })
-        : open(nextMatch.path)} /> : null;
+    : matchCards.length ? <SwipeCards items={matchCards} itemKey={card => card.path} renderCard={(card, index) =>
+      <HomeMatchCard label={index ? 'Upcoming match' : 'Your next match'} title={card.title} detail={card.detail}
+        players={card.players} onOpen={() => open(card.path)} />} /> : null;
   const revealFeed = (animated: boolean) => list.current?.scrollToOffset({ offset: feedOffset.current, animated });
   const listHeader = <View style={{ flexShrink: 0 }}>
     {latestChange && matchPin}

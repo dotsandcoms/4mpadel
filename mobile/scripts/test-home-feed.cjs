@@ -224,6 +224,7 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, n
   const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip', 'notices', 'fixturesOwn', 'clubs', 'tournamentUpdates'].map(name => [name, empty]));
   const article = { slug: 'tour-final', title: 'The tour final' };
   feed.profile = { ...empty, data: player };
+  feed.fixturesOwn = { ...empty, data: nextMatch ? [nextMatch] : [] };
   feed.news = { ...empty, data: [article] };
   feed.notices = { ...empty, data: notices };
   feed.payments = { ...empty, data: payments };
@@ -880,6 +881,7 @@ const routing = load('src/lib/notification-routing.ts', {
 const activity = load('src/lib/home-activity.ts', {
   './following-feed': load('src/lib/following-feed.ts', { './notification-routing': routing }),
   './notification-routing': routing, './home-feed': load('src/lib/home-feed.ts'),
+  './home-draw-fixtures': load('src/lib/home-draw-fixtures.ts'),
   './pro-padel': load('src/lib/pro-padel.ts'), './matches': load('src/lib/matches.ts'),
 });
 const opening = Date.parse('2026-12-15T06:00:00Z');
@@ -1006,4 +1008,52 @@ test('A change replaces the next-match pin and opens that exact match in one tap
   assert.equal(cards[0].props.detail, 'Court 2 → Court 4');
   cards[0].props.onOpen();
   assert.deepEqual(pushed, [path]);
+});
+
+test('Home reads 4M fixtures from the signed-in session, with a native match route and South African time', async () => {
+  const { fetchHomeDrawFixtures, drawMatchTime, drawMatchPath, companionDrawMatch } = load('src/lib/home-draw-fixtures.ts');
+  const fixture = {
+    eventId: '7', eventName: 'Cup', division: 'Open', divisionId: '83000000-0000-4000-8000-000000000721',
+    matchId: '83000000-0000-4000-8000-000000000771', startsAt: '2026-12-19T08:00:00Z',
+    partner: 'Lee', opponents: 'Pat & Sam', court: 'Court 2', venue: 'Club', round: 'Final',
+  };
+  const calls = [];
+  const data = await fetchHomeDrawFixtures({ rpc: async (...args) => { calls.push(args); return { data: [fixture] }; } });
+  assert.deepEqual(calls, [['get_my_draw_fixtures']]);
+  assert.equal(data[0], fixture);
+  assert.match(drawMatchTime(fixture.startsAt), /10:00 SAST/);
+  assert.equal(drawMatchTime(null), 'Time to be confirmed');
+  assert.equal(drawMatchPath(fixture), '/events/7?division=' + fixture.divisionId + '&match=' + fixture.matchId + '&tab=Draws&drawSource=native');
+  assert.equal(companionDrawMatch(fixture).Info.EventUrl, drawMatchPath(fixture));
+  assert.equal(await fetchHomeDrawFixtures({ rpc: () => ({ error: { code: 'PGRST202' } }) }), null);
+  await assert.rejects(fetchHomeDrawFixtures({ rpc: () => ({ data: [{ ...fixture, matchId: 'invalid' }] }) }));
+  await assert.rejects(fetchHomeDrawFixtures({ rpc: () => ({ error: { code: '42501' } }) }));
+});
+test('4M publication identifies an unlinked partner by session and does not fall back when there are no public fixtures', async () => {
+  const draw = { matchId: testMatch, eventId: '7', divisionId: testMatch, eventName: 'The Invitational',
+    court: null, partner: 'Alex', opponents: 'Jo & Kim', round: 'Group A', venue: 'Blue Island', division: 'Open', startsAt: null };
+  const api = { rpc: async operation => {
+    assert.equal(operation, 'get_my_draw_fixtures');
+    return { data: [draw] };
+  } };
+  const { fetchHomeFixtures } = load('src/lib/home-fixtures.ts', {
+    './supabase': { supabase: api }, './home-draw-fixtures': load('src/lib/home-draw-fixtures.ts'),
+  });
+  const games = await fetchHomeFixtures(null);
+  assert.equal(games[0].draw.matchId, testMatch);
+  api.rpc = async () => ({ data: [] });
+  assert.equal((await fetchHomeFixtures(31)).length, 0);
+});
+
+test('Home pins the direct 4M fixture and opens the matching 4M draw without a linked account', () => {
+  const draw = { matchId: testMatch, eventId: '8', divisionId: testMatch, eventName: 'The Invitational',
+    court: 'Court 4', partner: 'Partner', opponents: 'One & Two', startsAt: null };
+  const nextMatch = activity.nextHomeFixture([{ draw, eventName: draw.eventName, startsAt: null, status: 'scheduled' }], opening);
+  assert.equal(nextMatch.players, 'You & Partner\nvs One & Two');
+  assert.match(nextMatch.detail, /Time to be confirmed/);
+  const { screen, pushed } = homeScreenFixture('for-you', { id: 73 }, { nextMatch });
+  const header = screen.props.children.find(child => child?.type === 'FlatList').props.ListHeaderComponent;
+  const rail = header.props.children.find(child => child?.type === 'SwipeCards');
+  rail.props.renderCard(rail.props.items[0], 0).props.onOpen();
+  assert.deepEqual(pushed, [`/events/8?division=${testMatch}&match=${testMatch}&tab=Draws&drawSource=native`]);
 });

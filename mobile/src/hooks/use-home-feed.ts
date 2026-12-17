@@ -14,7 +14,6 @@ import { fetchPublicClubArea } from '@/lib/clubs';
 import { fetchMediaAlbums } from '@/lib/media';
 import { fetchPremierNews } from '@/lib/premier-news';
 import { fetchProSnapshot } from '@/lib/pro-padel';
-import { fetchPlayerMatches } from '@/lib/matches';
 import { fetchLiveTournaments } from '@/lib/pro-padel-live';
 import { fetchHomeTourPresentation } from '@/lib/home-tour-presentation';
 import { homeTourEvents } from '@/lib/home-feed';
@@ -101,12 +100,10 @@ export function useHomeFeed(source: HomeSource, enabled = true, unified = false)
     () => fetchFollowedTournamentMatches(tournamentIds), unified && signedIn && tournamentIds.length > 0);
   const notices = useHomeResource(owner, active, 'home-match-alerts', 60000,
     async () => (await fetchNotificationSnapshot()).items.filter(item => item.type === 'schedule_changed'), unified && signedIn);
-  const fixturesOwn = useHomeResource(owner, active, `home-fixtures:${completionPlayerId ?? ''}`, 60000,
-    () => fetchHomeFixtures(completionPlayerId), unified && signedIn && !!completionPlayerId);
+  const fixturesOwn = useHomeResource(owner, active, `home-fixtures:${completionPlayerId ?? ''}`, 15000,
+    () => fetchHomeFixtures(completionPlayerId), unified && signedIn);
   const clubs = useHomeResource(owner, active, 'home-club-entries', 120000,
     async () => userId ? fetchHomeClubEntries(await fetchClubFavourites(userId)) : [], unified && signedIn);
-  const matches = useHomeResource(owner, active, `matches:${profile.data?.rankedin_id ?? ''}`, 300000,
-    () => fetchPlayerMatches(profile.data?.rankedin_id, { includeHistory: false, requireUpcoming: true }), !!profile.data?.rankedin_id);
   const local = source === '4m';
   const promotionCutoff = useSyncExternalStore(subscribeToEventPromotionCutoff, eventPromotionCutoff);
   const spotlight = useHomeResource(owner, active, `spotlight:${promotionCutoff}`, 90000, () => fetchFeatured(true), local || unified);
@@ -139,9 +136,9 @@ export function useHomeFeed(source: HomeSource, enabled = true, unified = false)
     return () => clearInterval(timer);
   }, [active, local, unified, owner?.key, live.refresh, following.refresh, tournamentUpdates.refresh, notices.refresh, fixturesOwn.refresh, clubs.refresh, tour.refresh, spotlight.refresh]);
   const refresh = async () => {
-    await Promise.allSettled([profile, clubArea, completion, schedule, payments, following, matches,
+    await Promise.allSettled([profile, clubArea, completion, schedule, payments, following,
       ...(unified ? [notices, fixturesOwn, clubs, tournamentUpdates, spotlight, happening, results, media, tour, fixtures, live, fip, news]
         : local ? [spotlight, happening, results, media] : [tour, fixtures, live, fip, news])].map(resource => resource.refresh(true)));
   };
-  return { completion, owner, active, screenActive, signedIn, profile, clubArea, schedule, payments, following, matches, notices, fixturesOwn, clubs, tournamentUpdates, spotlight, happening, results, media, news, tour, fixtures, live, fip, tourPresentation, refresh };
+  return { completion, owner, active, screenActive, signedIn, profile, clubArea, schedule, payments, following, notices, fixturesOwn, clubs, tournamentUpdates, spotlight, happening, results, media, news, tour, fixtures, live, fip, tourPresentation, refresh };
 }
