@@ -69,6 +69,27 @@ test('the event opens a full draw, switches divisions there and saves every stag
     await act(async () => button('Close full draw').props.onPress());
     assert.equal(tree.root.findAllByType('Modal').length, 0);
     assert.ok(tree.root.findAllByType('Pressable').some(node => node.props.accessibilityLabel === 'Division, Women’s Open'));
+
+    // A personal fixture link selects its placement section on arrival.
+    const target = sections[1].rounds[0].matches[0];
+    const linked = refreshKey => React.createElement(TournamentDraw, {
+      event: { id: 503, event_name: 'Finals & Friends' }, source: 'native', directory: [],
+      matchId: target.id, divisionId: 'women', refreshKey,
+    });
+    await act(async () => tree.update(linked(2)));
+    const zoom = modal().findByType('ZoomableDraw');
+    assert.equal(zoom.props.section.id, sections[1].id);
+    assert.equal(zoom.props.matchId, target.id);
+    assert.equal(zoom.props.renderMatch(target).props.highlighted, true);
+    await act(async () => button('Close full draw').props.onPress());
+    await act(async () => tree.update(linked(3)));
+    assert.equal(tree.root.findAllByType('Modal').length, 0);
+    await act(async () => tree.update(React.cloneElement(linked(4), { matchId: undefined })));
+    await act(async () => tree.root.findAllByType('Pressable').find(node => text(node) === 'Open full draw').props.onPress());
+    const normal = modal().findByType('ZoomableDraw');
+    const first = sections[0].rounds[0].matches[0];
+    assert.equal(normal.props.matchId, first.id);
+    assert.equal(normal.props.renderMatch(first).props.highlighted, false);
   } finally {
     if (tree) await act(async () => tree.unmount());
   }
@@ -153,6 +174,15 @@ test('full draw fits a tall bracket on open, preserves manual zoom, and fits aga
     assert.equal(scale(), 432 / 5150);
     assert.equal(readStyle().opacity, 1);
     assert.ok(readStyle().transform[0].translateX > 0);
+    // A personal link follows the measured card even deep in a tall bracket.
+    canvas.props.onMatchLayout({ left: 350, top: 2170, width: 322, height: 390 });
+    reactToLayout();
+    assert.ok(scale() > .6);
+    assert.equal(readStyle().transform[0].translateX, -350 * scale());
+    assert.equal(readStyle().transform[1].translateY, -2170 * scale());
+    button('Fit full draw').props.onPress();
+    canvas.props.onMatchLayout({ left: 350, top: 2200, width: 322, height: 390 });
+    reactToLayout();
     button('Zoom out').props.onPress();
     assert.equal(scale(), 432 / 5150);
     pinch.start();

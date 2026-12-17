@@ -3,12 +3,17 @@ import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react
 import type { DrawMatch, DrawRound, DrawSection, DrawTeam } from '@/lib/tournament-draw';
 import { lightBrand as b } from '@/theme/tokens';
 
+const headingHeight = 34;
 const cardWidth = 322;
 const cardGap = 20;
 const gutter = 28;
 const names = (team: DrawTeam) => team.players.map(player => player.name).join(' / ') || team.placeholder || 'To be confirmed';
 
-export function TournamentBracket({ section, renderMatch, onMatch, onLayout }: {
+export type MatchFrame = { left: number; top: number; width: number; height: number };
+
+export function TournamentBracket({ section, renderMatch, onMatch, onLayout, matchId, onMatchLayout }: {
+  matchId?: string;
+  onMatchLayout?: (frame: MatchFrame) => void;
   section: DrawSection;
   renderMatch: (match: DrawMatch) => ReactNode;
   onMatch: (match: DrawMatch, round: DrawRound) => void;
@@ -46,6 +51,9 @@ export function TournamentBracket({ section, renderMatch, onMatch, onLayout }: {
             onPress={() => onMatch(match, round)}
             onLayout={({ nativeEvent }) => {
               const measured = Math.ceil(nativeEvent.layout.height);
+              if (match.id === matchId) {
+                onMatchLayout?.({ left: column * (cardWidth + gutter), top: nativeEvent.layout.y, width: cardWidth, height: measured + headingHeight });
+              }
               setHeights(previous => previous[key] === measured ? previous : { ...previous, [key]: measured });
             }}
             style={{ position: 'absolute', top: middle - matchHeight(round, match) / 2, width: cardWidth }}>
@@ -58,6 +66,6 @@ export function TournamentBracket({ section, renderMatch, onMatch, onLayout }: {
 }
 
 const s = StyleSheet.create({
-  round: { minHeight: 34, color: b.premium, fontWeight: '700', fontSize: 14, paddingBottom: 12 },
+  round: { minHeight: headingHeight, color: b.premium, fontWeight: '700', fontSize: 14, paddingBottom: 12 },
   connector: { position: 'absolute', borderColor: '#9BACB7' },
 });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
@@ -117,14 +117,18 @@ export function TournamentResultPoints({ eventId, divisionId, refreshKey }: { ev
   return <>{points.map(award => <View key={award.division} style={s.points}><Text style={s.sectionTitle}>Your points · {award.division}</Text><Text style={s.retryText}>{award.points} points · {award.round.replaceAll('_', ' ')}</Text></View>)}</>;
 }
 
-function DrawViewer({ eventName, sections, matchId, busy, error, saving, saveError, chooser, onClose, onSave, onRetry }: {
-  eventName: string; sections: DrawSection[]; matchId?: string; busy: boolean; error: string; saving: boolean; saveError: string;
+function DrawViewer({ eventName, sections, matchId, openAtFirstMatch, busy, error, saving, saveError, chooser, onClose, onSave, onRetry }: {
+  eventName: string; sections: DrawSection[]; matchId?: string; openAtFirstMatch: boolean; busy: boolean; error: string; saving: boolean; saveError: string;
   chooser: ReactNode; onClose: () => void; onSave: () => void; onRetry: () => void;
 }) {
   const [selectedSection, setSelectedSection] = useState('');
   const [selectedMatch, setSelectedMatch] = useState<{ match: DrawMatch; round: DrawRound } | null>(null);
   const section = sections.find(item => item.id === selectedSection) ??
     sections.find(item => item.rounds.some(round => round.matches.some(match => match.id === matchId))) ?? sections[0];
+  // Published 4M draws open at a readable card scale. Only a personal link
+  // gets a highlight. Fit full draw still shows the entire bracket.
+  const focusId = matchId && section?.rounds.some(round => round.matches.some(m => m.id === matchId))
+    ? matchId : openAtFirstMatch ? section?.rounds[0]?.matches[0]?.id : undefined;
   const cannotSave = busy || saving || !!error || !sections.length;
   return <SafeAreaView accessibilityViewIsModal style={s.viewer}>
     <View style={s.viewerHeader}>
@@ -158,7 +162,7 @@ function DrawViewer({ eventName, sections, matchId, busy, error, saving, saveErr
     </View>}
     <View style={{ flex: 1 }}>
       {busy && !section ? <ActivityIndicator accessibilityLabel="Loading tournament draw" color={loadingBlue} /> :
-        !error && (section?.kind === 'knockout' ? <ZoomableDraw key={section.id} section={section}
+        !error && (section?.kind === 'knockout' ? <ZoomableDraw key={section.id} section={section} matchId={focusId}
           renderMatch={match => <TournamentDrawMatch match={match} highlighted={match.id === matchId} linkPlayers={false} />}
           onMatch={(match, round) => setSelectedMatch({ match, round })} /> :
           <ScrollView><TournamentDrawBoard sections={section ? [section] : []} matchId={matchId} onPlayerOpen={onClose} /></ScrollView>)}
@@ -189,6 +193,17 @@ export function TournamentDraw({ event, source, directory, results = false, divi
   }, [event.id, source, divisionId, choiceId, matchId, refreshKey, retry]);
   const choice = choices.find(c => c.id === selected);
   const [viewerOpen, setViewerOpen] = useState(false);
+  // Home and push links go straight to the full published draw. A refresh
+  // must not reopen a viewer the player has already dismissed.
+  const openedMatch = useRef<string | null>(null);
+  const target = source === 'native' && !results && matchId ? matchId : null;
+  useEffect(() => {
+    if (!target) { openedMatch.current = null; return; }
+    if (openedMatch.current === target || loading || error) return;
+    if (!sections.some(section => section.rounds.some(round => round.matches.some(m => m.id === target)))) return;
+    openedMatch.current = target;
+    setViewerOpen(true);
+  }, [target, sections, loading, error]);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const reload = () => setRetry(n => n + 1);
@@ -251,7 +266,7 @@ export function TournamentDraw({ event, source, directory, results = false, divi
     {viewerOpen && <Modal visible animationType="slide" presentationStyle="fullScreen" onRequestClose={closeViewer}>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
-          <DrawViewer key={selected} eventName={event.event_name || 'Tournament'} sections={sections} matchId={matchId}
+          <DrawViewer openAtFirstMatch={source === 'native'} key={selected + ':' + (matchId || '')} eventName={event.event_name || 'Tournament'} sections={sections} matchId={matchId}
             busy={loading} error={error} chooser={divisionPicker} saving={saving} saveError={saveError}
             onClose={closeViewer} onSave={() => void saveDraw()} onRetry={reload} />
         </SafeAreaProvider>

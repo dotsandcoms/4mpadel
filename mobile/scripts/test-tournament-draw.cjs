@@ -184,11 +184,48 @@ test('native finals and third-place playoffs sharing a round number stay separat
   ];
   const entries = ['a', 'b', 'c', 'd'].map(id => ({ id, player_one_name: id }));
   for (const input of [matches, [...matches].reverse()]) {
-    const before = JSON.stringify(input), rounds = nativeDrawSections(input, entries, [], [], [])[0].rounds;
-    assert.equal(new Set(rounds.map(r => r.id)).size, 2);
+    const before = JSON.stringify(input), sections = nativeDrawSections(input, entries, [], [], []);
+    assert.deepEqual(Array.from(sections, s => s.name), ['Main draw', '3rd place playoff']);
+    const rounds = sections.flatMap(section => section.rounds);
     assert.deepEqual(Array.from(rounds, r => [r.name, Array.from(r.matches, m => m.id)]), [['Final', ['final']], ['3rd place playoff', ['third']]]);
     assert.equal(JSON.stringify(input), before);
   }
+});
+test('4M gives a bye the existing advanced card, retaining real walkovers and undecided slots', () => {
+  const entries = [{ id: 'a', player_one_name: 'Alex', player_one_id: 7, seed_number: 1 }, { id: 'b', player_one_name: 'Chris' }];
+  const profiles = [{ id: 7, name: 'Alex', image_url: 'https://test.invalid/alex.jpg', nationality: 'ZA' }];
+  const match = overrides => nativeDrawSections([{ id: '1', round_number: 1, entry_one_id: 'a', status: 'walkover', ...overrides }], entries, [], [], [], profiles)[0].rounds[0].matches[0];
+  const bye = match({ winner_entry_id: 'a' });
+  assert.equal(bye.status, 'Bye');
+  assert.equal(bye.winner, 1);
+  assert.equal(bye.two.placeholder, 'Bye');
+  assert.equal(bye.one.seed, '1');
+  assert.equal(bye.one.players[0].country, 'ZA');
+  assert.equal(bye.one.players[0].photo, profiles[0].image_url);
+  assert.equal(match({ entry_one_id: null, entry_two_id: 'a' }).winner, 2);
+  assert.equal(match({ entry_two_id: 'b', winner_entry_id: 'a' }).status, 'Walkover');
+  assert.equal(match({ status: 'pending' }).two.placeholder, 'To be confirmed');
+});
+test('4M uses the same main and placement brackets as the Super Finals elimination draw', () => {
+  const games = (size, first, offset) => {
+    const matches = [];
+    for (let count = size / 2, round = 1; count >= 1; count /= 2, round++) {
+      for (let slot = 1; slot <= count; slot++) matches.push({
+        id: [size,round,slot].join('-'), stage: first > 1 ? 'placement' : 'knockout',
+        round_code: first > 1 ? `places_${first}_${first + size - 1}_r${round}` : 'r' + round,
+        round_number: round + offset, bracket_position: slot, status: 'pending',
+      });
+    }
+    return matches;
+  };
+  const sizes = [[32,1,0],[16,17,6]];
+  const native = nativeDrawSections(sizes.flatMap(args => games(...args)).reverse(), [], [], [], []);
+  const linked = rankedinDrawSections(sizes.map(([size,first]) => ({ BaseType: 'Elimination',
+    Elimination: { PlacesStartPos: first, PlacesEndPos: first + size - 1,
+      DrawCells: games(size, first, 0).map(m => ({ MatchId: m.id, Round: m.round_number, MatchOrder: m.bracket_position })) } })));
+  const shape = sections => Array.from(sections, s => [s.name, s.kind, Array.from(s.rounds, r => [r.name, Array.from(r.matches, m => m.id)])]);
+  assert.equal(native.length, 2);
+  assert.deepEqual(shape(native), shape(linked));
 });
 function drawBoard(sections, matchId, results) {
   const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {} };
