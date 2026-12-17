@@ -1,5 +1,7 @@
+import { courtNames, venueDays } from '../../../utils/timedRoundRobin.js';
+import { isTimedRoundRobin, TIMED_GAMES } from '../../../utils/matchFormat.js';
 import SearchableDropdown from '../../../components/SearchableDropdown';
-import React, { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarDays, LockKeyhole, MessageSquare, Send, CalendarX, Maximize2, Minimize2 } from 'lucide-react';
 import { canMoveBooking, canShiftPublishedBookings, generateTournamentSchedule, matchMinutes, publishedBookingEvidence, reviewBookingShift, tournamentFixtures, tournamentPlanningRounds, tournamentRestMinutes, scheduleIssues, localDay, localTime, localStamp } from './utils/tournament/scheduling';
@@ -11,11 +13,14 @@ import RoundPlanning from './RoundPlanning.jsx';
 import './Schedule.css';
 
 const dateLabel = date => new Date(`${date}T12:00:00`).toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short' });
-const courtNames = day => Array.from({ length: day?.courts_count || 0 }, (_, index) => `Court ${index + 1}`);
 function savedScheduleSettings(data) {
     const saved = data.schedule?.settings;
+    const active = data.draws.filter(draw => draw.status !== 'archived');
+    const timed = !saved && active.length === 1 && isTimedRoundRobin(active[0]);
     // The timetable stores its own settings. An omitted finals time there records automatic scheduling.
     return { ...defaultSettings(data.divisions), ...data.settings, ...saved,
+        ...(timed && { stageDurations: { group: TIMED_GAMES.minutes },
+            backToBackGroups: canEditCourtAvailability(data.capabilities) }),
         finalsTime: (saved ? saved.finalsTime : data.settings?.finalsTime) ?? '' };
 }
 function mergeRoundPlan(rounds, plan) {
@@ -290,7 +295,7 @@ function useScheduleScreen(available) {
     return { expanded, inlineHeight, frame, calendar, toggleButton, toggle };
 }
 
-function StageEstimates({ fixtures, settings, setSettings, days, busy, groups, canEditAvailability }) {
+function StageEstimates({ timed, fixtures, settings, setSettings, days, busy, groups, canEditAvailability }) {
     const maxCourts = Math.max(...days.map(d => d.courts_count));
     const chooseCourt = (id, court) => setSettings(previous => {
         const groupCourts = { ...previous.groupCourts };
@@ -313,17 +318,17 @@ function StageEstimates({ fixtures, settings, setSettings, days, busy, groups, c
     const invalid = Object.values(settings.stageDurations || {}).some(value => !Number.isInteger(value) || value < 1 || value > 1440);
     return <section className="tm-stack" aria-label="Match time estimates">
         <div className="tm-between">
-            <div><h3>Minutes per match</h3><p className="muted">Allow {tournamentRestMinutes(days, settings)} minutes between stages. These estimates don’t change the scoring rules.</p></div>
+            <div><h3>Minutes per match</h3><p className="muted">{timed ? 'Timed games last 30 minutes each.' : <>Allow {tournamentRestMinutes(days, settings)} minutes between stages. These estimates don’t change the scoring rules.</>}</p></div>
             {canSuggest && <button type="button" className="tm-button" disabled={busy} onClick={() => change(estimates)}>Use short match estimates</button>}
         </div>
         <div className="tm-field-row tm-stage-times">{[...stages].map(([key, label]) =>
             <label className="tm-field" key={key}>{label}
-                <input className="tm-input" type="number" min={1} max={1440} step={1} disabled={busy}
-                    value={settings.stageDurations?.[key] ?? settings.divisionDurations?.[fixtures[0].division_id] ?? settings.duration}
+                <input className="tm-input" type="number" min={1} max={1440} step={1} disabled={busy || timed}
+                    value={timed ? TIMED_GAMES.minutes : settings.stageDurations?.[key] ?? settings.divisionDurations?.[fixtures[0].division_id] ?? settings.duration}
                     onChange={event => change({ [key]: event.target.value === '' ? '' : Number(event.target.value) })} />
             </label>)}</div>
         {groups.length > 0 && <>
-            <div className="tm-between">
+            {!timed && <><div className="tm-between">
                 <h3>Group courts</h3>
                 {groups.length <= maxCourts && <button type="button" className="tm-button" disabled={busy}
                     onClick={() => setSettings(previous => ({ ...previous, groupCourts: Object.fromEntries(groups.map((g, i) => [g.id, 'Court ' + (i + 1)])) }))}>
@@ -336,7 +341,7 @@ function StageEstimates({ fixtures, settings, setSettings, days, busy, groups, c
                     <option value="">Any available court</option>
                     {Array.from({ length: maxCourts }, (_, i) => <option key={i}>Court {i + 1}</option>)}
                 </select>
-            </label>)}</div>
+            </label>)}</div></>}
             <label className="tm-check">
                 <input type="checkbox" checked={!!settings.backToBackGroups} disabled={busy || !canEditAvailability}
                     onChange={e => setSettings(previous => ({ ...previous, backToBackGroups: e.target.checked }))} />
@@ -380,7 +385,8 @@ function DrawReleaseReview({ data, rows, client, act, busy, go }) {
     </details>;
 }
 
-export default function Schedule({ data, client, act, busy, error, go, href, selectedDivision, hostResults, onOpenEventMessages }) {
+export default function Schedule({ data: source, client, act, busy, error, go, href, selectedDivision, hostResults, onOpenEventMessages }) {
+    const data = useMemo(() => ({ ...source, playDays: venueDays(source.playDays, source.draws) }), [source]);
     const finished = isFinished(data);
     const [draftAssignments, setAssignments] = useState(data.schedule?.assignments || {});
     const assignments = finished
@@ -446,7 +452,7 @@ export default function Schedule({ data, client, act, busy, error, go, href, sel
     const canEditAvailability = canEditCourtAvailability(data.capabilities);
     const stageEstimates = canPlanRounds && workflow.privatePlanning && workflow.rows.length === 1
         && ['group_knockout', 'group_only'].includes(workflow.rows[0].main?.format) && fixtures.length > 0
-        ? <StageEstimates groups={(data.scheduleGroups || []).filter(group => group.draw_id === workflow.rows[0].main.id)}
+        ? <StageEstimates timed={isTimedRoundRobin(workflow.rows[0].main)} groups={(data.scheduleGroups || []).filter(group => group.draw_id === workflow.rows[0].main.id)}
             {...{ fixtures, settings, setSettings, days, busy, canEditAvailability }} /> : null;
     const canMessagePlayers = onOpenEventMessages && data.capabilities.includes('schedule') && workflow.ready
         && data.schedule?.status === 'published' && !dirty && !stale && !issues.length
@@ -789,7 +795,7 @@ export default function Schedule({ data, client, act, busy, error, go, href, sel
         </section>}
         </div>
         <div ref={calendar} className="tm-calendar-scroll" role="region" aria-label="Court timetable" tabIndex={0}><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(var(--tm-court-width, 190px), 1fr))', minWidth: 70 + day.courts_count * 190 }}>
-            <div className="tm-court-head">SAST</div>{Array.from({ length: day.courts_count }, (_, i) => <div className="tm-court-head" key={i}>Court {i + 1}{settings.centreCourt === 'Court ' + (i + 1) && <small> · Centre</small>}</div>)}
+            <div className="tm-court-head">SAST</div>{courtNames(day).map(court => <div className="tm-court-head" key={court}>{court}{settings.centreCourt === court && <small> · Centre</small>}</div>)}
             <div className="tm-schedule-hours" style={{ height }}>{slots.map(time => <div key={time} style={{ height: 30 * scale, fontSize: 11, color: 'var(--tm-muted)', padding: '5px 10px', borderBottom: '1px solid var(--tm-border)' }}>{time}</div>)}</div>
             {courtNames(day).map(court => <div key={court} style={{ position: 'relative', height }}>
                 {slots.map(time => finished ? <div key={time} className="tm-slot" style={{ height: 30 * scale }} aria-hidden="true" />

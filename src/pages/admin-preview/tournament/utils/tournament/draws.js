@@ -1,3 +1,4 @@
+import { isTimedRoundRobin } from '../../../../../utils/matchFormat.js';
 import { generateKnockoutDraft, generateGroupStageDraft } from '../../../../../utils/nativeDrawGenerator.admin.js';
 import { moveDrawPreviewMatch, swapDrawPreviewPositions } from '../../../../../utils/drawPreviewEditing.js';
 import { dedupePairRegistrations } from '../../../../../utils/drawPairing.js';
@@ -63,9 +64,12 @@ export function generateDivisionDraw(data, divisionId, configuration, review, uu
             seen.add(key);
         }
     }
+    if (format === 'group_only' && Number(configuration.groups || 1) >= entries.length) {
+        throw new Error('Use fewer groups. Choose one group for all teams to play each other.');
+    }
     const draft = format === 'knockout'
         ? generateKnockoutDraft(entries, { seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length), plateMode: configuration.plate_mode || 'none', placementPlayoff: configuration.playoff_mode || 'none', random })
-        : generateGroupStageDraft(entries, { format, groupCount: Number(configuration.groups || 1), groupSeeding: configuration.group_seeding || 'snake', seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length) });
+        : generateGroupStageDraft(entries, { format, timedGames: isTimedRoundRobin(configuration), groupCount: Number(configuration.groups || 1), groupSeeding: configuration.group_seeding || 'snake', seedingMethod: 'manual', seededCount: configuration.seeded_team_count ?? Math.min(8, entries.length) });
     if (format === 'group_knockout') {
         const mode = configuration.qualification?.mode ?? 'fixed';
         const places = Number(configuration.advancers);

@@ -1,3 +1,4 @@
+import { courtNames } from '../../../utils/timedRoundRobin.js';
 import { RESOLVED } from './utils/tournament/workflow.js';
 
 const clock = match => Date.parse(match.actual_finish || match.actual_start || match.scheduled_start);
@@ -11,7 +12,7 @@ export function courtBoard(matches, days, selection, today) {
     const byCourt = new Map();
     const activeDays = days.filter(day => day.is_active).sort((a, b) => a.play_date.localeCompare(b.play_date));
     const day = activeDays.find(item => item.play_date >= today) || activeDays.at(-1);
-    for (let i = 1; i <= (day?.courts_count || 0); i++) byCourt.set('Court ' + i, []);
+    for (const name of courtNames(day)) byCourt.set(name, []);
     for (const match of fixtures) {
         if (!match.court_name && !live(match)) continue;
         const court = match.court_name || 'Court TBC';

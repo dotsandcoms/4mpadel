@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { matchScoreText, prepareMatchResult } from '../../utils/matchResult.admin.js';
+import { levelGames } from '../../utils/timedRoundRobin.js';
 import { matchScoring } from '../../utils/matchFormat.js';
 import { hasNativeMatchResult } from './nativeDrawOperations.js';
 
@@ -23,8 +24,8 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
   const [error, setError] = useState('');
   const correcting = hasNativeMatchResult(match);
   const resultLabel = draw.draw_kind === 'main' ? 'match result' : 'plate result';
-  const { setsToWin, matchTiebreak, gamesToWin, label } = matchScoring(draw, match);
-  const detailed = Boolean(gamesToWin) || draft.detailed;
+  const { setsToWin, matchTiebreak, gamesToWin, timedGames, label } = matchScoring(draw, match);
+  const detailed = timedGames || Boolean(gamesToWin) || draft.detailed;
   const teams = [match.entry_one_id, match.entry_two_id].map(id => entries.find(entry => entry.id === id));
   if (teams.some(team => !team)) return <p role="alert">The match teams could not be loaded.</p>;
   if (!Number.isInteger(setsToWin) || setsToWin < 1 || setsToWin > 5) return <p role="alert">This match format is unsupported.</p>;
@@ -32,11 +33,12 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
   const showScore = liveOnly || draft.kind === 'played' || draft.kind === 'retirement';
   const update = (field, value) => setDraft(current => ({ ...current, [field]: value }));
   const setRows = Array.from({ length: Math.max(setsToWin, draft.sets.length) }, (_, index) => draft.sets[index] || emptySet());
+  const goldenPoint = timedGames && draft.kind === 'played' && levelGames(setRows[0]?.games);
   const updateSet = (index, values) => update('sets', setRows.map((row, i) => i === index ? { ...row, ...values } : row));
   const reviewScore = kind => {
     try {
-      const winner = ['played', 'live'].includes(kind) ? null : draft.winner;
-      const score = prepareMatchResult({ ...draft, kind, winner, detailed, setsToWin, matchTiebreak, gamesToWin });
+      const winner = kind === 'live' || (kind === 'played' && !goldenPoint) ? null : draft.winner;
+      const score = prepareMatchResult({ ...draft, kind, winner, detailed, setsToWin, matchTiebreak, gamesToWin, timedGames });
       score.winner = score.winner ? teams[score.winner - 1].id : null;
       if (correcting) {
         if (!draft.reason.trim()) throw new Error('Enter a correction reason.');
@@ -44,7 +46,7 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
         score.reason = draft.reason.trim();
       }
       const heading = kind === 'live' ? 'Review live score' : correcting ? 'Review result correction' : 'Review ' + resultLabel;
-      onReview({ type: 'match-result', match, score, draft, heading, summary: match.label });
+      onReview({ type: 'match-result', match, timedGames, score, draft, heading, summary: match.label });
     } catch (issue) {
       setError(issue.message);
     }
@@ -53,15 +55,19 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
   return <section className="ap-native-match-score" aria-label={liveOnly ? 'Enter live score' : (correcting ? 'Correct ' : 'Enter ') + resultLabel}>
     <h3>{liveOnly ? 'Enter live score' : correcting ? 'Correct result' : 'Enter result'}</h3>
     {lockOutcome && <p>The winner and match outcome stay the same. Update the score and record the reason for the correction.</p>}
-    {!liveOnly && !lockOutcome && <label>Match outcome<select value={draft.kind} onChange={event => update('kind', event.target.value)}>
+    {!liveOnly && !lockOutcome && <label>Match outcome<select value={draft.kind} onChange={event => {
+      if (timedGames) update('winner', '');
+      update('kind', event.target.value);
+    }}>
       {Object.entries(outcomes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></label>}
-    {!liveOnly && !lockOutcome && draft.kind !== 'played' && <label>Winning team<select value={draft.winner} onChange={event => update('winner', event.target.value)}>
+    {!liveOnly && !lockOutcome && (draft.kind !== 'played' || goldenPoint) && <label>{goldenPoint ? 'Golden point winner' : 'Winning team'}<select value={draft.winner} onChange={event => update('winner', event.target.value)}>
       <option value="">Choose a team</option>
       {teams.map((team, index) => <option key={team.id} value={index + 1}>{team.team_name}</option>)}
     </select></label>}
     {showScore && <>
-      {!gamesToWin && <label>Score detail<select value={draft.detailed ? 'games' : 'sets'} onChange={event => update('detailed', event.target.value === 'games')}>
+      {timedGames && <p>Enter the games won by each team. If level at 30 minutes, play one golden point and select its winner. Leave games level.</p>}
+      {!timedGames && !gamesToWin && <label>Score detail<select value={draft.detailed ? 'games' : 'sets'} onChange={event => update('detailed', event.target.value === 'games')}>
         <option value="games">Games per set</option><option value="sets">Set totals only</option>
       </select></label>}
       {detailed ? <>
@@ -69,11 +75,14 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
           <legend>{matchTiebreak && index === setsToWin * 2 - 2 ? 'Match tiebreak' : setsToWin === 1 ? label : 'Set ' + (index + 1)}</legend>
           <div className="ap-native-match-score-pair">{teams.map((team, side) => <label key={team.id}>
             {team.team_name} games<input type="number" inputMode="numeric" min="0" max={gamesToWin || undefined} value={row.games[side]}
-              onChange={event => updateSet(index, { games: row.games.map((value, i) => i === side ? event.target.value : value) })} />
+              onChange={event => {
+                if (timedGames && draft.kind === 'played' && !lockOutcome) update('winner', '');
+                updateSet(index, { games: row.games.map((value, i) => i === side ? event.target.value : value) });
+              }} />
           </label>)}</div>
           <details open={row.tiebreak.some(value => value !== '') || row.duration !== '' ? true : undefined}>
-            <summary>{gamesToWin ? 'Duration' : 'Tiebreak and duration'}</summary>
-            {!gamesToWin && <div className="ap-native-match-score-pair">{teams.map((team, side) => <label key={team.id}>
+            <summary>{timedGames || gamesToWin ? 'Duration' : 'Tiebreak and duration'}</summary>
+            {!timedGames && !gamesToWin && <div className="ap-native-match-score-pair">{teams.map((team, side) => <label key={team.id}>
               {team.team_name} tiebreak<input type="number" inputMode="numeric" min="0" value={row.tiebreak[side]}
                 onChange={event => updateSet(index, { tiebreak: row.tiebreak.map((value, i) => i === side ? event.target.value : value) })} />
             </label>)}</div>}
@@ -102,9 +111,9 @@ export function NativeMatchResultReview({ action, entries }) {
   const scoreText = matchScoreText({ id: match.id, result_summary: score.summary, result_type: score.kind }, score.sets.map((set, index) => ({
     match_id: match.id, set_number: index + 1, entry_one_games: set.games[0], entry_two_games: set.games[1],
     entry_one_tiebreak: set.tiebreak?.[0], entry_two_tiebreak: set.tiebreak?.[1],
-  })));
+  })), action.timedGames);
   const winner = entries.find(entry => entry.id === score.winner)?.team_name;
-  const durations = score.sets.flatMap((set, index) => set.duration == null ? [] : [`Set ${index + 1} · ${set.duration} min`]);
+  const durations = score.sets.flatMap((set, index) => set.duration == null ? [] : [action.timedGames ? `${set.duration} min` : `Set ${index + 1} · ${set.duration} min`]);
   return <>
     {winner && <p>Winner · {winner}</p>}
     {scoreText && <p>{scoreText}</p>}

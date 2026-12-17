@@ -1,3 +1,4 @@
+import { checkVenueCapacity } from './timedRoundRobin.js';
 import { createDailyRoundCounter, createSchedulePlayerOverlap, dailyRoundLimit, scheduleDivisionId, validateDivisionSchedulePlan } from './divisionSchedulePlan.js';
 
 const dateOnly = (value) => String(value || '').slice(0, 10);
@@ -37,6 +38,7 @@ export const scheduleMatchesAcrossPlayDays = ({ matches, playDays, existingMatch
         .sort((a, b) => a.play_date.localeCompare(b.play_date));
     if (activeDays.length === 0) throw new Error('Select at least one play day');
     const divisions = [...new Set(matches.map(scheduleDivisionId))].map(id => ({ id, name: matches.find(m => scheduleDivisionId(m) === id)?.draws?.division_name || 'Division' }));
+    checkVenueCapacity(activeDays);
     validateDivisionSchedulePlan(divisionConfigs, divisions, activeDays);
     const dailyRounds = createDailyRoundCounter([...existingMatches, ...matches]);
     const sharePlayer = createSchedulePlayerOverlap([...existingMatches, ...matches]);
@@ -49,7 +51,8 @@ export const scheduleMatchesAcrossPlayDays = ({ matches, playDays, existingMatch
         if (!Number.isFinite(duration) || duration <= 0) throw new Error(`Check the match duration for ${day.play_date}`);
         return Array.from({ length: Number(day.courts_count) }, (_, index) => ({
             date: day.play_date,
-            court: `Court ${index + 1}`,
+            court: day.courtNames?.[index] ?? `Court ${index + 1}`,
+            priority: day.courtNames ? index : 0,
             next: start,
             end,
             duration,
@@ -111,7 +114,7 @@ export const scheduleMatchesAcrossPlayDays = ({ matches, playDays, existingMatch
                 start = Math.max(...clashes);
             }
             return start + duration <= resource.end ? [{resource,start,finish:start+duration}] : [];
-        }).sort((a,b) => a.start-b.start || a.resource.court.localeCompare(b.resource.court));
+        }).sort((a,b) => a.start-b.start || a.resource.priority-b.resource.priority || a.resource.court.localeCompare(b.resource.court));
         const selected = options[0];
         if (!selected) throw new Error(`Not enough court time for ${match.round_label || 'this match'}. Check playing hours, daily round limits, division starts and round day choices.`);
         if (match.align_final && !finalStart) finalStart = selected.start;

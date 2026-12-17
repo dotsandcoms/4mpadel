@@ -8,7 +8,7 @@ const dateFormat = new Intl.DateTimeFormat('en-ZA', {
     dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg',
 });
 
-export default function DrawGroupPreview({ draft, standings, places, mode, editable, busy, minimumSize, clubsByPlayer, audit, lastEdit, onEdit, onUndo }) {
+export default function DrawGroupPreview({ draft, standings, timed, proposedCourts, places, mode, editable, busy, minimumSize, clubsByPlayer, audit, lastEdit, onEdit, onUndo }) {
     const [source, setSource] = useState(null);
     const [error, setError] = useState('');
     const started = hasGroupPlayStarted(draft.matches);
@@ -64,6 +64,19 @@ export default function DrawGroupPreview({ draft, standings, places, mode, edita
                     </ul>}
                 </section>;
             })}
+            {timed && <section className="rounded-xl border border-white/10 bg-black/20 p-4">
+                <h3 className="font-bold text-padel-green">Round robin · 30 minutes per match</h3>
+                <p className="mt-2 text-xs leading-5 text-gray-300">
+                    If games are level, play one golden point. Rank by wins, then game difference, then head-to-head.
+                </p>
+                <ul className="mt-2 divide-y divide-white/10">
+                    {draft.matches.map(match => <li key={match.id || match.key} className="py-2 text-sm text-gray-200">
+                        <p className="text-xs font-semibold text-gray-400">Round {match.round_number}
+                            {match.court_name ? ' · ' + match.court_name : proposedCourts && ' · Proposed ' + proposedCourts[match.bracket_position - 1]}</p>
+                        {match.entry_one?.team_name} vs {match.entry_two?.team_name}
+                    </li>)}
+                </ul>
+            </section>}
         </div>
         {audit.length > 0 && <details className="rounded-lg border border-white/10 px-3 py-2">
             <summary className="cursor-pointer text-sm font-semibold text-gray-200">Group edit history · {audit.length}</summary>

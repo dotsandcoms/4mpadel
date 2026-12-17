@@ -2,6 +2,9 @@
 reset role;
 \ir ../../supabase/migrations/20261217135212_quick_event_match_day.sql
 \ir ../../supabase/migrations/20261217113902_private_tournament_scheduling.sql
+\ir ../../supabase/migrations/20261217160619_timed_round_robin_games.sql
+\ir ../../supabase/migrations/20261217160619_timed_round_robin_games.sql
+\ir timed-round-robin.sql
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_quick_event)
 values (948140,'Match day fixture',current_date+1,current_date+1,'Local','test-match-day',true,test_fixture.draw_object(101),true);
 insert into public.tournament_divisions(id,event_id,name,format)

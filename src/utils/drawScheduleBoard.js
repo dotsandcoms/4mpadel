@@ -56,10 +56,10 @@ export function validateScheduleChanges({ matches, entries, playDays, changes, d
             continue;
         }
         const day = playDays.find((item) => item.is_active && item.play_date === scheduleDay(change.scheduled_start));
-        const courtNumber = Number(/^Court (\d+)$/.exec(change.court_name)?.[1]);
+        const courtNumber = day?.courtNames ? day.courtNames.indexOf(change.court_name) + 1 : Number(/^Court (\d+)$/.exec(change.court_name)?.[1]);
         if (!day || courtNumber < 1 || !Number.isInteger(courtNumber) || courtNumber > Number(day.courts_count)
             || start < scheduleTimestamp(day.play_date, day.start_time) || end > scheduleTimestamp(day.play_date, day.end_time)) {
-            errors.push(`${name}: ${change.court_name || "No court selected"} on ${scheduleDateLabel(scheduleDay(change.scheduled_start))} at ${scheduleTime(change.scheduled_start)}–${scheduleTime(change.scheduled_end)} falls outside the available courts or playing hours.${day ? ` Available: Courts 1–${day.courts_count}, ${day.start_time.slice(0,5)}–${day.end_time.slice(0,5)}.` : " This date is not an active play day."}`);
+            errors.push(`${name}: ${change.court_name || "No court selected"} on ${scheduleDateLabel(scheduleDay(change.scheduled_start))} at ${scheduleTime(change.scheduled_start)}–${scheduleTime(change.scheduled_end)} falls outside the available courts or playing hours.${day ? ` Available: ${day.courtNames?.join(', ') ?? 'Courts 1–' + day.courts_count}, ${day.start_time.slice(0,5)}–${day.end_time.slice(0,5)}.` : " This date is not an active play day."}`);
             continue;
         }
         const config = divisionConfigs[original.draws?.division_id];

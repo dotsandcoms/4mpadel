@@ -16,7 +16,8 @@ import AdminPlayerProfileModal from './PlayerProfile';
 import RegistrationLicenseBadge from './RegistrationLicenseBadge';
 import { formatRegistrationLicenseLabel } from './utils/registrationLicense';
 import { firstRoundDrawSlots } from '../../../utils/drawPreviewEditing.js';
-import { changeCompetitionFormat, matchFormatLabel } from '../../../utils/matchFormat.js';
+import { validCourtNumbers, venueCourts } from '../../../utils/timedRoundRobin.js';
+import { changeCompetitionFormat, isTimedRoundRobin, matchFormatLabel } from '../../../utils/matchFormat.js';
 import { MatchFormatField, RoundFormatFields } from '../../../components/admin/MatchFormatFields.jsx';
 import { nextPowerOfTwo } from '../../../utils/nativeDrawGenerator.admin.js';
 import { qualificationRuleLabels, qualificationRules, qualificationSize } from '../../../utils/drawQualification.admin.js';
@@ -215,6 +216,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             { key: entry.id + ':1', id: entry.player_one_id, name: entry.player_one_name },
             { key: entry.id + ':2', id: entry.player_two_id, name: entry.player_two_name },
         ].filter(player => !player.id && player.name)) : [];
+    const numberedCourts = venueCourts(preview ? config : draw);
     const groups = preview?.groups || data.scheduleGroups?.filter(group => group.draw_id === draw?.id) || [];
     const groupOrder = new Map(groups.map((group, i) => [group.id, i]));
     const matchRows = preview?.matches || data.matches.filter(m => m.draw_id === draw?.id);
@@ -235,6 +237,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const needsCourtHours = !data.playDays?.some(day => day.is_active);
     const ready = playersConfirmed && formatConfirmed && (rotationFormat || seedsConfirmed);
     const needsFreshDraft = needsFreshDraw(draw, confirmation)
+        || (draw?.status === 'draft' && isTimedRoundRobin(config) && !isTimedRoundRobin(draw))
         || (scheduleFirst && draw?.status === 'draft' && data.privateScheduleBlockers.some(block =>
             String(block.divisionId) === String(division.id) && block.reason === 'refresh-draft'));
     const replacesPlannedMatches = preview && data.schedule && data.matches.some(match => match.draw_id === draw?.id && data.schedule.assignments?.[match.id]);
@@ -252,11 +255,12 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         ? Array.from({ length: groupCount }, (_, index) => Math.floor(entries.length / groupCount) + Number(index < entries.length % groupCount)) : [];
     const groupSize = qualificationSize(groupSizes, groupMode, places, extras);
     const eliminationSize = config.format === 'group_knockout' ? groupSize.bracket : nextPowerOfTwo(entries.length);
-    const qualificationReady = config.format !== 'group_knockout' || groupMode === 'fixed'
+    const validCourts = !isTimedRoundRobin(config) || !config.match_format.courts || validCourtNumbers(config.match_format.courts);
+    const qualificationReady = validCourts && (config.format !== 'group_knockout' || groupMode === 'fixed'
         || (groupSize.total >= 2 && (groupMode === 'all' || (groupMode === 'best_placed'
             && groupCount * places >= 2 && groupSizes.every(size => size >= 2)
             && Number.isInteger(places) && places > 0 && places <= Math.min(...groupSizes)
-            && Number.isInteger(extras) && extras >= 1 && extras <= groupSize.candidates)));
+            && Number.isInteger(extras) && extras >= 1 && extras <= groupSize.candidates))));
     const updateQualification = change => setConfig(current => ({
         ...current,
         ...(change.mode === 'all' ? { advancers: Math.max(2, Number(current.advancers) || 2) } : {}),
@@ -327,8 +331,8 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         {workspace === 'divisions' && <>
             <section className="tm-panel tm-stack"><h3>Format & match rules</h3><div className="tm-field-row">
                 <label className="tm-field">Competition format<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.format} onChange={e => setField('format', e.target.value)}>{Object.entries(FORMATS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</SearchableDropdown></label>
-                <MatchFormatField config={config} onChange={setConfig} disabled={locked || busy} />
-                {config.format.startsWith('group') && <><label className="tm-field">Groups<input type="number" min={1} className="tm-input" value={config.groups} disabled={locked || busy} onChange={e => setField('groups', Number(e.target.value))} /></label><label className="tm-field">Group seeding<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.group_seeding} onChange={e => setField('group_seeding', e.target.value)}><option value="snake">Seeded snake</option><option value="random_pots">Random within seed pots</option></SearchableDropdown></label></>}
+                <MatchFormatField config={config} teamCount={entries.length} singleDivision={data.divisions.length === 1} onChange={setConfig} disabled={locked || busy} />
+                {config.format.startsWith('group') && !isTimedRoundRobin(config) && <><label className="tm-field">Groups<input type="number" min={1} className="tm-input" value={config.groups} disabled={locked || busy} onChange={e => setField('groups', Number(e.target.value))} /></label><label className="tm-field">Group seeding<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.group_seeding} onChange={e => setField('group_seeding', e.target.value)}><option value="snake">Seeded snake</option><option value="random_pots">Random within seed pots</option></SearchableDropdown></label></>}
                 {rotationFormat && <>{config.format === 'americano' && <label className="tm-field">Rounds<input type="number" min={1} max={63} className="tm-input" placeholder="Full rotation" value={config.rounds ?? ''} disabled={locked || busy} onChange={e => setField('rounds', e.target.value === '' ? null : Number(e.target.value))} /></label>}<label className="tm-field">Combined rally points<input className="tm-input" type="number" min={1} value={config.points} disabled={locked || busy} onChange={e => setField('points', Number(e.target.value))} /></label><label className="tm-field">Rotation courts<input className="tm-input" type="number" min={1} value={config.courts || 1} disabled={locked || busy} onChange={e => setField('courts', Number(e.target.value))} /></label></>}
             </div>
             <RoundFormatFields config={config} bracketSize={eliminationSize} onChange={setConfig} disabled={locked || busy} />
@@ -430,7 +434,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             </section>}
             <section className="tm-panel tm-draw-summary" aria-label="Draw setup summary">{[
                 ['Player list', rows.length + ' registrations', playersConfirmed ? 'Confirmed' : 'Needs confirmation'],
-                ['Tournament format', FORMATS[config.format] || 'Not configured', formatConfirmed ? 'Confirmed' : 'Needs confirmation'],
+                ['Tournament format', isTimedRoundRobin(config) ? 'Round robin · ' + matchFormatLabel(config) : FORMATS[config.format] || 'Not configured', formatConfirmed ? 'Confirmed' : 'Needs confirmation'],
                 ['Seeding', rotationFormat ? 'Rotation format' : seedingSummary || entries.length + ' ranked entries', rotationFormat ? 'Not required' : seedsConfirmed ? 'Confirmed' : 'Needs confirmation'],
             ].map(([label, value, status], index) => <div className="tm-draw-setting" key={label}><span aria-hidden="true">{index + 1}</span><div><small>{label}</small><h3>{value}</h3><small className={status === 'Confirmed' ? 'tm-confirmed' : ''}>{status}</small></div></div>)}</section>
             <UnstartedDrawReopening {...{ data, draw, client, act, busy }} onReopened={onDrawReopened} />
@@ -452,6 +456,11 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                         </button> : remaining && remaining.divisionId !== division.id && <button className="tm-button primary" onClick={() => go('draws', remaining.divisionId)}>Open next draw</button>}
                     </div>}
                 <RoundFormatFields config={config} bracketSize={eliminationSize} />
+                {isTimedRoundRobin(config) && <p className="tm-notice info">
+                    One group. Each pair plays every other pair once. If games are level after 30 minutes, one golden point decides the winner.
+                    Standings use wins, then game difference, then head-to-head.
+                    {numberedCourts && !locked && ' Court numbers show the proposed schedule until bookings are saved.'}
+                </p>}
                 {!ready && !locked && <div className="tm-notice tm-stack" role="alert"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
                     <div className="tm-actions">{!playersConfirmed && canReviewPlayers && <button className="tm-button quiet" onClick={() => go('players', division.id)}>Review player list <ArrowRight size={12} /></button>}{(!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds') && <button className={playersConfirmed ? 'tm-button primary' : 'tm-button quiet'} onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={12} /></button>}</div></div>}
                 {replacesPlannedMatches && <p className="tm-notice">This preview replaces scheduled fixtures. Rebuild the private court plan after saving the draw.</p>}
@@ -462,7 +471,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {canSwapSaved && <EditSavedOpeningPositions matches={previewMatches} busy={busy} hasCourtPlan={Boolean(data.schedule)}
                     loadReview={() => client.reviewOpeningPairing(data, draw)}
                     onSave={(review, first, second) => act(() => client.swapOpeningPairing(data, draw, review, first, second), 'Opening positions saved in the private draw.')} />}
-                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr>{drawTable.headers}</tr></thead><tbody>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{groupOrder.has(m.group_id) && <strong>{groups[groupOrder.get(m.group_id)].name} · </strong>}{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
+                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr>{drawTable.headers}</tr></thead><tbody>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{groupOrder.has(m.group_id) && <strong>{groups[groupOrder.get(m.group_id)].name} · </strong>}{m.round_label}{numberedCourts && <> · {m.court_name || numberedCourts[m.bracket_position - 1]}</>}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
                     {playersWithoutProfiles.length > 0 && <details className="tm-notice">

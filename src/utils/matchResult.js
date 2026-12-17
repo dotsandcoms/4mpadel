@@ -1,5 +1,5 @@
 // Scores are always stored in bracket order, even when the second team wins.
-export function prepareMatchResult({ kind = 'played', winner, totals = [], sets = [], detailed = true, setsToWin = 2, matchTiebreak = false, gamesToWin = null }) {
+export function prepareMatchResult({ kind = 'played', winner, totals = [], sets = [], detailed = true, setsToWin = 2, matchTiebreak = false, gamesToWin = null, timedGames = false }) {
     if (!['live', 'played', 'walkover', 'withdrawal', 'retirement'].includes(kind)) throw new Error('Choose a match outcome.');
     const read = (value, label) => {
         if (value === '' || value == null || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 32767) throw new Error(`Enter a whole number for ${label}.`);
@@ -10,7 +10,10 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
         return { kind, winner, sets: [], summary: null };
     }
     const rows = detailed ? sets.filter(s => s.games.some(v => v !== '' && v != null)) : [];
-    if (gamesToWin && kind === 'played' && !rows.length) throw new Error('Enter the game scores for both teams.');
+    if ((gamesToWin || timedGames) && kind === 'played' && !rows.length) throw new Error('Enter the game scores for both teams.');
+    if (timedGames && (setsToWin !== 1 || matchTiebreak || !detailed || rows.some(row => row.games.length !== 2))) {
+        throw new Error('Enter one game total for each team.');
+    }
     if (rows.length > setsToWin * 2 - 1) throw new Error('There are too many sets for this match.');
     let wins = [0, 0];
     const payload = rows.map((s, index) => {
@@ -20,7 +23,12 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
         const isMatchTiebreak = matchTiebreak && index === setsToWin * 2 - 2;
         const allowPartial = ['live', 'retirement'].includes(kind) && index === rows.length - 1;
         let complete;
-        if (gamesToWin) {
+        if (timedGames) {
+            if (kind === 'played' && a === b && ![1, 2].includes(Number(winner))) {
+                throw new Error('Choose the golden point winner. No draws are allowed.');
+            }
+            complete = kind === 'played';
+        } else if (gamesToWin) {
             complete = hi === gamesToWin && lo < gamesToWin;
             if (!complete && !(allowPartial && hi < gamesToWin)) {
                 throw new Error(`The first team to ${gamesToWin} games wins. Check both game scores.`);
@@ -30,9 +38,13 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
             const partial = allowPartial && (isMatchTiebreak ? hi < 10 || hi - lo < 2 : hi <= 6);
             if (!complete && !partial) throw new Error(`Set ${index + 1} is not a valid finished set.`);
         }
-        if (complete) wins[a > b ? 0 : 1]++;
+        if (complete) {
+            const side = timedGames && a === b ? Number(winner) - 1 : a > b ? 0 : 1;
+            wins[side]++;
+        }
         let tiebreak = null;
         if (s.tiebreak?.some(v => v !== '' && v != null)) {
+            if (timedGames) throw new Error('Enter games only, without set tiebreak points.');
             tiebreak = s.tiebreak.map(v => read(v, `set ${index + 1} tiebreak`));
             const [x, y] = tiebreak, high = Math.max(x, y), low = Math.min(x, y);
             if (isMatchTiebreak || hi !== 7 || lo !== 6 || (high !== 7 || low > 5) && (high < 8 || high - low !== 2) || (a > b) !== (x > y)) throw new Error(`Set ${index + 1} tiebreak must agree with its 7–6 game score.`);
@@ -42,7 +54,7 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
     });
     let summary;
     if (detailed && rows.length) summary = wins;
-    else if (totals.every(v => v !== '' && v != null) && totals.length === 2) summary = totals.map(v => read(v, 'sets won'));
+    else if (!timedGames && totals.every(v => v !== '' && v != null) && totals.length === 2) summary = totals.map(v => read(v, 'sets won'));
     else if (kind === 'played') throw new Error('Enter the overall set score, or add detailed set scores.');
     else if (kind === 'live') summary = [0, 0];
     else summary = null;
@@ -54,12 +66,16 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
     return { kind, winner: kind === 'live' ? null : kind === 'played' ? (summary[0] > summary[1] ? 1 : 2) : Number(winner), summary, sets: payload };
 }
 
-export function matchScoreText(match, sets = []) {
+export function matchScoreText(match, sets = [], timedGames = false) {
     const rows = sets.filter(s => s.match_id === match.id).sort((a, b) => a.set_number - b.set_number);
     const summary = match.result_summary;
     const label = match.result_type === 'retirement' ? 'Retirement' : match.result_type === 'withdrawal' ? 'Withdrawal' : match.result_type === 'walkover' ? 'Walkover' : '';
     const total = summary ? `${summary[0]}–${summary[1]}` : '';
     const details = rows.map(s => `${s.entry_one_games}–${s.entry_two_games}${s.entry_one_tiebreak != null ? ` (${s.entry_one_tiebreak}–${s.entry_two_tiebreak})` : ''}`).join(', ');
+    if (timedGames) {
+        const goldenPoint = match.result_type === 'played' && rows.length === 1 && rows[0].entry_one_games === rows[0].entry_two_games;
+        return [label, details && `${details} games`, goldenPoint && 'Golden point'].filter(Boolean).join(' · ');
+    }
     return [label, total && `${total} sets`, details].filter(Boolean).join(' · ');
 }
 

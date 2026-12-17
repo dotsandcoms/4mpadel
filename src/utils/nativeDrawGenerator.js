@@ -1,3 +1,4 @@
+import { timedFixtures } from './timedRoundRobin.js';
 import { addBackplates } from './drawBackplates.js';
 /**
  * Pure native-draw generation helpers.  They deliberately have no Supabase or
@@ -296,9 +297,10 @@ export const generateGroupStageDraft = (entries, options) => {
     const groups = allocateSnakeGroups(entries, options.groupCount, options);
     const populatedGroups = groups.map((group) => {
         const groupEntries = group.entries.map(entry => ({ ...entry, group_key: group.key }));
+        const fixtures = generateRoundRobinFixtures(groupEntries);
         return {
             ...group, entries: groupEntries,
-            fixtures: generateRoundRobinFixtures(groupEntries).map(fixture => ({
+            fixtures: (options.timedGames ? timedFixtures(groupEntries, fixtures) : fixtures).map(fixture => ({
                 ...fixture, key: `${group.key}:${fixture.key}`, group_key: group.key,
             })),
         };
