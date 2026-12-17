@@ -24,7 +24,7 @@ export function localDay(date: Date) {
 }
 
 export function registrationPaymentClosed(event: EventDetail, division?: Division | null, now = new Date()) {
-  if (event.allow_payments_after_close !== false) return false;
+  if ((division?.allow_payments_after_close ?? event.allow_payments_after_close) !== false) return false;
   const closesAt = division?.entries_close_at || event.registration_closes_at;
   return !!closesAt && new Date(closesAt).getTime() <= now.getTime();
 }

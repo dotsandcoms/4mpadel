@@ -573,7 +573,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setLoading(true);
         const { data, error } = await supabase
             .from('tournament_divisions')
-            .select('id, event_id, name, entry_fee, format, entries_close_at, license_required, age_category, gender, sort_order, is_active, details')
+            .select('id, event_id, name, entry_fee, format, entries_close_at, allow_payments_after_close, license_required, age_category, gender, sort_order, is_active, details')
             .eq('event_id', event.id)
             .eq('is_active', true)
             .order('sort_order', { ascending: true });
@@ -5641,9 +5641,11 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         Pay Entry <CreditCard className="w-4 h-4" />
                                     </PrimaryBtn>
                                 )}
-                                {canPayPending && event.allow_payments_after_close !== false && registrationFullyClosed && (
+                                {canPayPending && registrationFullyClosed && (
                                     <p className="text-xs text-amber-700 text-center leading-relaxed">
-                                        Registration has closed. You can still pay for your existing entries.
+                                        Registration has closed. {paymentsClosed
+                                            ? 'Only divisions still accepting payment are included.'
+                                            : 'You can still pay for your existing entries.'}
                                     </p>
                                 )}
                                 {canAddDivision && (

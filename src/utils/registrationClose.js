@@ -14,9 +14,9 @@ export const isRegistrationClosed = (division, event) => {
     return false;
 };
 
-/** Existing entries can pay after closing unless the organiser switches it off. */
+/** A division can override the event for existing entries only. Older events without a flag stay payable. */
 export const isRegistrationPaymentClosed = (division, event, now = Date.now()) => {
-    if (event?.allow_payments_after_close !== false) return false;
+    if ((division?.allow_payments_after_close ?? event?.allow_payments_after_close) !== false) return false;
     const closesAt = division?.entries_close_at || event?.registration_closes_at;
     return !!closesAt && new Date(closesAt).getTime() <= now;
 };

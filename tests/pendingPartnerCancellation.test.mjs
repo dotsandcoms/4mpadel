@@ -53,6 +53,12 @@ if (scenario.paymentsClosed) {
 }
 const tables = { event_registrations: registrations, payments: [], tournament_divisions: ${JSON.stringify(divisions)},
     players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone' }] };
+if (scenario.mixedPayments) {
+    event.registration_closes_at = '2020-01-01';
+    event.allow_payments_after_close = scenario.eventDefault;
+    tables.tournament_divisions[0].allow_payments_after_close = scenario.eventDefault ? null : true;
+    tables.tournament_divisions[1].allow_payments_after_close = scenario.eventDefault ? false : null;
+}
 window.__tables = tables;
 window.__calls = [];
 export const fixtureEvent = event;
@@ -272,6 +278,18 @@ test('organiser-added teams can pay a pending partner in the selected division',
         await clickText(page, 'Done');
         assert.equal(await page.$$('button[aria-label^="Pay for partner"]').then(buttons => buttons.length), 1);
         assert.equal(await page.evaluate(() => window.__tables.event_registrations.find(row => row.id === 'partner-open').payment_status), 'pending');
+
+        for (const eventDefault of [true, false]) {
+            await loadRegistration(page, { mixedPayments: true, eventDefault });
+            await page.waitForSelector(button);
+            assert.equal((await page.$$(button)).length, 1);
+            await page.click(button);
+            await page.waitForFunction(() => [...document.querySelectorAll('h2')].some(h => h.textContent === 'Review & Pay'));
+            const summary = await page.evaluate(() =>
+                [...document.querySelectorAll('h2')].find(h => h.textContent === 'Review & Pay').closest('.fixed').textContent);
+            assert.match(summary, /Men's Advanced/);
+            assert.doesNotMatch(summary, /Men's Open/);
+        }
 
         for (const scenario of [{ invitee: true }, { paid: true }, { paymentsClosed: true }]) {
             await loadRegistration(page, scenario);
