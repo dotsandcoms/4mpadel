@@ -427,10 +427,22 @@ function findFinancePayment(payments, reg, refunds = [], registrations = []) {
 }
 
 // src/utils/registrationFinance.js
-var ENTRY_COMMISSION_RATE = 0.05;
+var DEFAULT_ORGANISER_FEE_BPS = 500;
 var REGISTRATION_FINANCE_BASIS = "current_registrations_v1";
 var money = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 var total = (rows, key) => money(rows.reduce((sum2, row) => sum2 + Number(row[key] || 0), 0));
+function eventFeeBps(event) {
+  return event.organiser_fee_bps ?? event.event_organiser_fees?.rate_bps ?? DEFAULT_ORGANISER_FEE_BPS;
+}
+function organiserPayout({ collected4M, interimPaid = 0, refundFundingAdjustment = 0 }, commissionBps) {
+  if (!Number.isInteger(commissionBps) || commissionBps < 0 || commissionBps > 1e4) {
+    throw new Error("Invalid 4M fee percentage.");
+  }
+  const commission = Math.round(Math.round(collected4M * 100) * commissionBps / 1e4) / 100;
+  const dueBeforeInterim = money(collected4M - commission + refundFundingAdjustment);
+  const dueToOrg = money(dueBeforeInterim - interimPaid);
+  return { commissionBps, commission, dueBeforeInterim, dueToOrg };
+}
 function registrationFinanceAmounts(allocation) {
   const shares = allocation.shares || [];
   const received = (predicate) => money(shares.filter(predicate).reduce((sum2, share) => sum2 + share.amount, 0));
@@ -445,14 +457,12 @@ function registrationFinanceAmounts(allocation) {
     comped: allocation.comped
   };
 }
-function summarizeRegistrationFinance(rows, { interimPaid = 0, refundFundingAdjustment = 0 } = {}) {
+function summarizeRegistrationFinance(rows, { interimPaid = 0, refundFundingAdjustment = 0, commissionBps = DEFAULT_ORGANISER_FEE_BPS } = {}) {
   const collected4M = total(rows, "paidTo4M");
   const collectedOrganiser = total(rows, "paidDirectToOrganiser");
   const unconfirmedCollected = total(rows, "recipientUnconfirmed");
   const grossEntryFees = money(collected4M + collectedOrganiser + unconfirmedCollected);
-  const commission = Math.round(Math.round(collected4M * 100) * ENTRY_COMMISSION_RATE) / 100;
-  const dueBeforeInterim = money(collected4M - commission + refundFundingAdjustment);
-  const dueToOrg = money(dueBeforeInterim - interimPaid);
+  const payout = organiserPayout({ collected4M, interimPaid, refundFundingAdjustment }, commissionBps);
   return {
     basis: REGISTRATION_FINANCE_BASIS,
     totalAmountBilled: total(rows, "entryAmount"),
@@ -463,14 +473,12 @@ function summarizeRegistrationFinance(rows, { interimPaid = 0, refundFundingAdju
     entryFeeBalance: grossEntryFees,
     organiserRetained: collectedOrganiser,
     commissionBase: collected4M,
-    commission,
-    organiserEntitlement: money(collected4M + collectedOrganiser - commission),
+    ...payout,
+    organiserEntitlement: money(collected4M + collectedOrganiser - payout.commission),
     interimPaid,
     refundFundingAdjustment,
-    dueBeforeInterim,
-    dueToOrg,
     // Refund reserves and credits were excluded before allocating the shares.
-    availableForPayout: Math.max(0, dueToOrg)
+    availableForPayout: Math.max(0, payout.dueToOrg)
   };
 }
 
@@ -709,7 +717,11 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   const payoutRows = completedOrganiserPayouts(interimPayments);
   const interimPaid = sum(payoutRows);
   const refundFundingAdjustment = money2([...processedRefundRows, ...reservedRefundRows].reduce((n, r) => n + (r.receipt.recipient === "4m" && ["club", "organiser"].includes(r.fundedBy) ? r.amount : 0) - (r.receipt.recipient !== "4m" && r.fundedBy === "4m" ? r.amount : 0), 0));
-  const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), { interimPaid, refundFundingAdjustment });
+  const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), {
+    interimPaid,
+    refundFundingAdjustment,
+    commissionBps: eventFeeBps(event)
+  });
   const activeShares = allocations.flatMap((a) => a.shares || []);
   const currentManual = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm2(s.receipt.payment_method) !== "paystack").reduce((n, s) => n + s.amount, 0));
   const currentPaystack = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm2(s.receipt.payment_method) === "paystack").reduce((n, s) => n + s.amount, 0));
@@ -833,6 +845,7 @@ var SUMMARY_FIELDS = [
   "paid4M",
   "paidClub",
   "compedEntries",
+  "commissionBps",
   "commission",
   "interimPaid",
   "organiserRetained",
