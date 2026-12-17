@@ -1959,8 +1959,15 @@ const EventFinance = ({ allowedEvents = EMPTY_ALLOWED_EVENTS, isEventManagementM
                                 <span className="font-black text-white">{fmtR(financialSummary.entryFeeBalance)}</span>
                             </div>
                             <div className="flex items-center justify-between gap-4 text-sm">
-                                <span className="text-red-400">Platform fees @ {formatEventFee(financialSummary.commissionBps)} of entry fees received by 4M</span>
-                                <span className="font-bold text-red-400">−{fmtR(financialSummary.commission)}</span>
+                                <span className="text-red-400">4M fee on entry sales ({formatEventFee(financialSummary.commissionBps)})</span>
+                                <span className="font-bold text-red-400">−{fmtR(financialSummary.entryCommission)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 text-sm text-red-400">
+                                <span>4M fee on refunds ({formatEventFee(financialSummary.refundFeeBps)} of {fmtR(financialSummary.refundFeeBase)})</span>
+                                <span className="font-bold">−{fmtR(financialSummary.refundCommission)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-4 text-sm font-bold text-red-400">
+                                <span>Total 4M fees</span><span>−{fmtR(financialSummary.commission)}</span>
                             </div>
                             <div className="flex items-center justify-between gap-4 text-sm"><span className="text-gray-300">Organiser entitlement</span><span className="text-white font-bold">{fmtR(financialSummary.organiserEntitlement)}</span></div>
                             <div className="flex items-center justify-between gap-4 text-sm"><span className="text-gray-400">Less: entry fees retained by organiser</span><span className="text-red-400 font-bold">−{fmtR(financialSummary.organiserRetained)}</span></div>
@@ -1992,7 +1999,7 @@ const EventFinance = ({ allowedEvents = EMPTY_ALLOWED_EVENTS, isEventManagementM
                                 <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">Amount due to organiser</p>
                                 <span className="text-3xl font-black text-padel-green">{fmtR(financialSummary.dueToOrg)}</span>
                                 <p className="text-[9px] text-gray-500 mt-1">
-                                    Net entry income − {formatEventFee(financialSummary.commissionBps)} of 4M collections − organiser receipts
+                                    Net entry income − total 4M fees − organiser receipts
                                     {financialSummary.interimPaid > 0 ? ` − interim paid (${fmtR(financialSummary.interimPaid)})` : ''}
                                     {' · '}licenses stay with 4M
                                 </p>

@@ -428,20 +428,34 @@ function findFinancePayment(payments, reg, refunds = [], registrations = []) {
 
 // src/utils/registrationFinance.js
 var DEFAULT_ORGANISER_FEE_BPS = 500;
+var DEFAULT_REFUND_FEE_BPS = 0;
 var REGISTRATION_FINANCE_BASIS = "current_registrations_v1";
 var money = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 var total = (rows, key) => money(rows.reduce((sum2, row) => sum2 + Number(row[key] || 0), 0));
 function eventFeeBps(event) {
   return event.organiser_fee_bps ?? event.event_organiser_fees?.rate_bps ?? DEFAULT_ORGANISER_FEE_BPS;
 }
-function organiserPayout({ collected4M, interimPaid = 0, refundFundingAdjustment = 0 }, commissionBps) {
-  if (!Number.isInteger(commissionBps) || commissionBps < 0 || commissionBps > 1e4) {
-    throw new Error("Invalid 4M fee percentage.");
-  }
-  const commission = Math.round(Math.round(collected4M * 100) * commissionBps / 1e4) / 100;
+function eventRefundFeeBps(event) {
+  return event.organiser_refund_fee_bps ?? event.event_organiser_fees?.refund_rate_bps ?? DEFAULT_REFUND_FEE_BPS;
+}
+function eventFeeInputs(event, processedRefundRows) {
+  return {
+    commissionBps: eventFeeBps(event),
+    refundFeeBps: eventRefundFeeBps(event),
+    refundFeeBase: total(processedRefundRows.filter((row) => row.receipt.recipient === "4m"), "amount")
+  };
+}
+function feeAmount(base, bps) {
+  if (!Number.isInteger(bps) || bps < 0 || bps > 1e4) throw new Error("Invalid 4M fee percentage.");
+  return Math.round(Math.round(base * 100) * bps / 1e4) / 100;
+}
+function organiserPayout({ collected4M, refundFeeBase = 0, interimPaid = 0, refundFundingAdjustment = 0 }, commissionBps, refundFeeBps = DEFAULT_REFUND_FEE_BPS) {
+  const entryCommission = feeAmount(collected4M, commissionBps);
+  const refundCommission = feeAmount(refundFeeBase, refundFeeBps);
+  const commission = money(entryCommission + refundCommission);
   const dueBeforeInterim = money(collected4M - commission + refundFundingAdjustment);
   const dueToOrg = money(dueBeforeInterim - interimPaid);
-  return { commissionBps, commission, dueBeforeInterim, dueToOrg };
+  return { commissionBps, entryCommission, refundFeeBps, refundFeeBase, refundCommission, commission, dueBeforeInterim, dueToOrg };
 }
 function registrationFinanceAmounts(allocation) {
   const shares = allocation.shares || [];
@@ -457,12 +471,18 @@ function registrationFinanceAmounts(allocation) {
     comped: allocation.comped
   };
 }
-function summarizeRegistrationFinance(rows, { interimPaid = 0, refundFundingAdjustment = 0, commissionBps = DEFAULT_ORGANISER_FEE_BPS } = {}) {
+function summarizeRegistrationFinance(rows, {
+  interimPaid = 0,
+  refundFundingAdjustment = 0,
+  commissionBps = DEFAULT_ORGANISER_FEE_BPS,
+  refundFeeBps,
+  refundFeeBase
+} = {}) {
   const collected4M = total(rows, "paidTo4M");
   const collectedOrganiser = total(rows, "paidDirectToOrganiser");
   const unconfirmedCollected = total(rows, "recipientUnconfirmed");
   const grossEntryFees = money(collected4M + collectedOrganiser + unconfirmedCollected);
-  const payout = organiserPayout({ collected4M, interimPaid, refundFundingAdjustment }, commissionBps);
+  const payout = organiserPayout({ collected4M, refundFeeBase, interimPaid, refundFundingAdjustment }, commissionBps, refundFeeBps);
   return {
     basis: REGISTRATION_FINANCE_BASIS,
     totalAmountBilled: total(rows, "entryAmount"),
@@ -720,7 +740,7 @@ function calculateEventSettlement({ event = {}, registrations = [], divisions = 
   const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), {
     interimPaid,
     refundFundingAdjustment,
-    commissionBps: eventFeeBps(event)
+    ...eventFeeInputs(event, processedRefundRows)
   });
   const activeShares = allocations.flatMap((a) => a.shares || []);
   const currentManual = money2(activeShares.filter((s) => s.receipt.recipient === "4m" && norm2(s.receipt.payment_method) !== "paystack").reduce((n, s) => n + s.amount, 0));
@@ -846,6 +866,10 @@ var SUMMARY_FIELDS = [
   "paidClub",
   "compedEntries",
   "commissionBps",
+  "entryCommission",
+  "refundFeeBps",
+  "refundFeeBase",
+  "refundCommission",
   "commission",
   "interimPaid",
   "organiserRetained",

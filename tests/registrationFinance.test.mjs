@@ -38,7 +38,7 @@ test('each event fee applies once to payments held by 4M across settlements, pay
             for (const reportType of ['full', 'organiser']) {
                 const sheet = build({ reportType, registrations: admin.allocations.map(registrationFinanceAmounts),
                     commissionBps: admin.commissionBps, interimPaid: admin.interimPaid }).getWorksheet('Summary');
-                const cell = metric(sheet, '4M fee');
+                const cell = metric(sheet, '4M fee on entry sales');
                 assert.equal(sheet.getRow(cell.row).getCell(2).value, rate / 10000);
                 assert.equal(cell.value.result ?? 0, fee ? -fee : 0);
                 assert.equal(metric(sheet, 'Amount due to organiser').result, due);
@@ -80,7 +80,7 @@ test('200 current entries reconcile to the supplied R111,720 across payouts, ove
         assert.equal(metric(summary, 'Total entry fees').result, 120000);
         assert.equal(metric(summary, 'Paid direct to organiser').result, 2400);
         assert.equal(metric(summary, 'Paid to 4M').result, 117600);
-        assert.equal(metric(summary, '4M fee').result, -5880);
+        assert.equal(metric(summary, 'Total 4M fees').result, -5880);
         assert.equal(metric(summary, 'Amount due to organiser').result, 111720);
         assert.match(metric(summary, 'Total entry fees').formula, /'Registrations'!M/);
         assert.match(metric(summary, 'Amount due to organiser').formula, /SUM/);
@@ -123,7 +123,7 @@ test('Rockets Cup outstanding entries and complimentary entries are excluded fro
         });
         assert.equal(metric(summary, 'Outstanding entry fees (excluded)').result, 1300);
         const paid = metric(summary, 'Paid to 4M');
-        const fee = metric(summary, '4M fee');
+        const fee = metric(summary, 'Total 4M fees');
         const due = metric(summary, 'Amount due to organiser');
         assert.equal(paid.result, 29900);
         assert.equal(fee.result, -1495);
@@ -161,4 +161,65 @@ test('a refund funded by the other holder adjusts the transfer once', () => {
     assert.equal(reserved.collected4M, 500);
     assert.equal(reserved.refundFundingAdjustment, 100);
     assert.equal(reserved.dueToOrg, 575);
+});
+
+test('the manual reconciliation charges 4% separately on current sales and withdrawn refunds', () => {
+    const event = { id: 479, is_manual: true, entry_fee: 290, end_date: '2025-12-01',
+        organiser_fee_bps: 400, organiser_refund_fee_bps: 400, organiser_interim_payments: [{ id: 'first', amount: 5568 }] };
+    const registrations = Array.from({ length: 50 }, (_, i) => ({
+        ...registration(String(i)), status: i < 34 ? 'registered' : 'withdrawn',
+    }));
+    const payments = registrations.map(row => ({ ...payment(row.id), amount: 290 }));
+    const refunds = payments.slice(35).map(row => ({
+        id: 'refund-' + row.id, payment_id: row.id, event_registration_id: row.id, status: 'processed', amount: 290,
+    }));
+    const source = { registrations, payments, refunds };
+    const admin = adminSettlement({ ...source, event });
+    const legacy = calculateEventSettlement({ ...source, event: { entry_fee: 290,
+        organiser_interim_payments: event.organiser_interim_payments,
+        event_organiser_fees: { rate_bps: 400, refund_rate_bps: 400 } } });
+    const summary = workerSummaries({ ...source, events: [event] })[0].settlement;
+    for (const result of [admin, legacy, summary]) {
+        assert.deepEqual([result.grossEntryFees, result.refundFeeBase, result.entryCommission, result.refundCommission,
+            result.commission, result.dueToOrg], [9860, 4350, 394.40, 174, 568.40, 3723.60]);
+    }
+    assert.equal(admin.dueBeforeInterim, 9291.60);
+    assert.equal(eventPayoutRequestLimit(event, admin, Date.parse('2025-12-03')).maxRequestable, 3723.60);
+    for (const build of [adminWorkbook, buildEventFinanceWorkbook]) {
+        for (const reportType of ['full', 'organiser']) {
+            const sheet = build({ reportType, registrations: admin.allocations.map(registrationFinanceAmounts),
+                commissionBps: admin.commissionBps, refundFeeBps: admin.refundFeeBps, refundFeeBase: admin.refundFeeBase,
+                receiptReport: { receipts: admin.receiptRows, withdrawals: [] }, interimPaid: admin.interimPaid }).getWorksheet('Summary');
+            const sales = metric(sheet, '4M fee on entry sales');
+            const base = metric(sheet, 'Completed entry refunds via 4M');
+            const refundFee = metric(sheet, '4M fee on refunds');
+            const total = metric(sheet, 'Total 4M fees');
+            assert.equal(base.formula, "'4M receipts'!G52");
+            assert.equal(refundFee.formula, `-ROUND(C${base.row}*B${refundFee.row},2)`);
+            assert.equal(total.formula, `SUM(C${sales.row},C${refundFee.row})`);
+            assert.deepEqual([sales.result, base.result, refundFee.result, total.result, metric(sheet, 'Amount due to organiser').result],
+                [-394.40, 4350, -174, -568.40, 3723.60]);
+        }
+    }
+});
+
+test('refund fees count completed 4M entry refunds once and ignore reserves, direct receipts and licences', () => {
+    const event = { id: 479, is_manual: true, entry_fee: 600, organiser_fee_bps: 0, organiser_refund_fee_bps: 275 };
+    const registrations = [registration('4m'), registration('club')];
+    const payments = [payment('4m'), payment('club', 'organiser'), { ...payment('lic'), payment_type: 'temp_license' }];
+    const refunds = [
+        { id: 'paid', payment_id: '4m', amount: 100, status: 'processed', paystack_refund_id: '55' },
+        { id: 'pending', payment_id: '4m', amount: 90, status: 'pending' },
+        { id: 'failed', payment_id: '4m', amount: 70, status: 'failed' },
+        { id: 'direct', payment_id: 'club', amount: 60, status: 'processed' },
+        { id: 'license', payment_id: 'lic', amount: 10, status: 'processed', metadata: { cover_type: 'license' } },
+    ];
+    const verification = { gateway_refunds: [{ reference: 'receipt-4m', refund_id: '55', amount: 100, status: 'processed' }] };
+    for (const settle of [calculateEventSettlement, adminSettlement]) {
+        const result = settle({ event, registrations, payments, refunds, verification });
+        assert.deepEqual([result.entryFeesRefunded, result.refundFeeBase, result.refundReserve, result.entryCommission,
+            result.refundCommission, result.dueToOrg], [160, 100, 90, 0, 2.75, 407.25]);
+    }
+    assert.equal(organiserPayout({ collected4M: 0.10, refundFeeBase: 0.10 }, 500, 500).commission, 0.02);
+    for (const rate of [-1, 10001, 300.5, NaN]) assert.throws(() => organiserPayout({ collected4M: 600 }, 0, rate));
 });

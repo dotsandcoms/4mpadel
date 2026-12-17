@@ -150,4 +150,63 @@ SELECT pg_temp.expect(NOT has_function_privilege('anon','public.set_event_organi
 SELECT pg_temp.expect(NOT has_function_privilege('service_role','private.set_event_organiser_fee(bigint,integer,integer)','EXECUTE'),'no worker fee changes');
 SELECT pg_temp.expect(NOT has_function_privilege('anon','public.event_finance_overview_source(bigint[])','EXECUTE'),'no anonymous summary source');
 SELECT pg_temp.expect(NOT has_function_privilege('service_role','public.event_finance_overview_source(bigint[])','EXECUTE'),'no worker bypass path');
+-- Exercise the upgrade on saved rates and a waived event.
+\ir ../supabase/migrations/20261217101737_event_refund_fees.sql
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.as_user('manager@example.com');
+SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[103])#>'{events,0}' @>
+    '{"organiser_fee_bps":0,"organiser_refund_fee_bps":0}'::jsonb,'waiver survives upgrade with zero refund fee');
+DO $$ DECLARE actor text; BEGIN
+    FOREACH actor IN ARRAY ARRAY['player@example.com','manager@example.com','finance@example.com','inactive@example.com','expired@example.com'] LOOP
+        PERFORM pg_temp.as_user(actor);
+        BEGIN
+            PERFORM public.set_event_organiser_fees(101,500,0,400,400);
+            RAISE EXCEPTION 'Unauthorised refund fee change by %', actor;
+        EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    END LOOP;
+END $$;
+SELECT pg_temp.as_user('super@example.com');
+SELECT pg_temp.expect(public.set_event_organiser_fees(101,500,0,400,400)
+    = '{"rate_bps":400,"refund_rate_bps":400}'::jsonb,'save both rates');
+SELECT pg_temp.expect(public.set_event_organiser_fees(101,400,400,400,225)->>'refund_rate_bps'='225','change only refund fee');
+SELECT pg_temp.expect(public.set_event_organiser_fees(101,400,225,400,225)->>'rate_bps'='400','no-op save');
+DO $$ BEGIN
+    BEGIN
+        PERFORM public.set_event_organiser_fees(101,400,400,100,0);
+        RAISE EXCEPTION 'Stale refund rate accepted';
+    EXCEPTION WHEN serialization_failure THEN NULL; END;
+    BEGIN
+        PERFORM public.set_event_organiser_fees(101,500,225,100,0);
+        RAISE EXCEPTION 'Stale sales rate accepted';
+    EXCEPTION WHEN serialization_failure THEN NULL; END;
+    BEGIN
+        PERFORM public.set_event_organiser_fees(101,400,225,300,10001);
+        RAISE EXCEPTION 'Invalid refund rate accepted';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+    BEGIN
+        PERFORM public.set_event_organiser_fees(101,400,225,-1,0);
+        RAISE EXCEPTION 'Invalid entry rate accepted';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+    BEGIN
+        UPDATE public.event_organiser_fees SET refund_rate_bps = 0;
+        RAISE EXCEPTION 'Direct refund fee update allowed';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT pg_temp.expect(public.set_event_organiser_fee(101,400,300)=300,'legacy sales edit works');
+SELECT pg_temp.as_user('manager@example.com');
+SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[101])#>'{events,0}' @>
+    '{"organiser_fee_bps":300,"organiser_refund_fee_bps":225}'::jsonb,'legacy edit preserves refund rate');
+SELECT pg_temp.as_user('finance@example.com');
+SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[102])#>'{events,0}' @>
+    '{"organiser_fee_bps":500,"organiser_refund_fee_bps":0}'::jsonb,'unconfigured event retains defaults');
+SELECT pg_temp.expect(NOT EXISTS (SELECT FROM public.event_organiser_fees),'other events remain private');
+SELECT pg_temp.as_user('super@example.com');
+SELECT pg_temp.expect(public.set_event_organiser_fees(102,500,0,0,10000)
+    = '{"rate_bps":0,"refund_rate_bps":10000}'::jsonb,'first save accepts independent endpoints');
+RESET ROLE;
+SELECT pg_temp.expect((SELECT count(*) FROM activity)=7,'only successful fee changes logged once');
+SELECT pg_temp.expect(EXISTS(SELECT FROM activity WHERE event_id=101 AND actor='super@example.com'
+    AND details='{"previous_bps":400,"rate_bps":400,"previous_refund_bps":400,"refund_rate_bps":225}'::jsonb),'audit both old and new rates');
+SELECT pg_temp.expect(NOT has_function_privilege('anon','public.set_event_organiser_fees(bigint,integer,integer,integer,integer)','EXECUTE'),'no anonymous edits');
+SELECT pg_temp.expect(NOT has_function_privilege('service_role','private.set_event_organiser_fees(bigint,integer,integer,integer,integer)','EXECUTE'),'no worker edits');
 ROLLBACK;

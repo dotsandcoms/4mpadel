@@ -1,4 +1,5 @@
 import { calculateEventSettlement, eventPayoutRequestLimit, loadEventCashVerification } from '../../utils/eventSettlement.admin.js';
+import { clearOverviewCache } from '../../utils/eventFinanceOverviewCache.js';
 import { fetchAllRows } from '../../utils/fetchAllRows.js';
 import { organisationBanking } from './reviewOrganisationBanking.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
@@ -79,14 +80,18 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
 export const canRemoveRecordedPayout = row => Boolean(row?.id)
   && !row.request_id && !String(row.note || '').startsWith('Manual payout request ');
 
+export function canRecordEventPayout(event) {
+  return [true, false, null].includes(event.is_manual) && Number.isSafeInteger(Number(event.id)) && Number(event.id) > 0
+    && typeof event.event_name === 'string'
+    && (event.organisation_id === null || Boolean(event.organisation_id))
+    && (event.organiser_interim_payments === null || Array.isArray(event.organiser_interim_payments));
+}
+
 export async function saveStatementPayout({ client, session, scopeId, event, action, isCurrent, onAttempt }) {
   const eventId = Number(event.id);
-  // Linked manual events use the organisation payout workspace. Imported
-  // events have no request form and record completed transfers here.
   const imported = event.is_manual === false || event.is_manual === null;
-  if ((!imported && (event.is_manual !== true || event.organisation_id !== null)) || !Number.isSafeInteger(eventId) || eventId < 1
-    || typeof event.event_name !== 'string' || !['record_interim', 'remove_interim'].includes(action.kind)) {
-    throw new Error('Choose an imported event or a manual event without an organisation link.');
+  if (!canRecordEventPayout(event) || !['record_interim', 'remove_interim'].includes(action.kind)) {
+    throw new Error('Choose an event with a verified payout history.');
   }
   const authority = { client, scopeId, expectedUserId: session?.user?.id, isCurrent };
   const verifyActor = () => verifyCalendarPlatformActor(authority);
@@ -167,6 +172,7 @@ async function updateRecordedPayout({ client, session, organisationId, action, s
       : !savedRow;
     if (Number(saved.data.id) !== eventId || !Array.isArray(history) || !matches) throw new Error('The payout change could not be confirmed.');
   }
+  clearOverviewCache();
   if (!signal?.aborted) {
     try {
       await client.rpc('log_event_activity', {

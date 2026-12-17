@@ -1,12 +1,13 @@
 import { useTableSort } from './useTableSort.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, FileSpreadsheet, Search } from 'lucide-react';
+import { ArrowRight, FileSpreadsheet, Search, Trash2 } from 'lucide-react';
 import { checkEventSubaccountPayouts, loadEventIncomeStatement, prepareEventIncomeWorkbook } from './eventIncomeStatementData.js';
-import EventInterimPayoutDialog from './EventInterimPayoutDialog.jsx';
+import EventInterimPayoutDialog, { EventInterimPayoutForm } from './EventInterimPayoutDialog.jsx';
 import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
 import { reviewableEventReceipts } from './eventReceiptRecipient.js';
-import { canRemoveRecordedPayout } from './payoutOperations.js';
-import { buildEventIncomeLines, summarizeEventCheckouts } from './eventIncomeCalculations.js';
+import { canRecordEventPayout, canRemoveRecordedPayout } from './payoutOperations.js';
+import { eventPayoutRequestLimit } from '../../utils/eventSettlement.admin.js';
+import { buildEventIncomeLines, reconcileEventReceipts, summarizeEventCheckouts } from './eventIncomeCalculations.js';
 import { formatEventFee } from '../../utils/registrationFinance.js';
 import EventFeeEditor from './EventFeeEditor.jsx';
 import './EventIncomeStatement.css';
@@ -33,6 +34,81 @@ function ledgerDescription(row) {
             code.replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase()));
     }
     return row.description;
+}
+
+function StatementAmount({ label, amount, detail, className }) {
+    return <div className={className}>
+        <dt>{label}{detail && <small>{detail}</small>}</dt>
+        <dd>{money(amount)}</dd>
+    </div>;
+}
+
+function PayoutBreakdown({ event, settlement, platform }) {
+    const tiers = settlement.billedTierBreakdown;
+    return <dl className="ap-finance-breakdown" aria-label="Payout calculation">
+        <StatementAmount label="Total amount billed" amount={settlement.totalAmountBilled} className="is-subtotal" />
+        {tiers.map(tier => {
+            const label = Number(event.early_bird_fee) === tier.rate && event.early_bird_fee != null ? 'Early bird' : 'Regular';
+            return <StatementAmount key={tier.rate} className="ap-statement-detail"
+                label={`${label} · ${tier.count} × ${money(tier.rate)}`} amount={tier.total} />;
+        })}
+        {settlement.pendingAmount > 0 && <StatementAmount label="Outstanding entry fees (excluded)" amount={settlement.pendingAmount} />}
+        {settlement.compedEntries > 0 && <StatementAmount label={`Complimentary entries · ${settlement.compedEntries}`} amount={0} />}
+        <StatementAmount label="Paid directly to organiser / club" amount={settlement.organiserRetained} />
+        {settlement.unconfirmedCollected > 0 && <StatementAmount label="Collection recipient unconfirmed (excluded)" amount={settlement.unconfirmedCollected} />}
+        <StatementAmount label="Paid to 4M" amount={settlement.collected4M} className="is-subtotal" />
+        <StatementAmount label="Paystack" amount={settlement.paystackCollected} className="ap-statement-detail" />
+        <StatementAmount label="EFT / manual" amount={settlement.collectedManual} className="ap-statement-detail" />
+        <StatementAmount label={`4M fee on entry sales (${formatEventFee(settlement.commissionBps)})`} amount={0 - settlement.entryCommission} />
+        <StatementAmount label={`4M fee on refunds (${formatEventFee(settlement.refundFeeBps)})`} amount={0 - settlement.refundCommission}
+            detail={`Based on ${money(settlement.refundFeeBase)} in completed refunds of 4M receipts.`} />
+        <StatementAmount label="Total 4M fees" amount={0 - settlement.commission} className="is-subtotal" />
+        {settlement.refundFundingAdjustment !== 0 && <StatementAmount label="Refund funding adjustment" amount={settlement.refundFundingAdjustment} />}
+        {settlement.organiserRetained > 0 && <StatementAmount label="Organiser entitlement including direct payments" amount={settlement.organiserEntitlement} />}
+        <StatementAmount label="Total due to organiser before payments" amount={settlement.dueBeforeInterim} className="is-subtotal" />
+        <StatementAmount label="Already paid to organiser" amount={0 - settlement.interimPaid} />
+        <StatementAmount label="Balance due from 4M" amount={settlement.dueToOrg} className="is-total" />
+        {platform && settlement.licenseRevenue4M > 0 && <StatementAmount label="SAPA licence fees retained by 4M (excluded)" amount={settlement.licenseRevenue4M} />}
+    </dl>;
+}
+
+function ReceiptBreakdown({ settlement }) {
+    const { totalSales, otherAdjustment } = reconcileEventReceipts(settlement);
+    return <dl className="ap-finance-breakdown" aria-label="Receipt reconciliation">
+        <StatementAmount label="Entry receipts across all registrations" amount={settlement.cashHistory.grossEntryFees} />
+        <StatementAmount label="Unallocated 4M receipts" amount={0 - settlement.unallocatedCash4M}
+            detail={settlement.unallocatedCredit4M > 0
+                ? `Includes ${money(settlement.unallocatedCredit4M)} in unused credit. Excluded from the fee and payout.`
+                : 'Excluded from the fee and payout.'} />
+        {otherAdjustment !== 0 && <StatementAmount label="Other unallocated receipts" amount={otherAdjustment} />}
+        <StatementAmount label="Refunds pending" amount={0 - settlement.refundReserve} />
+        <StatementAmount label="Total sales before refunds" amount={totalSales} className="is-subtotal" />
+        <StatementAmount label="Completed entry refunds" amount={0 - settlement.entryFeesRefunded} />
+        <StatementAmount label="Final entry sales" amount={settlement.grossEntryFees} className="is-subtotal" />
+        {settlement.subaccountPayouts.length > 0 && <>
+            <StatementAmount label="Paystack subaccount receipts" amount={settlement.subaccountSummary.gross} />
+            <StatementAmount label="Subaccount processing fees" amount={settlement.subaccountSummary.fees} />
+            <StatementAmount label="Allocated subaccount payout" amount={settlement.subaccountSummary.net} />
+            <StatementAmount label="Subaccount refunds" amount={settlement.subaccountSummary.refunded} />
+        </>}
+    </dl>;
+}
+
+function OrganiserPayments({ settlement, onRemove, disabled }) {
+    return <div className="ap-organiser-payments">
+        <h3>Payments to organiser <span>{money(settlement.interimPaid)}</span></h3>
+        {settlement.payoutRows.length > 0 ? <dl className="ap-finance-breakdown" aria-label="Payments to organiser">
+            {settlement.payoutRows.map((payout, index) => <div key={payout.id || payout.request_id || index}>
+                <dt>Payment {index + 1} · {date(payout.paid_at)}
+                    {onRemove && canRemoveRecordedPayout(payout) && <button type="button" className="ap-icon-button" disabled={disabled}
+                        aria-label={`Remove payment ${index + 1} of ${money(payout.amount)} on ${date(payout.paid_at)}`}
+                        title="Remove recorded payment" onClick={() => onRemove(payout)}><Trash2 size={15} aria-hidden="true" /></button>}
+                    {payout.note && <small>{payout.note}</small>}
+                </dt>
+                <dd>{money(payout.amount)}</dd>
+            </div>)}
+        </dl> : <p>No payments recorded yet.</p>}
+    </div>;
 }
 
 function SubaccountPayoutCheck({ client, session, scopeId, eventId }) {
@@ -127,8 +203,8 @@ export default function EventIncomeStatement({
     const statement = useMemo(() => data ? buildEventIncomeLines({ ...data, reportStats: data.settlement }) : [], [data]);
     const checkouts = useMemo(() => data ? summarizeEventCheckouts(data.payments.filter(payment => payment.is_test !== true)) : null, [data]);
     const canManageFinance = Boolean(data?.platform && canManagePayments && scopeId === 'all');
-    const canRecordInterim = canManageFinance && data.event.is_manual === true && data.event.organisation_id === null
-        && (data.event.organiser_interim_payments === null || Array.isArray(data.event.organiser_interim_payments));
+    const canRecordInterim = canManageFinance && canRecordEventPayout(data.event);
+    const reviewRemoval = payout => setPayoutReview({ key, client, payout });
     const reviewableReceipts = useMemo(() => canManageFinance ? reviewableEventReceipts(data) : new Map(), [canManageFinance, data]);
     const selectable = data?.platform ? onRegistration : undefined;
     const searchable = statement.filter(row => data?.platform || (row.type !== 'license' && row.category !== 'License refund'));
@@ -143,6 +219,7 @@ export default function EventIncomeStatement({
         <p>{current.error}</p>{openPayouts}<button type="button" className="ap-secondary" onClick={() => setRevision(value => value + 1)}>Retry finance records</button></section>;
 
     const { settlement } = data;
+    const payoutRules = eventPayoutRequestLimit(data.event, settlement);
     const issueRows = [...new Set([...settlement.issues, ...settlement.cashHistory.issues])];
     const cards = [
         ['Total billed', settlement.totalAmountBilled], ['Current entry fees collected', settlement.grossEntryFees],
@@ -175,36 +252,21 @@ export default function EventIncomeStatement({
                         event={data.event} settlement={settlement} disabled={exporting}
                         onRefresh={() => { setFeedback(null); setMenuOpen(false); setRevision(value => value + 1); }} />}
                 </div>
-                <dl className="ap-finance-breakdown" aria-label="Payout calculation">
-                    <div><dt>Paid to 4M</dt><dd>{money(settlement.collected4M)}</dd></div>
-                    <div><dt>4M fee ({formatEventFee(settlement.commissionBps)} of payments to 4M)</dt><dd>{money(0 - settlement.commission)}</dd></div>
-                    {settlement.refundFundingAdjustment !== 0 && <div><dt>Refund funding adjustment</dt><dd>{money(settlement.refundFundingAdjustment)}</dd></div>}
-                    {settlement.interimPaid > 0 && <div><dt>Already paid to organiser</dt><dd>{money(-settlement.interimPaid)}</dd></div>}
-                    <div className="is-total"><dt>Balance due from 4M</dt><dd>{money(settlement.dueToOrg)}</dd></div>
-                </dl>
-                {(openPayouts || canRecordInterim) && <div className="ap-settlement-actions">
+                <PayoutBreakdown event={data.event} settlement={settlement} platform={data.platform} />
+                {openPayouts && <div className="ap-settlement-actions">
+                    {!data.hold && <p>{payoutRules.blockedReason || payoutRules.helperText}</p>}
                     {openPayouts}
-                    {canRecordInterim && data.hold && <p role="status">{data.hold}</p>}
-                    {canRecordInterim && !data.hold && <button type="button" className="ap-secondary" onClick={() => setPayoutReview({ key, client })}>Record interim payment</button>}
                 </div>}
             </section>
             <section className="ap-section ap-settlement">
                 <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
-                <dl className="ap-finance-breakdown">
-                    <div><dt>Entry receipts across all registrations</dt><dd>{money(settlement.cashHistory.grossEntryFees)}</dd></div>
-                    {settlement.subaccountPayouts?.length > 0 && <>
-                        <div><dt>Paystack subaccount receipts</dt><dd>{money(settlement.subaccountSummary.gross)}</dd></div>
-                        <div><dt>Subaccount processing fees</dt><dd>{money(settlement.subaccountSummary.fees)}</dd></div>
-                        <div><dt>Allocated subaccount payout</dt><dd>{money(settlement.subaccountSummary.net)}</dd></div>
-                    </>}
-                    {settlement.compedEntries > 0 && <div><dt>Complimentary entries</dt><dd>{settlement.compedEntries}</dd></div>}
-                    <div><dt>Refunds pending</dt><dd>{money(settlement.refundReserve)}</dd></div>
-                    <div><dt>Collection recipient unconfirmed</dt><dd>{money(settlement.unconfirmedCollected)}</dd></div>
-                    <div><dt>4M cash excluded from current entry allocations</dt><dd>{money(settlement.unallocatedCash4M)}</dd></div>
-                    <div><dt>Unused credit held by 4M</dt><dd>{money(settlement.unallocatedCredit4M)}</dd></div>
-                </dl>
-                {settlement.subaccountPayouts?.length > 0 && <SubaccountPayoutCheck key={key}
+                <ReceiptBreakdown settlement={settlement} />
+                {settlement.subaccountPayouts.length > 0 && <SubaccountPayoutCheck key={key}
                     client={client} session={session} scopeId={scopeId} eventId={eventId} />}
+                <OrganiserPayments settlement={settlement} disabled={exporting} onRemove={canRecordInterim ? reviewRemoval : undefined} />
+                {canRecordInterim && data.hold && <div className="ap-settlement-actions"><p role="status">{data.hold}</p></div>}
+                {canRecordInterim && !data.hold && <EventInterimPayoutForm key={key} disabled={exporting}
+                    onReview={draft => setPayoutReview({ key, client, draft })} />}
             </section>
         </div>
         {(checkouts.activeCheckoutCount > 0 || checkouts.abandonedCheckoutCount > 0) && <section className="ap-section ap-settlement" aria-label="Checkout activity">
@@ -251,7 +313,7 @@ export default function EventIncomeStatement({
                             <td className="el-method">{row.method || '—'}
                                 {receipt && <button type="button" onClick={() => setReceiptReview({ key, client, receipt })}
                                     aria-label={`Correct recipient for ${row.reference}`}>Correct recipient</button>}
-                                {canRemoveRecordedPayout(payout) && <button type="button" onClick={() => setPayoutReview({ key, client, payout })}
+                                {canRemoveRecordedPayout(payout) && <button type="button" disabled={exporting} onClick={() => reviewRemoval(payout)}
                                     aria-label={`Remove recorded payment of ${money(payout.amount)} on ${date(row.date)}`}>Remove recorded payment</button>}
                             </td>
                             <td className="el-status"><span className={`ap-status ap-status--${tone}`}>{row.status?.replaceAll('_', ' ') || '—'}</span></td>
@@ -272,8 +334,10 @@ export default function EventIncomeStatement({
                 if (refresh) setRevision(value => value + 1);
             }} />}
         {canRecordInterim && payoutReview?.key === key && payoutReview.client === client && <EventInterimPayoutDialog client={client} session={session}
-            scopeId={scopeId} event={data.event} payout={payoutReview.payout} onClose={({ refresh }) => {
+            scopeId={scopeId} event={data.event} balance={settlement.dueToOrg} payout={payoutReview.payout} draft={payoutReview.draft}
+            onClose={({ refresh, saved }) => {
                 setPayoutReview(null);
+                if (saved) setFeedback({ message: payoutReview.payout ? 'Organiser payment removed.' : 'Organiser payment recorded.' });
                 if (refresh) setRevision(value => value + 1);
             }} />}
     </div>;

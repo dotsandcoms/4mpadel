@@ -1,4 +1,4 @@
-import { formatEventFee } from './registrationFinance.js';
+import { eventFeeLedgerRows } from './registrationFinance.js';
 import { isLicensePaymentRow, isLicenseRefund, normalizePaymentMetadata } from './paymentRegistrationMatch.js';
 
 // Shared by the screen and export so a freshly verified report never uses stale React state.
@@ -17,7 +17,7 @@ export function buildEventIncomeStatementRows({ settlement, payments = [], refun
     if (settlement.confirmation) rows.push({ id: 'settlement-confirmation', date: settlement.confirmation.confirmed_at, category: 'Confirmed settlement', bucket: 'Settlement adjustment', type: 'other', description: 'Super-admin confirmed settlement adjustment', player: '—', amount: settlement.confirmationAdjustment, status: 'confirmed', method: 'Reconciliation', note: 'Confirmed settlement basis; original payment records retained.' });
     for (const p of payments.filter(isLicensePaymentRow)) rows.push({ id: `lic-${p.id}`, date: p.created_at, category: 'License payment', bucket: '4M retained', type: 'license', description: 'SAPA licence payment', amount: Number(p.amount || 0), status: p.status, method: p.payment_method, reference: p.reference });
     for (const rf of refunds.filter(r => isLicenseRefund(r, payments.find(p => p.id === r.payment_id)))) rows.push({ id: `lic-refund-${rf.id}`, date: rf.processed_at || rf.created_at, category: 'License refund', bucket: '4M retained', type: 'refund', description: 'SAPA licence refund', amount: -Number(rf.amount || 0), status: rf.status, reference: rf.paystack_refund_id });
-    rows.push({ id: 'platform-fee', category: 'Platform / commission fee', bucket: '4M retained', type: 'fee', description: `Platform fee (${formatEventFee(settlement.commissionBps)} of entry fees received by 4M)`, amount: -settlement.commission, status: 'processed', note: 'Charged on current-entry funds allocated to 4M. Direct organiser payments and unpaid entries earn no commission.' });
+    rows.push(...eventFeeLedgerRows(settlement));
     for (const p of interimPayments) rows.push({ id: `interim-${p.id}`, date: p.paid_at, category: 'Interim payout', bucket: 'Organiser payout', type: 'interim', description: 'Interim payment to organiser', amount: -Number(p.amount || 0), status: 'processed', note: p.note || '' });
     return rows.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
 }

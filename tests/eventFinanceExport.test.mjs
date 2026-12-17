@@ -20,7 +20,11 @@ test('organiser XLSX separates current entries, withdrawals and canonical receip
     const summary = wb.getWorksheet('Summary');
     assert.equal(summary.getRow(summary.rowCount).getCell(1).value, 'Amount due to organiser');
     assert.equal(summary.getRow(summary.rowCount).getCell(3).result, 570);
-    assert.equal(summary.rowCount, 10);
+    assert.equal(summary.rowCount, 13);
+    assert.equal(summary.getCell('C10').formula, "'4M receipts'!G3");
+    assert.equal(summary.getCell('C10').result, 200);
+    assert.equal(summary.getCell('B11').value, 0);
+    assert.equal(summary.getCell('C12').result, -30);
     const withdrawals = wb.getWorksheet('Withdrawals');
     assert.equal(withdrawals.getCell('F2').value, 'partner@example.com');
     assert.deepEqual(withdrawals.getCell('L2').value, { formula: 'I2-J2-K2', result: 300 });
