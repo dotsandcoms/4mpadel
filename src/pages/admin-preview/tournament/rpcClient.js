@@ -25,7 +25,7 @@ const fixedPairRehearsalRpc = {
     tm_host_schedule: 'tm_host_fixed_court_schedule',
 };
 const HOST_ACTIONS = new Set(['confirm', 'save_draw', 'publish_draw', 'qualify', ...HOST_ROTATION_RESULTS, ...HOST_ROTATION_SCHEDULE, ...HOST_EVENT_SCHEDULE]);
-const scheduleSettings = new Set(['centreCourt', 'duration', 'rest', 'finalsTime', 'divisionDays', 'divisionRoles', 'divisionDurations', 'divisionFinalTimes']);
+const scheduleSettings = new Set(['centreCourt', 'duration', 'stageDurations', 'backToBackGroups', 'groupCourts', 'rest', 'finalsTime', 'divisionDays', 'divisionRoles', 'divisionDurations', 'divisionFinalTimes']);
 const missingRpc = error => ['PGRST202', '42883'].includes(error?.code);
 const isRotation = format => ['americano', 'team_americano'].includes(format);
 const CONTEXT_CHANGED = 'Tournament context changed. No further changes were sent.';

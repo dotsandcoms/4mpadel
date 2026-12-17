@@ -313,3 +313,16 @@
 .ap-tournament .tm-bracket-connector { background-color: var(--tm-field-border); }
 .ap-tournament .tm-bracket-placement-heading { color: #755300; }
 .ap-tournament .tm-bracket-placement { background-color: #faf5e8; }
+
+.ap-tournament .tm-court-day{display:grid;grid-template-columns:1.4fr repeat(3,minmax(0,1fr));align-items:center;gap:14px;padding-block:12px;border-block-start:1px solid var(--tm-border)}
+.ap-tournament .tm-court-day .tm-check{cursor:pointer}
+.ap-tournament .tm-court-day input[type=checkbox]{width:20px;height:20px;flex-shrink:0}
+.ap-tournament .tm-court-day small{display:block;margin-top:4px}
+.ap-tournament .tm-field-row.tm-stage-times{grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+@media(max-width:850px){
+    .ap-tournament .tm-court-day{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .ap-tournament .tm-court-day .tm-check{grid-column:1/-1}
+}
+@media(max-width:520px){
+    .ap-tournament .tm-court-day{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

@@ -69,6 +69,9 @@ export function DrawPublication({ draw, division, publication, busy, act }) {
     // The hook locks the controls and presents any failed or uncertain save.
     return save().catch(() => {});
   };
+  if (!published && publication.result.scheduleRequired && !publication.result.scheduleReady) {
+    return <p className="draw-release-note" role="status">Save a current private court schedule before publishing this draw.</p>;
+  }
   return <fieldset className="draw-release" aria-label={division + ' draw publication'}>
     <Switch label="Publish draw" checked={publish} disabled={locked || published}
       description={published ? 'Published. Players can view this division’s draw in 4M.'
@@ -80,7 +83,7 @@ export function DrawPublication({ draw, division, publication, busy, act }) {
     {!publication.result.available ? <p>Make this tournament public and confirm its approval before publishing.</p>
       : !draw.matches ? <p>Save the matchups before publishing.</p>
       : !published && publish && <>
-        {!act && <details>
+        {draw.pairings?.length > 0 && <details>
           <summary>Review matchups ({draw.matches})</summary>
           <ol>{draw.pairings.map((pair, i) => <li key={i}>{pair.round} · {pair.one || (pair.bye ? 'Bye' : 'To be confirmed')} vs {pair.two || (pair.bye ? 'Bye' : 'To be confirmed')}</li>)}</ol>
         </details>}

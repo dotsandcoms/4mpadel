@@ -12,6 +12,11 @@ const PRIVATE_SCHEDULE_ACTIONS = {
     'review-rotation-courts': 'review the private rotation court plan',
 };
 
+export function needsFreshDraw(draw, confirmation) {
+    const revision = draw?.scoring_rules?.preparation_revision;
+    return draw?.status === 'draft' && revision != null && Number(revision) !== Number(confirmation?.revision);
+}
+
 export function tournamentWorkflow({ divisions = [], draws = [], matches = [], confirmations = [], schedule = null, finalisations = [], privateSchedulePlanning, privateScheduleBlockers, tournamentFinish }) {
     const rows = activeDivisions(divisions).map(division => {
         const own = draws.filter(d => d.division_id === division.id && d.status !== 'archived');
@@ -22,7 +27,8 @@ export function tournamentWorkflow({ divisions = [], draws = [], matches = [], c
         const complete = games.length > 0 && own.every(d => d.format !== 'group_knockout' || games.some(m => m.draw_id === d.id && m.stage === 'knockout')) && games.every(m => RESOLVED.includes(m.status));
         const finalised = finalisations.some(f => f.division_id === division.id && f.valid !== false);
         const rotationNeedsCompletion = main?.format === 'americano' && main.status !== 'completed';
-        return { division, main, games, published, complete, finalised, confirmation, rotationNeedsCompletion,
+        const staleDraft = needsFreshDraw(main, confirmation);
+        return { division, main, games, published, complete, finalised, confirmation, rotationNeedsCompletion, staleDraft,
             players: Boolean(confirmation?.players_confirmed_at && confirmation?.players_valid !== false),
             seeds: Boolean(confirmation?.seeds_confirmed_at && confirmation?.seeds_valid !== false),
             format: Boolean(confirmation?.format_confirmed_at),
@@ -33,9 +39,15 @@ export function tournamentWorkflow({ divisions = [], draws = [], matches = [], c
     const ready = rows.length > 0 && blockers.length === 0;
     const privatePlanning = privateSchedulePlanning === true && Array.isArray(privateScheduleBlockers);
     const planningBlockers = privatePlanning ? privateScheduleBlockers.map(({ divisionId, reason }) => {
-        const name = rows.find(row => String(row.division.id) === String(divisionId))?.division.name || 'Division';
+        const row = rows.find(row => String(row.division.id) === String(divisionId));
+        const name = row?.division.name || 'Division';
+        if (row?.staleDraft) return { divisionId, workspace: 'draws', message: name + ' changed after the draw was saved. Regenerate the preview and save the draft.' };
         return { divisionId, workspace: 'draws', message: `${name}: ${PRIVATE_SCHEDULE_ACTIONS[reason] || 'review the saved draw'}` };
-    }) : blockers;
+    }) : blockers.map(blocker => {
+        const row = rows.find(item => item.division.id === blocker.divisionId);
+        if (row.staleDraft) return { ...blocker, message: row.division.name + ' changed after the draw was saved. Regenerate the preview, review the pairings and save the draft.' };
+        return blocker;
+    });
     const canPlanSchedule = rows.length > 0 && (ready || (privatePlanning && !planningBlockers.length));
     const live = matches.some(m => m.status === 'in_progress' || (m.entry_one_id && m.entry_two_id && ['completed', 'walkover', 'retired'].includes(m.status)));
     const finished = typeof tournamentFinish?.finishedAt === 'string' && Number.isFinite(Date.parse(tournamentFinish.finishedAt));
@@ -47,7 +59,8 @@ export function tournamentWorkflow({ divisions = [], draws = [], matches = [], c
     else if (finalised) phase = finishAvailable ? 'Review finish' : 'Results';
     else if (canFinalise) phase = finishAvailable ? 'Finalise divisions' : 'Results';
     const next = canPlanSchedule && !schedule ? { workspace: 'schedule', message: 'Plan the tournament schedule' }
-        : blockers[0] || (ready && schedule?.status !== 'published' ? { workspace: 'schedule', message: 'Review and publish the tournament schedule' } : { workspace: 'results', message: 'Open tournament live & results' });
+        : canPlanSchedule && !ready ? { workspace: 'schedule', message: 'Review the private schedule and draws' }
+        : planningBlockers[0] || (ready && schedule?.status !== 'published' ? { workspace: 'schedule', message: 'Review and publish the tournament schedule' } : { workspace: 'results', message: 'Open tournament live & results' });
     return { rows, blockers, planningBlockers, ready, privatePlanning, canPlanSchedule, phase, next };
 }
 

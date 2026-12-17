@@ -278,8 +278,8 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                         canAwardPoints={Boolean(rankingAccess)} host={Boolean(hostEvent)} tabs={tabs} />}
                     {workspace === 'details' && canBuildEvents && onEditEvent && <button className="tm-button" disabled={busy || needsRefresh} onClick={() => onEditEvent(data.event)}>Edit event, entry fees & ranking settings</button>}
                     {workspace === 'details' && (hostEvent
-                        ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} onSchedule={() => go('schedule')} />
-                        : <Details key={data.settingsRevision} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
+                        ? <CourtAvailability key={`${data.settingsRevision}:${data.sourceFingerprint}`} data={data} client={client} act={act} busy={busy || needsRefresh} go={go} />
+                        : <Details key={data.settingsRevision} go={go} data={data} client={client} act={act} busy={busy || needsRefresh} />)}
                     {['players', 'divisions', 'draws'].includes(workspace) && <Preparation key={`${workspace}:${selectedDivision || ''}`} workspace={workspace} selectedDivision={selectedDivision} data={data} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} go={go} hostEvent={hostEvent} />}
                     {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={canMessage ? () => go('messaging') : undefined} />}
                     {workspace === 'messaging' && renderEventMessages(data.event)}
@@ -321,13 +321,20 @@ function organiserNextAction(data, workflow, available, returnHref) {
     };
     if (available.has('details') && !data.playDays?.some(day => day.is_active && !day.is_removed && Number(day.courts_count) > 0)) return {
         phase: 'Setup', workspace: 'details', action: 'Set court availability', title: 'Set playing days and courts',
-        message: 'Save the dates, hours and courts available for the tournament.',
+        message: data.playDays?.length
+            ? 'Your hours are saved. Select “Use this day” for a playing date and save availability.'
+            : 'Save the dates, hours and courts available for the tournament.',
     };
     if (schedule && workflow.canPlanSchedule && !data.schedule) return {
         phase: 'Schedule', workspace: 'schedule', action: 'Open schedule', title: 'Plan the court schedule',
         message: 'Generate a private schedule and review the court and time assignments.',
     };
+    if (schedule && workflow.privatePlanning && workflow.canPlanSchedule && !workflow.ready && data.schedule) return {
+        phase: 'Schedule', workspace: 'schedule', action: 'Review schedule', title: 'Review the private schedule',
+        message: 'Check court bookings. When ready, publish the draws and choose player alerts from Schedule.',
+    };
     for (const row of workflow.rows.filter(row => !row.published)) {
+        if (workflow.privatePlanning && !workflow.planningBlockers.some(item => item.divisionId === row.division.id)) continue;
         const rotation = row.main?.format === 'americano' || ['americano', 'team_americano'].includes(row.confirmation?.configuration?.format);
         if (available.has('players') && !row.players) {
             const hasEntries = data.registrations?.some(entry => entry.division_id === row.division.id && entry.status !== 'withdrawn');
@@ -340,7 +347,8 @@ function organiserNextAction(data, workflow, available, returnHref) {
         }
         if (available.has('draws')) {
             return divisionAction(row, 'draws', row.main ? 'Review the draw' : 'Create the draw', 'Open draws',
-                row.main ? 'Review and publish the saved draw.' : 'Generate and review a draft draw.');
+                row.main && workflow.privatePlanning ? 'Regenerate the preview and save the updated draw.'
+                    : row.main ? 'Review and publish the saved draw.' : 'Generate, review and save a draft draw.');
         }
     }
     if (schedule && workflow.ready && data.schedule?.status !== 'published' && data.event.is_visible !== true) return {
@@ -415,10 +423,10 @@ function RankingSetupNotice({ event, rows, onEdit, disabled }) {
 }
 
 function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
-    const progress = ['Players', 'Format', 'Seeds', 'Draw', 'Results'];
+    const progress = ['Players', 'Format', 'Seeds', 'Draw saved', 'Published', 'Results'];
     const table = useTableSort([
       ['Division', row => row.division.name], ['Entries', row => canPrepare ? entryCount(row) : null],
-      ...progress.map((label, index) => [label, ['players', 'format', 'seeds', 'published', 'finalised'][index]]), ['Open division'],
+      ...progress.map((label, index) => [label, ['players', 'format', 'seeds', 'main', 'published', 'finalised'][index]]), ['Open division'],
     ]);
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const published = workflow.rows.filter(r => r.published).length;
@@ -439,7 +447,8 @@ function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
         return step && { ...step, divisionId, message: `${step.action} · ${row.division.name}` };
     };
     const resultsStep = { workspace: 'results', action: 'Open results', message: 'Enter scores and review standings' };
-    let next = workflow.rows.filter(row => !row.published).map(nextForDivision).find(Boolean);
+    let next = workflow.rows.filter(row => !row.published && (!workflow.privatePlanning ||
+        workflow.planningBlockers.some(item => item.divisionId === row.division.id))).map(nextForDivision).find(Boolean);
     if (workflow.phase === 'Finalise divisions' && data.capabilities.includes('corrections')) {
         next = { ...resultsStep, action: 'Finalise divisions', message: 'Review and finalise the saved division results' };
     } else if (workflow.phase === 'Review finish') {
@@ -448,8 +457,12 @@ function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
         next = { ...resultsStep, message: canAwardPoints ? 'Review final results and ranking points' : 'Review final results' };
     } else if (!workflow.rows.length && available.has('details')) {
         next = { workspace: 'details', message: 'Add the first division', action: 'Set up event' };
+    } else if (!data.playDays?.some(day => day.is_active) && available.has('details')) {
+        next = { workspace: 'details', message: 'Select playing dates and confirm opening hours and courts', action: 'Set court availability' };
     } else if (workflow.canPlanSchedule && !data.schedule && available.has('schedule')) {
         next = { workspace: 'schedule', action: 'Plan courts', message: 'Generate a private tournament schedule' };
+    } else if (workflow.canPlanSchedule && !workflow.ready && available.has('schedule')) {
+        next = { workspace: 'schedule', action: 'Review schedule', message: 'Check the private timetable and review the draws before publishing' };
     } else if (workflow.ready && data.schedule?.status !== 'published' && available.has('schedule')) {
         next = { workspace: 'schedule', action: 'Open schedule', message: 'Review and publish the tournament schedule' };
     } else if (!next && available.has('results')) {
@@ -461,38 +474,56 @@ function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
             <button className="tm-button primary" onClick={() => go(next.workspace, next.divisionId ?? null)}>{next.action} <ArrowRight size={15} /></button>
         </section>}
         <div className="tm-stats">{[['Divisions', workflow.rows.length], ['Registered entries', canPrepare || data.capabilities.includes('finance') ? registrationRows.length : '—'], ['Draws published', published + ' / ' + workflow.rows.length], ['Matches resolved', workflow.rows.reduce((n, r) => n + r.resolved, 0)]].map(([label, value]) => <div key={label} className="tm-stat"><span>{label}</span><strong>{value}</strong></div>)}</div>
-        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.order(workflow.rows).map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? entryCount(row) : '—'}</td>{[row.players, row.format, row.seeds, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(divisionWorkspace, row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
+        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.order(workflow.rows).map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? entryCount(row) : '—'}</td>{[row.players, row.format, row.seeds, row.main && !row.staleDraft, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(divisionWorkspace, row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
 
         {!host && <Activity data={data} compact />}
     </div>;
 }
-function Details({ data, client, act, busy }) {
+function Details({ data, client, act, busy, go }) {
     const [divisionName, setDivisionName] = useState('');
     return <div className="tm-stack">
         <section className="tm-panel tm-stack"><h2>Divisions</h2>{data.divisions.map(d => <div className="tm-list-item" key={d.id}><strong>{d.name}</strong><span className="tm-status">{d.is_active === false ? 'Inactive' : 'Active'}</span></div>)}<form className="tm-field-row" onSubmit={async e => { e.preventDefault(); if (await act(() => client.saveDivision(data, null, divisionName, true), 'Division added')) setDivisionName(''); }}><label className="tm-field">New division<input className="tm-input" required value={divisionName} onChange={e => setDivisionName(e.target.value)} placeholder="e.g. Mixed Open" /></label><button className="tm-button" type="submit" disabled={busy}>Add division</button></form></section>
-        <CourtAvailability data={data} client={client} act={act} busy={busy} />
+        <CourtAvailability data={data} client={client} act={act} busy={busy} go={go} />
     </div>;
 }
 
-function CourtAvailability({ data, client, act, busy, onSchedule }) {
+function CourtAvailability({ data, client, act, busy, go }) {
     const dateErrorId = useId();
     const startingDays = data.playDays.length ? data.playDays : buildEventPlayDays(data.event);
     const [settings, setSettings] = useState(data.settings);
     const [days, setDays] = useState(startingDays);
     const [additionalDate, setAdditionalDate] = useState('');
     const [dateError, setDateError] = useState('');
+    const active = days.filter(day => day.is_active);
     const existingDates = new Set(startingDays.map(day => day.play_date));
-    const hasNewDates = days.some(day => !existingDates.has(day.play_date));
+    const savedByDate = new Map(data.playDays.map(day => [day.play_date, day]));
+    const changedDays = days.filter(day => {
+        const original = savedByDate.get(day.play_date);
+        return !original || original.start_time?.slice(0, 5) !== day.start_time?.slice(0, 5)
+            || original.end_time?.slice(0, 5) !== day.end_time?.slice(0, 5)
+            || original.courts_count !== day.courts_count || original.is_active !== day.is_active;
+    });
+    const changed = changedDays.length > 0 || settings.centreCourt !== data.settings.centreCourt;
+    const maxCourts = Math.max(1, ...active.map(d => Number.isInteger(d.courts_count) && d.courts_count <= 9999 ? d.courts_count : 0));
+    const problems = [];
+    if (!active.length) problems.push(days.length
+        ? 'Select “Use this day” for at least one date. Hours on inactive days are excluded from the schedule.'
+        : 'Add a playing date to make courts available.');
+    for (const day of days) {
+        if (!day.is_active && !changedDays.includes(day)) continue;
+        if (!day.start_time || !day.end_time) problems.push(day.play_date + ' needs opening and closing times.');
+        else if (day.start_time.slice(0, 5) >= day.end_time.slice(0, 5)) problems.push(day.play_date + ' must close after it opens.');
+        if (!Number.isInteger(day.courts_count) || day.courts_count < 1 || day.courts_count > 9999) {
+            problems.push(day.play_date + ' needs a whole number of courts between 1 and 9,999.');
+        }
+    }
+    if (active.length && Number(settings.centreCourt?.split(' ')[1]) > maxCourts) problems.push('Choose a centre court available on a playing day.');
+    const workflow = tournamentWorkflow(data);
+    const blocker = workflow.planningBlockers[0];
     const save = () => {
-        const savedByDate = new Map(data.playDays.map(day => [day.play_date, day]));
-        // Only sent dates adopt the workspace's default match duration and rest.
-        const changedDays = data.hostSchedule ? days.filter(day => {
-            const original = savedByDate.get(day.play_date);
-            return !original || original.start_time.slice(0, 5) !== day.start_time.slice(0, 5)
-                || original.end_time.slice(0, 5) !== day.end_time.slice(0, 5)
-                || original.courts_count !== day.courts_count || original.is_active !== day.is_active;
-        }) : days;
-        return act(() => client.saveSettings(data, settings, changedDays), 'Playing days and court availability saved');
+        if (!changed || problems.length) return;
+        // Only changed organiser dates adopt the workspace's default duration and rest.
+        return act(() => client.saveSettings(data, settings, data.hostSchedule ? changedDays : days), 'Playing days and court availability saved');
     };
     const addDay = submitEvent => {
         submitEvent.preventDefault();
@@ -504,7 +535,7 @@ function CourtAvailability({ data, client, act, busy, onSchedule }) {
             setDateError(issue.message);
         }
     };
-    return <section className="tm-panel tm-stack"><div><h2>Playing days & courts</h2><p className="muted">Set the available courts once. Scheduling uses these hours for every division.</p></div>
+    return <section className="tm-panel tm-stack"><div><h2>Playing days & courts</h2><p className="muted">Select the dates to include. All divisions share these courts and times in SAST.</p></div>
         {data.hostSchedule && <form onSubmit={addDay} className="tm-field-row">
             <label className="tm-field">Additional play date<input className="tm-input" type="date" required value={additionalDate}
                 aria-invalid={Boolean(dateError)} aria-describedby={dateError ? dateErrorId : undefined}
@@ -512,23 +543,44 @@ function CourtAvailability({ data, client, act, busy, onSchedule }) {
             <button type="submit" className="tm-button" disabled={busy || !additionalDate}>Add play day</button>
             {dateError && <p className="tm-notice" role="alert" id={dateErrorId}>{dateError}</p>}
         </form>}
-        {days.map((day, index) => <div className="tm-field-row" key={day.play_date}>
-            <label className="tm-field">Playing date<span className="tm-input tm-date-display">{new Date(day.play_date + 'T12:00:00').toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</span></label>
-            {['start_time', 'end_time', 'courts_count'].map(key => <label className="tm-field" key={key}>{({ start_time: 'Opens', end_time: 'Closes', courts_count: 'Courts' })[key]}<input className="tm-input" type={key === 'courts_count' ? 'number' : 'time'} min={key === 'courts_count' ? 1 : undefined} value={String(day[key]).slice(0, key === 'courts_count' ? 4 : 5)} onChange={e => setDays(old => old.map((d, i) => i === index ? { ...d, [key]: key === 'courts_count' ? Number(e.target.value) : e.target.value } : d))} /></label>)}
-            <label className="tm-check"><input type="checkbox" checked={day.is_active} onChange={e => setDays(old => old.map((d, i) => i === index ? { ...d, is_active: e.target.checked } : d))} />Use this day</label>
+        {days.map((day, index) => <div className="tm-court-day" key={day.play_date}>
+            <label className="tm-check">
+                <input type="checkbox" checked={day.is_active} disabled={busy} onChange={e => setDays(old => old.map((d, i) => i === index ? { ...d, is_active: e.target.checked } : d))} />
+                <span><strong>{new Date(day.play_date + 'T12:00:00').toLocaleDateString('en-ZA', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}</strong>
+                    <small>Use this day · {day.is_active ? 'Included' : 'Excluded'}</small></span>
+            </label>
+            {['start_time', 'end_time', 'courts_count'].map(key => <label className="tm-field" key={key}>
+                {({ start_time: 'Opens', end_time: 'Closes', courts_count: 'Courts' })[key]}
+                <input className="tm-input" disabled={busy} type={key === 'courts_count' ? 'number' : 'time'}
+                    min={key === 'courts_count' ? 1 : undefined} max={key === 'courts_count' ? 9999 : undefined}
+                    value={key === 'courts_count' ? day[key] : day[key]?.slice(0, 5) ?? ''}
+                    onChange={e => setDays(old => old.map((d, i) => i === index ? { ...d,
+                        [key]: key === 'courts_count' && e.target.value ? Number(e.target.value) : e.target.value } : d))} />
+            </label>)}
             {data.hostSchedule && !existingDates.has(day.play_date) && <button type="button" className="tm-button quiet" disabled={busy}
                 aria-label={`Discard ${day.play_date} from draft`} onClick={() => {
                     setDays(current => current.filter(row => row.play_date !== day.play_date));
                     setDateError('');
                 }}>Discard date</button>}
         </div>)}
-        <div className="tm-field-row"><label className="tm-field">Centre court<SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>{Array.from({ length: Math.max(1, ...days.map(d => Number(d.courts_count))) }, (_, i) => <option key={i}>Court {i + 1}</option>)}</SearchableDropdown></label></div>
-        <p className="muted">Times are SAST. The default finals programme starts at 17:00 on the last day. Leave enough time for both centre-court finals.</p>
+        <div className="tm-field-row"><label className="tm-field">Centre court
+            <SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>
+                {Array.from({ length: maxCourts }, (_, i) => <option key={i}>Court {i + 1}</option>)}
+            </SearchableDropdown>
+        </label></div>
+        {problems.length ? <div className="tm-notice" role="alert">{problems.map(problem => <p key={problem}>{problem}</p>)}</div>
+            : changed ? <p className="tm-notice info" role="status">Save availability to use these hours in Schedule.</p>
+            : <div className="tm-notice info" role="status"><strong>Availability saved</strong>
+                {active.map(day => <p key={day.play_date}>{day.play_date} · {day.start_time.slice(0, 5)}–{day.end_time.slice(0, 5)} SAST · {day.courts_count} {day.courts_count === 1 ? 'court' : 'courts'}</p>)}
+            </div>}
+        {!problems.length && !changed && !workflow.canPlanSchedule &&
+            <p className="tm-notice" role="alert">{blocker?.message || 'Add a division before planning the schedule.'}</p>}
         <div className="tm-actions">
-            <button className="tm-button primary" disabled={busy} onClick={save}>Save availability</button>
-            {onSchedule && data.playDays.some(day => day.is_active) && <button className="tm-button quiet" disabled={busy || hasNewDates} onClick={onSchedule}>Open court schedule</button>}
+            <button className={changed ? 'tm-button primary' : 'tm-button'} disabled={busy || !changed || problems.length > 0} onClick={save}>Save availability</button>
+            {!changed && !problems.length && (workflow.canPlanSchedule && data.capabilities.includes('schedule')
+                ? <button className="tm-button primary" disabled={busy} onClick={() => go('schedule')}>Open court schedule</button>
+                : blocker && data.capabilities.includes('draws') && <button className="tm-button primary" disabled={busy} onClick={() => go('draws', blocker.divisionId)}>Open draw</button>)}
         </div>
-        {hasNewDates && <p role="status">Save availability to use the added dates in the schedule.</p>}
     </section>;
 }
 function Activity({ data, compact = false }) {
