@@ -1,5 +1,5 @@
 // Scores are always stored in bracket order, even when the second team wins.
-export function prepareMatchResult({ kind = 'played', winner, totals = [], sets = [], detailed = true, setsToWin = 2, matchTiebreak = false }) {
+export function prepareMatchResult({ kind = 'played', winner, totals = [], sets = [], detailed = true, setsToWin = 2, matchTiebreak = false, gamesToWin = null }) {
     if (!['live', 'played', 'walkover', 'withdrawal', 'retirement'].includes(kind)) throw new Error('Choose a match outcome.');
     const read = (value, label) => {
         if (value === '' || value == null || !Number.isInteger(Number(value)) || Number(value) < 0 || Number(value) > 32767) throw new Error(`Enter a whole number for ${label}.`);
@@ -10,6 +10,7 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
         return { kind, winner, sets: [], summary: null };
     }
     const rows = detailed ? sets.filter(s => s.games.some(v => v !== '' && v != null)) : [];
+    if (gamesToWin && kind === 'played' && !rows.length) throw new Error('Enter the game scores for both teams.');
     if (rows.length > setsToWin * 2 - 1) throw new Error('There are too many sets for this match.');
     let wins = [0, 0];
     const payload = rows.map((s, index) => {
@@ -17,9 +18,18 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
         const games = s.games.map(v => read(v, `set ${index + 1} games`));
         const [a, b] = games, hi = Math.max(a, b), lo = Math.min(a, b);
         const isMatchTiebreak = matchTiebreak && index === setsToWin * 2 - 2;
-        const complete = isMatchTiebreak ? hi >= 10 && hi - lo === 2 || hi === 10 && lo <= 8 : hi === 6 && lo <= 4 || hi === 7 && [5, 6].includes(lo);
-        const partialRetirement = ['live', 'retirement'].includes(kind) && index === rows.length - 1 && (isMatchTiebreak ? hi < 10 || hi - lo < 2 : hi <= 6);
-        if (!complete && !partialRetirement) throw new Error(`Set ${index + 1} is not a valid finished set.`);
+        const allowPartial = ['live', 'retirement'].includes(kind) && index === rows.length - 1;
+        let complete;
+        if (gamesToWin) {
+            complete = hi === gamesToWin && lo < gamesToWin;
+            if (!complete && !(allowPartial && hi < gamesToWin)) {
+                throw new Error(`The first team to ${gamesToWin} games wins. Check both game scores.`);
+            }
+        } else {
+            complete = isMatchTiebreak ? hi >= 10 && hi - lo === 2 || hi === 10 && lo <= 8 : hi === 6 && lo <= 4 || hi === 7 && [5, 6].includes(lo);
+            const partial = allowPartial && (isMatchTiebreak ? hi < 10 || hi - lo < 2 : hi <= 6);
+            if (!complete && !partial) throw new Error(`Set ${index + 1} is not a valid finished set.`);
+        }
         if (complete) wins[a > b ? 0 : 1]++;
         let tiebreak = null;
         if (s.tiebreak?.some(v => v !== '' && v != null)) {
@@ -39,6 +49,7 @@ export function prepareMatchResult({ kind = 'played', winner, totals = [], sets 
     if (kind === 'played' && (!summary || Math.max(...summary) !== setsToWin || Math.min(...summary) >= setsToWin)) throw new Error(`The winner must win ${setsToWin} sets.`);
     if (kind === 'played' && summary && winner && Number(winner) !== (summary[0] > summary[1] ? 1 : 2)) throw new Error('The selected winner does not agree with the score.');
     if (kind === 'live' && summary?.some(n => n >= setsToWin)) throw new Error('The match has been won. Save the final result.');
+    if (kind === 'retirement' && summary?.some(n => n >= setsToWin)) throw new Error('These scores already decide the match. Choose Played to save the result.');
     if (!['played', 'live'].includes(kind) && !winner) throw new Error('Choose the winning team.');
     return { kind, winner: kind === 'live' ? null : kind === 'played' ? (summary[0] > summary[1] ? 1 : 2) : Number(winner), summary, sets: payload };
 }

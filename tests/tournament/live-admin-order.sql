@@ -311,6 +311,7 @@ end $$;
 \ir ../../supabase/migrations/20261215083000_organiser_americano_rotations.sql
 \ir live-organiser-rotations.sql
 \ir live-inbox.sql
+\ir invitational.sql
 \if :{?draw_worker}
 savepoint regular_publication;
 \set quick_draw false

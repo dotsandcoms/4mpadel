@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { matchScoreText, prepareMatchResult } from '../../utils/matchResult.admin.js';
+import { matchScoring } from '../../utils/matchFormat.js';
 import { hasNativeMatchResult } from './nativeDrawOperations.js';
 
 const outcomes = { played: 'Played', walkover: 'Walkover', retirement: 'Retirement', withdrawal: 'Withdrawal' };
@@ -22,8 +23,8 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
   const [error, setError] = useState('');
   const correcting = hasNativeMatchResult(match);
   const resultLabel = draw.draw_kind === 'main' ? 'match result' : 'plate result';
-  const setsToWin = Number(draw.scoring_rules?.sets_to_win ?? 2);
-  const matchTiebreak = Boolean(draw.scoring_rules?.match_tiebreak);
+  const { setsToWin, matchTiebreak, gamesToWin, label } = matchScoring(draw, match);
+  const detailed = Boolean(gamesToWin) || draft.detailed;
   const teams = [match.entry_one_id, match.entry_two_id].map(id => entries.find(entry => entry.id === id));
   if (teams.some(team => !team)) return <p role="alert">The match teams could not be loaded.</p>;
   if (!Number.isInteger(setsToWin) || setsToWin < 1 || setsToWin > 5) return <p role="alert">This match format is unsupported.</p>;
@@ -35,7 +36,7 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
   const reviewScore = kind => {
     try {
       const winner = ['played', 'live'].includes(kind) ? null : draft.winner;
-      const score = prepareMatchResult({ ...draft, kind, winner, setsToWin, matchTiebreak });
+      const score = prepareMatchResult({ ...draft, kind, winner, detailed, setsToWin, matchTiebreak, gamesToWin });
       score.winner = score.winner ? teams[score.winner - 1].id : null;
       if (correcting) {
         if (!draft.reason.trim()) throw new Error('Enter a correction reason.');
@@ -60,22 +61,22 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
       {teams.map((team, index) => <option key={team.id} value={index + 1}>{team.team_name}</option>)}
     </select></label>}
     {showScore && <>
-      <label>Score detail<select value={draft.detailed ? 'games' : 'sets'} onChange={event => update('detailed', event.target.value === 'games')}>
+      {!gamesToWin && <label>Score detail<select value={draft.detailed ? 'games' : 'sets'} onChange={event => update('detailed', event.target.value === 'games')}>
         <option value="games">Games per set</option><option value="sets">Set totals only</option>
-      </select></label>
-      {draft.detailed ? <>
+      </select></label>}
+      {detailed ? <>
         {setRows.map((row, index) => <fieldset key={index}>
-          <legend>{matchTiebreak && index === setsToWin * 2 - 2 ? 'Match tiebreak' : 'Set ' + (index + 1)}</legend>
+          <legend>{matchTiebreak && index === setsToWin * 2 - 2 ? 'Match tiebreak' : setsToWin === 1 ? label : 'Set ' + (index + 1)}</legend>
           <div className="ap-native-match-score-pair">{teams.map((team, side) => <label key={team.id}>
-            {team.team_name} games<input type="number" inputMode="numeric" min="0" value={row.games[side]}
+            {team.team_name} games<input type="number" inputMode="numeric" min="0" max={gamesToWin || undefined} value={row.games[side]}
               onChange={event => updateSet(index, { games: row.games.map((value, i) => i === side ? event.target.value : value) })} />
           </label>)}</div>
           <details open={row.tiebreak.some(value => value !== '') || row.duration !== '' ? true : undefined}>
-            <summary>Tiebreak and duration</summary>
-            <div className="ap-native-match-score-pair">{teams.map((team, side) => <label key={team.id}>
+            <summary>{gamesToWin ? 'Duration' : 'Tiebreak and duration'}</summary>
+            {!gamesToWin && <div className="ap-native-match-score-pair">{teams.map((team, side) => <label key={team.id}>
               {team.team_name} tiebreak<input type="number" inputMode="numeric" min="0" value={row.tiebreak[side]}
                 onChange={event => updateSet(index, { tiebreak: row.tiebreak.map((value, i) => i === side ? event.target.value : value) })} />
-            </label>)}</div>
+            </label>)}</div>}
             <label>Minutes<input type="number" inputMode="numeric" min="0" value={row.duration}
               onChange={event => updateSet(index, { duration: event.target.value })} /></label>
           </details>
