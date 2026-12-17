@@ -121,6 +121,12 @@ test('Admin restores scrolling and respects player permissions across workspace 
   };
   const profile = '[aria-label="View Test Organiser"]';
   await page.waitForSelector(profile);
+  const collapse = '.ap-brand + [aria-label="Collapse navigation"]';
+  await page.click(collapse);
+  await page.waitForSelector('.ap-topbar [aria-label="Expand navigation"]:focus');
+  await page.waitForSelector('#ap-navigation', { hidden: true });
+  await page.keyboard.press('Enter');
+  await page.waitForSelector(collapse + ':focus');
   await assertPageScrolls();
   assert.ok((await pages()).includes('team-access'));
   await page.click(profile);
