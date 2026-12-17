@@ -38,6 +38,23 @@ CREATE POLICY fixture_payment_scope ON public.payments FOR SELECT TO authenticat
 \ir ../supabase/migrations/20261110072130_event_finance_overview_source.sql
 \ir ../supabase/migrations/20261110073604_optimize_event_finance_summary.sql
 
+CREATE SCHEMA private;
+GRANT USAGE ON SCHEMA private TO authenticated;
+CREATE FUNCTION private.permission_actor_active() RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT public.account_is_active() AND auth.email() <> 'expired@example.com';
+$$;
+CREATE FUNCTION public.is_super_admin(user_email text) RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT user_email IN ('super@example.com','inactive@example.com','expired@example.com');
+$$;
+CREATE FUNCTION private.finance_event_ids() RETURNS SETOF bigint LANGUAGE sql STABLE AS $$
+    SELECT id FROM public.calendar WHERE public.can_manage_event(id) OR public.is_super_admin(auth.email())
+        OR (auth.email()='finance@example.com' AND id=102);
+$$;
+CREATE TABLE activity(event_id bigint, actor text, details jsonb);
+CREATE FUNCTION public._insert_event_activity(bigint,text,text,text,text,text,jsonb) RETURNS void
+LANGUAGE sql AS $$ INSERT INTO public.activity VALUES ($1,$2,$7); $$;
+\ir ../supabase/migrations/20261217061202_event_organiser_fees.sql
+
 CREATE FUNCTION pg_temp.expect(condition boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF condition IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL: %', label; END IF; END $$;
 CREATE FUNCTION pg_temp.as_user(email text) RETURNS void LANGUAGE plpgsql AS $$ BEGIN
@@ -91,7 +108,46 @@ SELECT pg_temp.as_user('inactive@example.com');
 SELECT pg_temp.must_fail('active account',ARRAY[101]);
 SELECT pg_temp.as_user('player@example.com');
 SELECT pg_temp.must_fail('access denied',ARRAY[101]);
+DO $$ DECLARE actor text; BEGIN
+    FOREACH actor IN ARRAY ARRAY['player@example.com','manager@example.com','finance@example.com','inactive@example.com','expired@example.com'] LOOP
+        PERFORM pg_temp.as_user(actor);
+        BEGIN
+            PERFORM public.set_event_organiser_fee(101,500,250);
+            RAISE EXCEPTION 'Unauthorised fee change by %', actor;
+        EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+    END LOOP;
+END $$;
+SELECT pg_temp.as_user('super@example.com');
+SELECT pg_temp.expect(public.set_event_organiser_fee(101,500,325)=325,'set a fractional fee');
+SELECT pg_temp.expect(public.set_event_organiser_fee(103,500,0)=0,'waive the fee for an imported event');
+DO $$ BEGIN
+    BEGIN
+        PERFORM public.set_event_organiser_fee(101,500,100);
+        RAISE EXCEPTION 'Stale fee overwrite succeeded';
+    EXCEPTION WHEN serialization_failure THEN NULL; END;
+    BEGIN
+        PERFORM public.set_event_organiser_fee(101,325,10001);
+        RAISE EXCEPTION 'Out-of-range rate accepted';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+    BEGIN
+        UPDATE public.event_organiser_fees SET rate_bps = 0;
+        RAISE EXCEPTION 'Direct fee update allowed';
+    EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+END $$;
+SELECT pg_temp.as_user('manager@example.com');
+SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[101])#>>'{events,0,organiser_fee_bps}'='325','manager sees fee in statement');
+SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[103])#>>'{events,0,organiser_fee_bps}'='0','waiver preserved');
+SELECT pg_temp.as_user('finance@example.com');
+SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[102])#>>'{events,0,organiser_fee_bps}'='500','other event retains default');
+SELECT pg_temp.expect(NOT EXISTS (SELECT FROM public.event_organiser_fees),'out-of-scope fees hidden');
+SELECT pg_temp.as_user('super@example.com');
+SELECT pg_temp.expect(public.set_event_organiser_fee(101,325,500)=500,'restore default fee');
 RESET ROLE;
+SELECT pg_temp.expect((SELECT count(*) FROM activity)=3,'only successful changes logged');
+SELECT pg_temp.expect(EXISTS(SELECT FROM activity WHERE event_id=101 AND actor='super@example.com'
+    AND details='{"previous_bps":500,"rate_bps":325}'::jsonb),'audit records the actor and both rates');
+SELECT pg_temp.expect(NOT has_function_privilege('anon','public.set_event_organiser_fee(bigint,integer,integer)','EXECUTE'),'anonymous edits denied');
+SELECT pg_temp.expect(NOT has_function_privilege('service_role','private.set_event_organiser_fee(bigint,integer,integer)','EXECUTE'),'no worker fee changes');
 SELECT pg_temp.expect(NOT has_function_privilege('anon','public.event_finance_overview_source(bigint[])','EXECUTE'),'no anonymous summary source');
 SELECT pg_temp.expect(NOT has_function_privilege('service_role','public.event_finance_overview_source(bigint[])','EXECUTE'),'no worker bypass path');
 ROLLBACK;

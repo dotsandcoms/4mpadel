@@ -31,6 +31,7 @@ export async function loadFinanceOverviewSummaries(client, eventIds, onBatch, { 
 function validSummary({ stats, settlement }) {
     const numeric = value => typeof value === 'number' && Number.isFinite(value);
     return stats && settlement && settlement.basis === REGISTRATION_FINANCE_BASIS
+        && Number.isInteger(settlement.commissionBps) && settlement.commissionBps >= 0 && settlement.commissionBps <= 10000
         && ['entries', 'billed', 'collected', 'outstanding', 'paidCount', 'compedCount', 'uniquePlayersCount'].every(key => numeric(stats[key]))
         && ['full', 'temp', 'none'].every(key => numeric(stats.licenses?.[key]))
         && ['activeEntries', 'grossEntryFees', 'totalAmountBilled', 'pendingAmount', 'paid4M', 'paidClub', 'compedEntries',

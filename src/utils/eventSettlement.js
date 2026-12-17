@@ -5,7 +5,7 @@ import {
 } from './paymentRegistrationMatch.js';
 import { registrationDivisionKey, resolveRegistrationDivision } from './registrationDivision.js';
 import { findFinancePayment } from './eventFinanceReconciliation.js';
-import { registrationFinanceAmounts, summarizeRegistrationFinance } from './registrationFinance.js';
+import { eventFeeBps, registrationFinanceAmounts, summarizeRegistrationFinance } from './registrationFinance.js';
 
 const norm = value => String(value || '').trim().toLowerCase();
 const money = value => Math.round(((Number(value) || 0) + Number.EPSILON) * 100) / 100;
@@ -62,7 +62,7 @@ export function completedOrganiserPayouts(rows = []) {
 }
 
 /** All event screens and exports settle current registrations:
- * allocated entry funds held by 4M - 5% fee - completed payouts = balance due.
+ * allocated entry funds held by 4M - event fee - completed payouts = balance due.
  * Canonical receipt history remains available for reconciliation. */
 export function calculateEventSettlement({ event = {}, registrations = [], divisions = [], payments = [], refunds = [], verification = null, entryFeeForRegistration, interimPayments = event.organiser_interim_payments || [] } = {}) {
     refunds = refunds.map(r => ({ ...r, metadata: normalizePaymentMetadata(r.metadata) }));
@@ -241,7 +241,9 @@ export function calculateEventSettlement({ event = {}, registrations = [], divis
     const refundFundingAdjustment = money([...processedRefundRows, ...reservedRefundRows].reduce((n, r) => n
         + (r.receipt.recipient === '4m' && ['club', 'organiser'].includes(r.fundedBy) ? r.amount : 0)
         - (r.receipt.recipient !== '4m' && r.fundedBy === '4m' ? r.amount : 0), 0));
-    const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), { interimPaid, refundFundingAdjustment });
+    const current = summarizeRegistrationFinance(allocations.map(registrationFinanceAmounts), {
+        interimPaid, refundFundingAdjustment, commissionBps: eventFeeBps(event),
+    });
     const activeShares = allocations.flatMap(a => a.shares || []);
     const currentManual = money(activeShares.filter(s => s.receipt.recipient === '4m' && norm(s.receipt.payment_method) !== 'paystack').reduce((n, s) => n + s.amount, 0));
     const currentPaystack = money(activeShares.filter(s => s.receipt.recipient === '4m' && norm(s.receipt.payment_method) === 'paystack').reduce((n, s) => n + s.amount, 0));
