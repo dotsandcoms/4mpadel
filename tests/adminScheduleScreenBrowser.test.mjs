@@ -46,7 +46,7 @@ window.showLongNames = () => {
     root.render(<App key="long" snapshot={{ ...data, entries, tournamentFinish: { finishedAt: '2034-10-04T18:42:00Z' },
         schedule: { ...data.schedule, status: 'published' } }} />);
 };
-window.startPrivatePlan = () => {
+window.startPrivatePlan = (dedicated = false) => {
     const entries = Array.from({ length: 8 }, (_, index) => ({ id: String(index), draw_id: 'draw',
         team_name: 'Pair ' + index, player_one_name: 'Player ' + index }));
     const games = [[0,1],[2,3],[0,2],[1,3],[0,3],[1,2]].flatMap(([one,two], i) =>
@@ -55,6 +55,8 @@ window.startPrivatePlan = () => {
             entry_one_id: String(one + offset), entry_two_id: String(two + offset) })));
     const snapshot = { ...data, capabilities: ['settings','schedule','draws'], entries, matches: games,
         privateSchedulePlanning: true, privateScheduleBlockers: [], schedule: null,
+        scheduleGroups: dedicated ? [{ id: 'group-0', draw_id: 'draw', name: 'Group A' },
+            { id: 'group-4', draw_id: 'draw', name: 'Group B' }] : [],
         draws: [{ ...data.draws[0], format: 'group_knockout', status: 'draft', group_count: 2, advancers_per_group: 4,
             updated_at: '2034-10-01T08:00:00Z', scoring_rules: {} }],
         playDays: [{ ...data.playDays[0], start_time: '07:00', end_time: '11:00', courts_count: 2, minimum_break_minutes: 10 }],
@@ -122,6 +124,37 @@ test('two courts fit a private eight-pair draw before the separate review and re
     assert.deepEqual(await page.$$eval('[role="switch"]', items => items.map(item => item.checked)), [false, false]);
     assert.deepEqual(await page.evaluate(() => window.actions), ['save']);
     assert.doesNotMatch(await page.$eval('#root', node => node.textContent), /Publish schedule/);
+});
+
+test('one court per group keeps the six fixtures in order and the ten-minute stage breaks', async t => {
+    const page = await openSchedule(t);
+    await page.evaluate(() => window.startPrivatePlan(true));
+    await page.waitForSelector('.tm-stage-times');
+    const press = label => page.evaluate(name => [...document.querySelectorAll('button')]
+        .find(node => node.textContent.trim() === name).click(), label);
+    await press('Use short match estimates');
+    await press('Assign one court per group');
+    await press('Generate private schedule');
+    await page.waitForFunction(() => document.body.textContent.includes('Not enough court time'));
+    assert.deepEqual(await page.evaluate(() => window.actions), []);
+    await page.click('section[aria-label="Match time estimates"] input[type=checkbox]');
+    await press('Generate private schedule');
+    await page.waitForFunction(() => window.plan);
+    const plan = await page.evaluate(() => window.plan);
+    for (const [group, court] of [[0, 'Court 1'], [4, 'Court 2']]) {
+        for (let i = 0; i < 6; i++) {
+            const game = plan['game-' + group + '-' + i];
+            assert.equal(game.court_name, court);
+            assert.equal(Date.parse(game.scheduled_start), Date.parse('2034-10-03T05:00:00Z') + i * 900000);
+        }
+    }
+    const label = id => page.$eval('[aria-label*="' + id + '"]', node => node.getAttribute('aria-label'));
+    assert.match(await label('QF1 · Group A'), /Group A #1 vs Group B #4.*08:40/);
+    assert.match(await label('QF2 · Group A'), /Group A #2 vs Group B #3.*08:40/);
+    assert.match(await label('SF1 · Winner'), /Winner QF1 vs winner QF3.*09:30/);
+    assert.match(await label('SF2 · Winner'), /Winner QF2 vs winner QF4.*09:30/);
+    assert.match(await label('Final · Winner'), /10:15–10:55/);
+    assert.deepEqual(await page.evaluate(() => window.actions), ['save']);
 });
 
 test('schedule fills the viewport without losing draft moves, scroll or nested dialog focus', async t => {

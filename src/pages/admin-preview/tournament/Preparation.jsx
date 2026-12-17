@@ -86,6 +86,37 @@ export default function Preparation({ data, workspace, selectedDivision, client,
     </div>;
 }
 
+function GroupPositions({ preview, busy, onChange }) {
+    const swap = (one, two) => {
+        const other = id => id === one ? two : id === two ? one : id;
+        const entries = new Map(preview.entries.map(entry => [entry.id, entry]));
+        // Swap complete pairs in the existing circle-method slots. Preserve the
+        // entry identity, original seed, registration and ranking evidence.
+        onChange({ ...preview,
+            entries: preview.entries.map(slot => ({ ...entries.get(other(slot.id)), group_id: slot.group_id, group_key: slot.group_key })),
+            matches: preview.matches.map(match => ({ ...match,
+                entry_one_id: other(match.entry_one_id), entry_two_id: other(match.entry_two_id) })),
+        });
+    };
+    return <section className="tm-stack" aria-label="Group positions">
+        <div><h3>Arrange group positions</h3>
+            <p className="muted">Select another pair to swap places. Matchups update below. Seeds stay with each pair.</p></div>
+        <div className="tm-field-row tm-stage-times">{preview.groups.map(group => <div className="tm-stack" key={group.id}>
+            <strong>{group.name}</strong>
+            {preview.entries.filter(entry => entry.group_id === group.id).map((entry, i) =>
+                <label className="tm-field" key={i}>Position {i + 1}
+                    <select className="tm-input" disabled={busy} aria-label={group.name + ' position ' + (i + 1)}
+                        value={entry.id} onChange={e => swap(entry.id, e.target.value)}>
+                        {preview.groups.map(g => <optgroup label={g.name} key={g.id}>
+                            {preview.entries.filter(pair => pair.group_id === g.id).map(pair =>
+                                <option key={pair.id} value={pair.id}>{pair.team_name}</option>)}
+                        </optgroup>)}
+                    </select>
+                </label>)}
+        </div>)}</div>
+    </section>;
+}
+
 function DivisionPanel({ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go, hostEvent, reopenedDrawId, onDrawReopened }) {
     const drawTable = useTableSort([
       ['Round', 'round_label'], ['Team 1', row => row.entry_one?.team_name], ['Team 2', row => row.entry_two?.team_name],
@@ -184,7 +215,11 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             { key: entry.id + ':1', id: entry.player_one_id, name: entry.player_one_name },
             { key: entry.id + ':2', id: entry.player_two_id, name: entry.player_two_name },
         ].filter(player => !player.id && player.name)) : [];
+    const groups = preview?.groups || data.scheduleGroups?.filter(group => group.draw_id === draw?.id) || [];
+    const groupOrder = new Map(groups.map((group, i) => [group.id, i]));
     const matchRows = preview?.matches || data.matches.filter(m => m.draw_id === draw?.id);
+    if (groups.length && !preview) matchRows.sort((a, b) => groupOrder.get(a.group_id) - groupOrder.get(b.group_id)
+        || a.round_number - b.round_number || a.bracket_position - b.bracket_position);
     const previewMatches = (rotationFormat ? [] : matchRows).map(m => ({ ...m, key: m.key || m.id, entry_one: ownEntries.find(e => e.id === m.entry_one_id), entry_two: ownEntries.find(e => e.id === m.entry_two_id) }));
     const generate = () => { try { setPreview(generateDivisionDraw(data, division.id, config, review)); setLocalError(''); setReviewed(false); } catch (e) { setLocalError(e.message); } };
     const updatePreview = revised => { setPreview(revised); setReviewed(false); };
@@ -420,13 +455,14 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {!ready && !locked && <div className="tm-notice tm-stack" role="alert"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
                     <div className="tm-actions">{!playersConfirmed && canReviewPlayers && <button className="tm-button quiet" onClick={() => go('players', division.id)}>Review player list <ArrowRight size={12} /></button>}{(!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds') && <button className={playersConfirmed ? 'tm-button primary' : 'tm-button quiet'} onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={12} /></button>}</div></div>}
                 {replacesPlannedMatches && <p className="tm-notice">This preview replaces scheduled fixtures. Rebuild the private court plan after saving the draw.</p>}
+                {preview?.groups?.length > 0 && <GroupPositions preview={preview} busy={busy} onChange={updatePreview} />}
                 {preview?.format === 'knockout' && <EditOpeningPositions matches={previewMatches} busy={busy}
                     onSwap={(from, to) => updatePreview(swapDivisionPreviewPositions(preview, from, to))}
                     onMove={(from, to) => updatePreview(moveDivisionPreviewMatch(preview, from, to))} />}
                 {canSwapSaved && <EditSavedOpeningPositions matches={previewMatches} busy={busy} hasCourtPlan={Boolean(data.schedule)}
                     loadReview={() => client.reviewOpeningPairing(data, draw)}
                     onSave={(review, first, second) => act(() => client.swapOpeningPairing(data, draw, review, first, second), 'Opening positions saved in the private draw.')} />}
-                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr>{drawTable.headers}</tr></thead><tbody>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
+                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr>{drawTable.headers}</tr></thead><tbody>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{groupOrder.has(m.group_id) && <strong>{groups[groupOrder.get(m.group_id)].name} · </strong>}{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
                     {playersWithoutProfiles.length > 0 && <details className="tm-notice">

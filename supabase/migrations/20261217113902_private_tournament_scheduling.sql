@@ -14,6 +14,18 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function private.tm_schedule_first(bigint) from public,anon,authenticated,service_role;
 
+-- Match the actual display order, never a random UUID ordering.
+create function private.tm_schedule_groups(p_event bigint) returns jsonb
+language sql stable set search_path='' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id',g.id,'draw_id',d.id,'name',g.name)
+    order by v.sort_order,g.display_order,g.name,g.id),'[]')
+  from public.draw_groups g join public.draws d on d.id=g.draw_id
+    join public.tournament_divisions v on v.id=d.division_id and v.event_id=d.event_id
+  where d.event_id=p_event and d.status in ('draft','published','in_progress','completed')
+    and d.format in ('group_only','group_knockout') and v.is_active is distinct from false and v.cancelled_at is null
+$$;
+revoke all on function private.tm_schedule_groups(bigint) from public,anon,authenticated,service_role;
+
 -- Only a complete, current, privately saved plan can unlock draw release.
 create function private.tm_schedule_review_ready(p_event bigint) returns boolean
 language sql stable set search_path='' as $$
@@ -36,9 +48,14 @@ begin
      $new$ IF prep AND 'schedule'=ANY(caps) AND private.tm_schedule_first(p_event) THEN
    result:=result||jsonb_build_object('privateSchedulePlanning',true,
      'privateScheduleBlockers',private.tm_fixed_schedule_blockers(p_event),
+     'scheduleGroups',private.tm_schedule_groups(p_event),
      'automaticPlacementRoutes',private.tm_fixed_schedule_automatic_routes(p_event));
  END IF;
  RETURN result;$new$),
+
+    ('public.tm_host_schedule(uuid,bigint,text,jsonb)',
+     $old$'hostSchedule',true,$old$,
+     $new$'hostSchedule',true,'scheduleGroups',private.tm_schedule_groups(p_event),$new$),
 
     -- Platform preparation without an organiser licence snapshot has its own
     -- confirmation checks. Never bypass the organiser or native licence check.
@@ -58,9 +75,37 @@ begin
             a.key ~ ':future:r[0-9]+-m[0-9]+$' and b.key ~ ':future:r[0-9]+-m[0-9]+$'
             and split_part(a.key,'-m',1)=split_part(b.key,'-m',1)))$new$),
 
+    -- The organiser may explicitly allow immediate turnarounds within one
+    -- group. Actual overlaps, cross-group rest and stage breaks still apply.
+    ('private.tm_fixed_schedule_validate(bigint,jsonb,jsonb,boolean)',
+     $old$            player_keys:=public.tm_match_players(match_row.id);$old$,
+     $new$            if match_row.stage='group' and p_settings->'groupCourts' ? match_row.group_id::text
+                and p_settings->'groupCourts'->>match_row.group_id::text is distinct from assignment.value->>'court_name' then
+                raise exception 'Keep each group on its assigned court or change the group court setting';
+            end if;
+            player_keys:=public.tm_match_players(match_row.id);$new$),
+
+    ('private.tm_fixed_schedule_validate(bigint,jsonb,jsonb,boolean)',
+     $old$      and a.starts<b.finishes+rest and a.finishes+rest>b.starts;$old$,
+     $new$      and a.starts<b.finishes+rest and a.finishes+rest>b.starts
+      and not (coalesce(p_settings->'backToBackGroups'='true'::jsonb,false)
+        and (a.starts>=b.finishes or b.starts>=a.finishes)
+        and exists (
+          select from public.draw_matches x join public.draw_matches y on x.draw_id=y.draw_id and x.group_id=y.group_id
+          where x.id=case when position(':future:' in a.key)=0 then a.key::uuid end
+            and y.id=case when position(':future:' in b.key)=0 then b.key::uuid end
+            and x.stage='group' and y.stage='group'
+        ));$new$),
+
     ('private.tm_fixed_schedule_settings(bigint,jsonb)',
      $old$when 'duration' then case$old$,
-     $new$when 'stageDurations' then case when jsonb_typeof(value)='object' then not exists (
+     $new$when 'backToBackGroups' then jsonb_typeof(value)='boolean'
+            when 'groupCourts' then case when jsonb_typeof(value)='object' then not exists (
+                select from jsonb_each(value) choice
+                where jsonb_typeof(choice.value)<>'string' or choice.value#>>'{}' !~ '^Court [1-9][0-9]{0,3}$'
+                   or not exists (select from jsonb_array_elements(private.tm_schedule_groups(p_event)) g
+                     where g->>'id'=choice.key)) end
+            when 'stageDurations' then case when jsonb_typeof(value)='object' then not exists (
                 select from jsonb_each(value) stage where stage.key !~ '^(group|r[1-9][0-9]?)$'
                   or jsonb_typeof(stage.value)<>'number'
                   or case when stage.value#>>'{}' ~ '^[0-9]{1,4}$'
@@ -71,7 +116,13 @@ begin
      $old$ PERFORM public.tm_require(p_event,'schedule');$old$,
      $new$ PERFORM public.tm_require(p_event,'schedule');
  IF private.tm_schedule_first(p_event) AND public.tm_capabilities(p_event) && ARRAY['players','seeds','draws'] THEN
+   IF p_settings->'backToBackGroups'='true'::jsonb AND NOT EXISTS (
+      SELECT FROM public.tournament_schedules t WHERE t.event_id=p_event AND t.settings->'backToBackGroups'='true'::jsonb
+   ) THEN
+     PERFORM public.tm_require(p_event,'settings');
+   END IF;
    IF jsonb_typeof(p_settings) IS DISTINCT FROM 'object'
+      OR (p_settings ? 'groupCourts' AND NOT private.tm_fixed_schedule_settings(p_event,p_settings) ? 'groupCourts')
       OR (p_settings ? 'stageDurations' AND NOT private.tm_fixed_schedule_settings(p_event,p_settings) ? 'stageDurations') THEN
      RAISE EXCEPTION 'Check the match minutes for each stage' USING ERRCODE='22023';
    END IF;

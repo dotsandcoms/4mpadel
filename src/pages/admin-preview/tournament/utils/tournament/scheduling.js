@@ -15,6 +15,12 @@ function sharePlayers(a, b) {
         && a.draw_id === b.draw_id && a.round_number === b.round_number) return false;
     return a.players.some(key => b.players.includes(key));
 }
+function restBetween(a, b, settings, minimumRest) {
+    if (settings.backToBackGroups === true && a.stage === 'group' && b.stage === 'group'
+        && a.draw_id === b.draw_id && a.group_id && a.group_id === b.group_id) return 0;
+    return minimumRest;
+}
+
 const bookingMoveStates = ['pending', 'scheduled'];
 const fixedPairFormats = ['knockout', 'group_only', 'group_knockout'];
 const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -61,14 +67,15 @@ export function participantKeys(entry) {
 }
 
 /** One scheduling representation for fixed pairs, rotating pairs and future qualifiers. */
-export function tournamentFixtures({ draws = [], matches = [], entries = [], divisions, registrations = [], automaticPlacementRoutes = {} }) {
+export function tournamentFixtures({ draws = [], matches = [], entries = [], scheduleGroups = [], divisions, registrations = [], automaticPlacementRoutes = {} }) {
     if (divisions) draws = draws.filter(d => activeDivisions(divisions).some(v => v.id === d.division_id) && d.status !== 'archived');
     matches = matches.filter(m => draws.some(d => d.id === m.draw_id));
+    const groupNames = new Map(scheduleGroups.map(group => [group.id, group.name]));
     const drawMap = new Map(draws.map(d => [d.id, d]));
     const entryMap = new Map(entries.map(e => [e.id, e]));
     let fixtures = planningMatches(matches).map(m => {
         const draw = drawMap.get(m.draw_id);
-        return { ...m, division_id: draw?.division_id, format: draw?.format, draw_kind: draw?.draw_kind,
+        return { ...m, groupName: groupNames.get(m.group_id), division_id: draw?.division_id, format: draw?.format, draw_kind: draw?.draw_kind,
             automatic_placement: Object.hasOwn(automaticPlacementRoutes, m.id),
             dependency_ids: [...new Set(m.dependency_ids.flatMap(id => automaticPlacementRoutes[id] || [id]))],
             players: [...new Set((m.possible_entry_ids || []).flatMap(id => participantKeys(entryMap.get(id))))],
@@ -118,6 +125,12 @@ export function tournamentFixtures({ draws = [], matches = [], entries = [], div
                 plateMode: draw.scoring_rules?.plate_mode || 'none', placementPlayoff: draw.scoring_rules?.playoff_mode || 'none',
             });
             const idFor = key => `${draw.id}:future:${key}`;
+            // Fixed qualifiers are seeded in standing order, then group ID order,
+            // exactly as in generateElimination. Label the crossovers by the
+            // first displayed group's position while retaining canonical keys.
+            const groups = scheduleGroups.filter(group => group.draw_id === draw.id);
+            const crossovers = groups.length === 2 && mode === 'fixed' && places === 4 && count === 8;
+            const firstGroup = crossovers && groups[0].id < groups[1].id;
             const upcoming = new Map();
             for (const m of provisional.matches) {
                 const opening = m.stage === 'knockout' && m.round_number === 1;
@@ -129,9 +142,21 @@ export function tournamentFixtures({ draws = [], matches = [], entries = [], div
                     return feeder.entrants === 2 ? [idFor(slot.source_match_key)] : feeder.dependencies;
                 });
                 upcoming.set(m.key, { entrants, dependencies });
+                let label = 'Pending qualification · ' + m.round_label;
+                let displayOrder;
+                if (crossovers && m.stage === 'knockout') {
+                    if (opening) {
+                        const seed = Number((firstGroup ? m.entry_one : m.entry_two).seed_number);
+                        displayOrder = Math.ceil(seed / 2);
+                        label = 'QF' + displayOrder + ' · ' + groups[0].name + ' #' + displayOrder + ' vs ' + groups[1].name + ' #' + (5 - displayOrder);
+                    } else if (m.round_code === 'r2') {
+                        displayOrder = firstGroup ? m.bracket_position : 3 - m.bracket_position;
+                        label = displayOrder === 1 ? 'SF1 · Winner QF1 vs winner QF3' : 'SF2 · Winner QF2 vs winner QF4';
+                    } else if (m.round_code === 'r1') label = 'Final · Winner SF1 vs winner SF2';
+                }
                 fixtures.push({ ...m, id: idFor(m.key), draw_id: draw.id, division_id: draw.division_id,
                     format: draw.format, draw_kind: draw.draw_kind,
-                    virtual: true, can_plan: true, label: `Pending qualification · ${m.round_label}`,
+                    virtual: true, can_plan: true, label, displayOrder,
                     players: allPlayers, status: entrants < 2 ? 'bye' : 'pending',
                     final: m.stage === 'knockout' && !m.winner_to_match_key,
                     dependency_ids: [...new Set(dependencies)],
@@ -154,6 +179,9 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
         const court = Number(/^Court (\d+)$/.exec(m.court_name)?.[1]);
         if (!day || !Number.isInteger(court) || court < 1 || court > day.courts_count || start < localStamp(day.play_date, day.start_time) || end > localStamp(day.play_date, day.end_time)) issues.push(`${m.label}: outside available courts or opening hours.`);
         if (settings.divisionDays?.[m.division_id]?.length && !settings.divisionDays[m.division_id].includes(localDay(m.scheduled_start))) issues.push(`${m.label}: this division cannot play on this day.`);
+        if (m.group_id && settings.groupCourts?.[m.group_id] && settings.groupCourts[m.group_id] !== m.court_name) {
+            issues.push((m.groupName || 'This group') + ' is assigned to ' + settings.groupCourts[m.group_id] + '. Change the group court or move this match back.');
+        }
         if (m.not_before && start < Date.parse(m.not_before)) issues.push(`${m.label}: before the earliest allowed start.`);
         if (end - start < Number(m.match_duration_minutes || 0) * minute) issues.push(`${m.label}: below the minimum match duration.`);
         for (const dependency of m.dependency_ids || []) {
@@ -165,7 +193,7 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
         for (const other of rows) {
             if (other.id <= m.id) continue;
             const shared = sharePlayers(m, other);
-            const rest = shared ? minimumRest : 0;
+            const rest = shared ? restBetween(m, other, settings, minimumRest) : 0;
             if ((shared || m.court_name === other.court_name)
                 && start < Date.parse(other.scheduled_end) + rest && end + rest > Date.parse(other.scheduled_start)) issues.push(`${m.label} / ${other.label}: ${shared ? 'shared player or insufficient rest' : 'court overlap'}.`);
         }
@@ -233,7 +261,8 @@ export function reviewBookingShift({ fixtures, assignments, playDays, settings, 
 
 const compareFixtureOrder = (a, b) => a.round_number - b.round_number
     || String(a.division_id).localeCompare(String(b.division_id))
-    || String(a.group_id || '').localeCompare(String(b.group_id || '')) || a.bracket_position - b.bracket_position;
+    || String(a.group_id || '').localeCompare(String(b.group_id || ''))
+    || (a.displayOrder ?? a.bracket_position) - (b.displayOrder ?? b.bracket_position);
 
 const fixtureRoundKey = match => `${match.draw_id}:${match.stage}:${match.round_number}`;
 
@@ -300,7 +329,7 @@ function roundDeadlines(fixturesById, preference) {
 
 export function matchMinutes(match, settings) {
     const stage = match.stage === 'group' ? 'group' : match.round_code;
-    const estimate = match.format === 'group_knockout' && settings.stageDurations?.[stage];
+    const estimate = ['group_knockout', 'group_only'].includes(match.format) && settings.stageDurations?.[stage];
     return Number(match.match_duration_minutes || estimate || settings.divisionDurations?.[match.division_id] || settings.duration);
 }
 
@@ -359,7 +388,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
             if (id === m.id) return true;
             const other = fixturesById.get(id);
             const shared = other && sharePlayers(m, other);
-            const rest = shared ? minimumRest : 0;
+            const rest = shared ? restBetween(m, other, settings, minimumRest) : 0;
             return !(shared || court === a.court_name) || start >= Date.parse(a.scheduled_end) + rest || end + rest <= Date.parse(a.scheduled_start);
         });
     };
@@ -418,6 +447,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
             const firstStart = Math.max(localStamp(day.play_date, day.start_time), earliest, roundStart(round, day));
             for (let at = firstStart; at + duration(m) <= localStamp(day.play_date, day.end_time); at += 5 * minute) {
                 for (let c = 1; c <= day.courts_count; c++) {
+                    if (m.group_id && settings.groupCourts?.[m.group_id] && settings.groupCourts[m.group_id] !== 'Court ' + c) continue;
                     if (!fits(m, `Court ${c}`, at, at + duration(m))) continue;
                     assignments[m.id] = { court_name: `Court ${c}`, scheduled_start: iso(at), scheduled_end: iso(at + duration(m)) }; placed = true; break;
                 }
@@ -431,6 +461,9 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
             fail(`Not enough court time for ${round.label}${day}${floor}. Review this round's day or earliest start in round planning.`);
         }
         if (!placed && finishBy) fail(`Not enough court time for ${m.label} before a later round planned for ${finishBy}.`);
+        if (!placed && Object.keys(settings.groupCourts || {}).length && !settings.backToBackGroups) {
+            fail(`Not enough court time for ${m.label}. To keep one court per group, allow back-to-back matches within a group or extend playing hours.`);
+        }
         if (!placed) fail(`Not enough court time for ${m.label}.`);
     }
     const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });

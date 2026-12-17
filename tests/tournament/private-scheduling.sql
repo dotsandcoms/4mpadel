@@ -34,6 +34,13 @@ begin
       ('r3-m1',1,'10:15','10:55')
     ) t(slot,court,opens,closes);
   perform private.tm_fixed_schedule_validate(947810,slots,'{"rest":10}',true);
+  assert private.tm_fixed_schedule_settings(947810,jsonb_build_object('backToBackGroups',true,
+    'groupCourts',jsonb_build_object(test_fixture.draw_object(811)::text,'Court 1'))) ?& array['backToBackGroups','groupCourts'];
+  begin
+    perform private.tm_fixed_schedule_validate(947810,slots,jsonb_build_object(
+      'groupCourts',jsonb_build_object(test_fixture.draw_object(811)::text,'Court 2')),true);
+    raise exception 'Group moved to the wrong court';
+  exception when raise_exception then assert sqlerrm like 'Keep each group%'; end;
   begin
     perform private.tm_fixed_schedule_validate(947810,
       jsonb_set(slots,array[prefix||'r2-m1','court_name'],'"Court 2"'),'{"rest":10}',true);
@@ -41,9 +48,19 @@ begin
   exception when raise_exception then assert sqlerrm='Court overlap'; end;
   begin
     perform private.tm_fixed_schedule_validate(947810,
-      jsonb_set(slots,array[final_id,'scheduled_start'],to_jsonb((current_date+1)::text||'T10:10:00+02:00')),'{"rest":10}',true);
+      jsonb_set(slots,array[final_id,'scheduled_start'],to_jsonb((current_date+1)::text||'T10:10:00+02:00')),'{"rest":10,"backToBackGroups":true}',true);
     raise exception 'Skipped rest after the semifinal';
   exception when raise_exception then assert sqlerrm like 'A predecessor%'; end;
+  insert into public.draw_matches(id,draw_id,group_id,round_code,round_label,round_number,bracket_position,stage,status,entry_one_id,entry_two_id)
+    values(test_fixture.draw_object(772),test_fixture.draw_object(741),test_fixture.draw_object(811),
+      'group_r2','Round 2',2,1,'group','pending',test_fixture.draw_object(761),test_fixture.draw_object(763));
+  slots:=slots||jsonb_build_object(test_fixture.draw_object(772)::text,jsonb_build_object('court_name','Court 1',
+      'scheduled_start',(current_date+1)::text||'T08:00:00+02:00','scheduled_end',(current_date+1)::text||'T08:15:00+02:00'));
+  begin
+    perform private.tm_fixed_schedule_validate(947810,slots,'{"rest":10}',true);
+    raise exception 'Allowed unapproved back-to-back play';
+  exception when raise_exception then assert sqlerrm like 'Player clash%'; end;
+  perform private.tm_fixed_schedule_validate(947810,slots,'{"rest":10,"backToBackGroups":true}',true);
 end $$;
 rollback to savepoint future_slots;
 do $$
