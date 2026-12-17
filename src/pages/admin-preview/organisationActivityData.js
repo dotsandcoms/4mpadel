@@ -15,13 +15,67 @@ async function requireAuditAccess(client, context) {
   if (!access.superAdmin) throw new Error('Organisation activity requires current platform super-admin access.');
 }
 
+async function readActivity(read, signal) {
+  let result = await read('organisation_id');
+  // The original July migration used US spelling.
+  if (result.error?.code === '42703' && /\borg_audit_log\.organisation_id\b/.test(result.error.message)) {
+    signal?.throwIfAborted();
+    result = await read('organization_id');
+  }
+  return result;
+}
+
+// Only project reviewable event fields. The full audit payload can include payment
+// details and internal controls that don't belong in a sanction review.
+const historyFields = [
+  'event_name', 'sapa_status', 'organiser_name', 'start_date', 'end_date', 'start_time', 'end_time',
+  'venue', 'city', 'entry_fee', 'default_match_format', 'points', 'license_required_default',
+  'sanctioning_details', 'registration_opens_at', 'registration_closes_at', 'max_teams_capacity',
+];
+const historyProjection = [
+  'created_at', 'action', 'initial:details->after->>federation_sanction_status',
+  'status:details->changes->federation_sanction_status',
+  ...historyFields.map(field => `${field}:details->changes->${field}`),
+].join(',');
+
+export async function loadSanctionHistory(client, context, access, eventId, organisationId) {
+  // Reuse the live grant from the scoped event read, then verify it again before display.
+  if (!access.superAdmin || context.scopeId !== 'all' || !organisationId) return null;
+  const { data, error } = await readActivity(column => {
+    const query = client.from('org_audit_log').select(historyProjection)
+      .eq('entity_type', 'event').eq('entity_id', eventId).eq(column, organisationId)
+      .in('action', ['event.created', 'event.updated'])
+      .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);
+    return context.signal ? query.abortSignal(context.signal) : query;
+  }, context.signal);
+  await requireAuditAccess(client, context);
+  if (error) return { unavailable: true };
+
+  // Work backwards only as far as the current request. Older events may have
+  // no recorded submission, so don't infer a submission time from an edit.
+  const edits = [];
+  for (const row of data || []) {
+    if (row.status && row.status.to !== 'pending') break;
+    const fields = Object.fromEntries(historyFields.filter(key =>
+      row[key] && Object.hasOwn(row[key], 'from') && Object.hasOwn(row[key], 'to')
+    ).map(key => [key, row[key]]));
+    if (Object.keys(fields).length) edits.push({ at: row.created_at, fields });
+    if (row.status?.to === 'pending' || row.initial === 'pending') {
+      return { edits, submittedAt: row.created_at, resubmitted: row.status?.from === 'rejected' };
+    }
+    if (row.action === 'event.created') break;
+  }
+  return { edits };
+}
+
 export async function loadOrganisationActivity(client, context, category, page, sort) {
   if ((category && !Object.hasOwn(categories, category)) || !Number.isSafeInteger(page) || page < 1) {
     throw new Error('Choose a valid organisation activity filter and page.');
   }
   await requireAuditAccess(client, context);
   const start = (page - 1) * organisationActivityPageSize;
-  const readPage = organisationColumn => {
+  const readPage = column => {
+    const organisationColumn = column === 'organisation_id' ? column : 'organisation_id:organization_id';
     let query = client.from('org_audit_log').select(`${summaryFields},${organisationColumn}`);
     if (category) query = query.in('entity_type', categories[category]);
     const field = ['action', 'actor_email', 'created_at'].includes(sort?.field) ? sort.field : 'created_at';
@@ -29,12 +83,7 @@ export async function loadOrganisationActivity(client, context, category, page, 
       .range(start, start + organisationActivityPageSize);
     return context.signal ? query.abortSignal(context.signal) : query;
   };
-  let { data, error } = await readPage('organisation_id');
-  // The original July migration used US spelling. Keep the same result shape on those databases.
-  if (error?.code === '42703' && /\borg_audit_log\.organisation_id\b/.test(error.message)) {
-    context.signal?.throwIfAborted();
-    ({ data, error } = await readPage('organisation_id:organization_id'));
-  }
+  const { data, error } = await readActivity(readPage, context.signal);
   if (error) throw error;
   await requireAuditAccess(client, context);
   const rows = data || [];

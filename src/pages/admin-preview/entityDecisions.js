@@ -1,11 +1,16 @@
 import { requires4MReview } from '../../utils/organiserApproval.js';
 import { readAll } from './playersData.js';
 import { entityEqual, verifyEntityAccess } from './organisationFederationData.js';
+import { loadSanctionHistory } from './organisationActivityData.js';
 
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible,start_date,venue,city,sapa_status';
 const sanctionIdField = 'event_id_text:id::text';
 const sanctionFields = `${eventFields},event_status,cancelled_at,${sanctionIdField}`;
+const federationSanctionFields = [
+  sanctionFields, 'organisations(name)', 'organiser_name', 'end_date', 'start_time', 'end_time',
+  'entry_fee', 'default_match_format', 'points', 'license_required_default', 'sanctioning_details',
+].join(',');
 const amendmentFields = [
   'event_name','slug','organiser_name','organiser_logo_url','organiser_badge_text','city','venue','venues','address',
   'start_date','end_date','start_time','end_time','sapa_status','tournament_tag','description','points','points_breakdown',
@@ -123,7 +128,9 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     : { field:federation?'federation_id':'organisation_id', value:entity.id };
   const decisionField = action === 'amendment' ? 'pending_changes_status'
     : federation ? 'federation_sanction_status' : 'sanction_status';
-  const fields = action === 'amendment' ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',') : sanctionFields;
+  const fields = action === 'amendment'
+    ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',')
+    : federation ? federationSanctionFields : sanctionFields;
   const exactTarget = action === 'sanction' ? sanctionEventId(target) : null;
   if (action === 'sanction' && !exactTarget) throw new Error('The selected event could not be verified.');
   const targetId = action === 'sanction' && target.event_id_text != null ? exactTarget : target.id;
@@ -135,7 +142,11 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
   if (action === 'sanction') {
     if (sanctionEventId(data) !== exactTarget) throw new Error('The event approval response does not match the selected event.');
     if (sanctionCancelled(data)) throw new Error('This event was cancelled.');
-    return {action,name:data.event_name,row:{...data,id:targetId},scope,viaHost,decisionField,
+    // Audit entries are context for the reviewer, never input to the decision write.
+    const history = federation && context.includeHistory
+      ? await loadSanctionHistory(client, context, access, exactTarget, data.organisation_id) : null;
+    ensureCurrent(context);
+    return {action,name:data.event_name,row:{...data,id:targetId},scope,viaHost,decisionField,history,
       federationOnly: federation && !!data.organisation_id && requires4MReview(data.sapa_status),
       approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
   }

@@ -208,6 +208,45 @@
 .of-decision-review h3 { font-size: 18px; margin: 0; }
 .of-decision-review section > p { margin-top: 14px; }
 .of-decision-review .of-decision-actions:last-child { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--ap-line); }
+.of-review-intent {
+  margin-top: 16px; padding: 12px 14px; background: var(--ap-info-bg);
+  border-radius: var(--ap-radius); color: var(--ap-ink); line-height: 1.5;
+}
+.of-review-intent h4, .of-saved-edits h4 { margin: 0; font-size: 15px; }
+.of-review-intent h4 { color: var(--ap-info); }
+.of-notice .of-review-intent p { margin: 4px 0 0; }
+.of-date-warning {
+  display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0;
+  color: var(--ap-warning); font-weight: 600; font-size: 14px; line-height: 1.5;
+}
+.of-date-warning svg { flex: none; margin-top: 1px; }
+.of-review-facts {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px;
+  margin: 16px 0; font-size: 14px; line-height: 1.45;
+}
+.of-review-facts dt, .of-field-changes small { display: block; font-size: 13px; color: var(--ap-muted); }
+.of-decision-review .of-review-facts dd { font-weight: 600; margin: 2px 0 0; }
+.of-saved-edits { border-bottom: 1px solid var(--ap-line); }
+.of-sanction-terms { border-top: 1px solid var(--ap-line); }
+.of-saved-edits h4 { margin-top: 16px; }
+.of-decision-review .of-notice summary {
+  padding: 12px 0; min-height: 44px; cursor: pointer; font-size: 14px; font-weight: 600;
+  color: var(--ap-accent); line-height: 1.5; list-style: revert;
+}
+.of-sanction-terms p { white-space: pre-line; padding-bottom: 12px; }
+.of-field-changes { margin: 12px 0; font-size: 14px; line-height: 1.5; }
+.of-saved-edits .of-field-changes { margin-top: 0; }
+.of-field-changes dt { font-weight: 700; }
+.of-dialog .of-field-changes dd {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.of-field-changes dd > div { padding: 8px 12px; background: var(--ap-bg); border-radius: 8px; }
+.of-field-changes dd > div:last-child { background: var(--ap-info-bg); }
+.of-field-changes dd > div:last-child small { color: var(--ap-info); }
+@media (max-width: 480px) {
+  .of-review-facts, .of-dialog .of-field-changes dd { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 @media (max-width: 600px) {
   .of-requests li { grid-template-columns: minmax(0, 1fr); }
   .of-requests button { justify-self: start; }
