@@ -1,6 +1,7 @@
 -- Synthetic entries and the real mobile queue functions, inside live-admin-order's rollback.
 \i :draw_worker
 \ir ../../supabase/migrations/20261217070700_draw_publication_and_player_fixtures.sql
+\ir ../../supabase/migrations/20261217074600_quick_event_draw_publication.sql
 select set_config('request.jwt.claims','{}',true) as claims \gset
 -- Exercise both host and platform access to a real generated rotation.
 create function test_fixture.check_published_rotation(e bigint, draw_id uuid) returns void
@@ -14,8 +15,8 @@ begin
     'Silent publication must not alert players';
 end $$;
 \ir live-organiser-rotations.sql
-insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id)
-values (947810,'Draw test',current_date,current_date+3,'Court club','draw-test',true,test_fixture.draw_object(101));
+insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_quick_event)
+values (947810,'Draw test',current_date,current_date+3,'Court club','draw-test',true,test_fixture.draw_object(101),:quick_draw);
 insert into public.tournament_divisions(id,event_id,name,format) values (test_fixture.draw_object(721),947810,'Open','doubles');
 insert into public.admin_sidebar_permissions(email,role,module_permissions)
 values ('operator-3@example.invalid','custom','{"event-mgmt":{"allowedEvents":[947810]}}');
@@ -39,6 +40,25 @@ insert into public.tournament_schedules(event_id,source_fingerprint,assignments)
 values(947810,'test',jsonb_build_object(test_fixture.draw_object(771)::text,
   jsonb_build_object('court_name','Court 8','scheduled_start',current_date+1+time '10:00','scheduled_end',current_date+1+time '11:00')));
 
+\if :quick_draw
+do $$ declare event public.calendar;
+begin
+  select * into strict event from public.calendar where id=947810;
+  assert event.is_quick_event and private.tm_public_draw_event(event);
+  assert not private.tm_finish_public_tournament(event), 'No Quick Event ranking handover';
+  assert not has_function_privilege('authenticated','private.tm_assigned_draw_publisher(bigint,boolean)','execute');
+  assert not has_function_privilege('anon','private.tm_public_draw_event(public.calendar)','execute');
+  assert not private.tm_public_draw_event(jsonb_populate_record(event,'{"registration_access":"private"}'));
+  assert not private.tm_public_draw_event(jsonb_populate_record(event,'{"sanction_status":"pending"}'));
+  assert not private.tm_public_draw_event(jsonb_populate_record(event,'{"is_visible":false}'));
+  assert not private.tm_public_draw_event(jsonb_populate_record(event,'{"is_league":true}'));
+  assert not private.tm_public_draw_event(jsonb_populate_record(event,'{"is_weekly":true}'));
+  assert not private.tm_public_draw_event(jsonb_populate_record(event,'{"event_status":"completed"}'));
+  perform test_fixture.claims(3,3);
+  assert private.tm_assigned_draw_publisher(947810,false);
+  assert not private.tm_assigned_draw_score_allowed(947810), 'Score permissions must be unchanged';
+end $$;
+\endif
 set local role authenticated;
 select test_fixture.claims(7,7) as claims \gset
 select test_fixture.expect_state('select public.tm_draw_publication(947810,null)','42501');
@@ -49,6 +69,7 @@ select test_fixture.expect_state('select public.tm_draw_publication(947810,test_
 do $$ begin
   assert public.get_my_draw_fixtures()='[]';
   assert public.tm_draw_publication(947810,test_fixture.draw_object(101))#>>'{draws,0,status}'='draft';
+  assert public.tm_draw_publication(947810,test_fixture.draw_object(101))->>'available'='true';
   assert not has_function_privilege('anon','public.get_my_draw_fixtures()','EXECUTE');
   assert not has_table_privilege('authenticated','private.draw_player_alerts','SELECT');
 end $$;

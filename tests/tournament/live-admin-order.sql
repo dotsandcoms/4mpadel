@@ -313,7 +313,13 @@ end $$;
 \ir live-inbox.sql
 \ir invitational.sql
 \if :{?draw_worker}
+savepoint regular_publication;
+\set quick_draw false
 \ir draw-publication.sql
+rollback to savepoint regular_publication;
+\set quick_draw true
+\ir draw-publication.sql
+\unset quick_draw
 \endif
 \endif
 rollback;
