@@ -61,7 +61,35 @@ ${setup.replace('-- Install the reviewed Live function definitions here.',
       return ['\\echo Installing ' + version, "\\i '" + path + "'", ''].join('\n');
     }).join(''));
   }
+  const notifications = 'mobile/supabase/migrations/20260925120000_tournament_notifications.sql';
+  const delivery = 'mobile/supabase/migrations/20260925100000_push_delivery.sql';
+  const queue = readFileSync(new URL(notifications, root), 'utf8');
+  const jobs = queue.slice(queue.indexOf('CREATE TABLE public.tournament_notification_jobs('),
+    queue.indexOf('CREATE FUNCTION public.plan_tournament_push('));
+  assert.ok(jobs.includes('UNIQUE(event_id,email,topic)'));
+  const workerFixture = join(temporary, 'draw-notifications.sql');
+  writeFileSync(workerFixture, `
+alter table public.event_notification_follows add column created_at timestamptz default now();
+alter table public.players add column notification_prefs jsonb default '{}';
+create table public.push_outbox(id uuid primary key default gen_random_uuid(),email text,type text,title text,
+  body text,path text,data jsonb,status text,obsolete boolean default false,not_before timestamptz default now(),
+  created_at timestamptz default now(),expires_at timestamptz);
+create table public.notification_match_snapshots(match_id uuid primary key,state jsonb);
+create table public.notification_event_snapshots(event_id bigint primary key,state jsonb);
+drop function public.enqueue_push(text,text,text,text,text);
+drop function public.plan_tournament_push(bigint,text,text,text,text,text,text,text,jsonb,timestamptz,timestamptz);
+${jobs}
+${readFunction(delivery, 'public', 'enqueue_push')}
+${readFunction(delivery, 'public', 'push_preferences_for_email')}
+${readFunction(notifications, 'public', 'event_notification_participants').replace('CREATE FUNCTION','CREATE OR REPLACE FUNCTION')}
+${readFunction(notifications, 'public', 'plan_tournament_push')}
+${readFunction(notifications, 'public', 'notification_quiet_until')}
+${readFunction('mobile/supabase/migrations/20260928120000_dynamic_event_update_copy.sql', 'public', 'notification_event_details')}
+${readFunction('mobile/supabase/migrations/20260928140000_followed_registration_closed.sql', 'public', 'refresh_tournament_notifications')}
+${readFunction('mobile/supabase/migrations/20261008065214_following_important_tournament_updates.sql', 'public', 'push_delivery_context')}
+`);
   const result = spawnSync('psql', ['-X', '-q', '--host', host, '--dbname', 'fourm_prod_finish_fixture',
+    '-v', `draw_worker=${workerFixture}`,
     '-v', 'ON_ERROR_STOP=1', '-v', 'fixed_pair_release_compatibility=1', '-v', 'privacy_first=off',
     '-v', `fixed_pair_predecessors=${predecessorFixture}`, '-v', 'composed_tournament_release=1',
     '-v', `checkout_integrity=${checkoutIntegrityFixture}`, '-v', `tournament_live_release_order=${liveOrderFixture}`,

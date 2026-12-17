@@ -11,6 +11,7 @@ import { createHostScoringAccess } from './hostScoringAccess.js';
 import { readPublishedEventPoints } from '../../../utils/publicEventPoints.js';
 import { readEventRankingHandoff, readRankingHandoffPage } from './rankingHandoff.js';
 import { isFictionalRehearsalEventId, stagingProject } from '../../../utils/adminRehearsalTarget.js';
+import { createPublicationRequest } from '../drawPublication.js';
 
 // Exact current MAIN tm_* contracts, isolated from the legacy admin.
 const HOST_ROTATION_RESULTS = ['record_rotation_score', 'complete_rotation'];
@@ -637,6 +638,8 @@ async function requestUnstartedDrawReopening(data, draw, confirmation = null) {
 }
 
 return {
+    drawPublication: !usesFixedPairRehearsal && sessionId
+        ? createPublicationRequest(supabase, { userId, scopeId, hostEvent, isCurrent }) : undefined,
     canReviewUnstartedDrawReopening: (data, draw) => unstartedDrawReopeningScope(data, draw) !== null,
     reviewUnstartedDrawReopening: (data, draw) => requestUnstartedDrawReopening(data, draw),
     reopenUnstartedDraw: (data, draw, review, reason) => requestUnstartedDrawReopening(data, draw, { review, reason }),
