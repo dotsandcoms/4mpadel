@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../../supabaseClient';
+import { isPublicPlayer } from '../../pages/admin-preview/playersData.js';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery';
 import { Trash2, Edit2, Plus, X, CheckCircle, AlertCircle, Search, Users, CreditCard, Eye, EyeOff, Mail, ShieldAlert, Key, Image as ImageIcon, Upload, MapPin, Download, Calendar, ChevronDown, ChevronUp, TrendingUp } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -206,7 +207,7 @@ const PlayerManager = ({ canManageLicenses = false }) => {
         const full = players.filter(p => p.paid_registration === true && p.license_type === 'full').length;
         const temp = players.filter(p => p.paid_registration === true && p.license_type === 'temporary').length;
         const unpaid = total - (full + temp);
-        const visible = players.filter(p => p.approved !== false && p.paid_registration === true && p.license_type === 'full').length;
+        const visible = players.filter(isPublicPlayer).length;
 
         // Calculate Percentages
         const fullPercentage = total > 0 ? Math.round((full / total) * 100) : 0;
@@ -334,8 +335,8 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                 (filterPaid === 'temporary' && player.paid_registration === true && player.license_type === 'temporary') ||
                 (filterPaid === 'unpaid' && player.paid_registration !== true);
             const matchesActive = filterActive === 'all' ||
-                (filterActive === 'visible' && player.approved !== false && player.paid_registration === true && player.license_type === 'full') ||
-                (filterActive === 'hidden' && (player.approved === false || player.paid_registration !== true || player.license_type !== 'full'));
+                (filterActive === 'visible' && isPublicPlayer(player)) ||
+                (filterActive === 'hidden' && !isPublicPlayer(player));
             const matchesCategory = filterCategory === 'All' || player.category === filterCategory;
             const matchesRegion = filterRegion === 'All' || player.region === filterRegion;
             return matchesSearch && matchesPaid && matchesActive && matchesCategory && matchesRegion;
@@ -998,7 +999,7 @@ const PlayerManager = ({ canManageLicenses = false }) => {
                                         </td>
 
                                         <td className="py-3 px-4">
-                                            {player.approved !== false && player.paid_registration && player.license_type === 'full' ? (
+                                            {isPublicPlayer(player) ? (
                                                 <span className="flex items-center gap-1 text-green-400 text-xs"><Eye size={12} /> Visible</span>
                                             ) : (
                                                 <span className="flex items-center gap-1 text-gray-500 text-xs"><EyeOff size={12} /> Hidden</span>
