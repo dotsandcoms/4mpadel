@@ -19,3 +19,16 @@ test('turning late payments off respects the exact closing time and division ove
     assert.equal(isRegistrationPaymentClosed({ entries_close_at: '2026-10-18T10:00:00Z' }, { ...event, registration_closes_at: '2026-10-20' }, now), true);
     assert.equal(isRegistrationPaymentClosed(null, { allow_payments_after_close: false }, now), false);
 });
+
+test('division exceptions work in both directions without changing the registration deadline', () => {
+    const no = { ...closed, allow_payments_after_close: false };
+    const yes = { ...closed, allow_payments_after_close: true };
+    assert.equal(isRegistrationPaymentClosed({ allow_payments_after_close: true }, no, now), false);
+    assert.equal(isRegistrationPaymentClosed({ allow_payments_after_close: false }, yes, now), true);
+    for (const event of [yes, no]) {
+        assert.equal(isRegistrationPaymentClosed({ allow_payments_after_close: null }, event, now), event === no);
+        assert.equal(isRegistrationPaymentClosed({
+            allow_payments_after_close: false, entries_close_at: '2026-10-19T10:00:01Z',
+        }, event, now), false);
+    }
+});

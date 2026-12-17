@@ -3796,9 +3796,11 @@ const EventDetails = () => {
                                 Pay Entry <CreditCard className="w-4 h-4" />
                             </button>
                         )}
-                        {manualRegStatus.canPayPending && event.allow_payments_after_close !== false && registrationClosed && (
+                        {manualRegStatus.canPayPending && registrationClosed && (
                             <p className="text-xs text-amber-800/80 text-center leading-relaxed">
-                                Registration has closed. You can still pay for your existing entries.
+                                Registration has closed. {manualRegStatus.paymentsClosed
+                                    ? 'Only divisions still accepting payment are included.'
+                                    : 'You can still pay for your existing entries.'}
                             </p>
                         )}
                         {manualRegStatus.hasPendingPayment && manualRegStatus.paymentsClosed && !manualRegStatus.canPayPending && (
