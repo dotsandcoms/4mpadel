@@ -73,7 +73,7 @@ function Recipients({ state }) {
 
 function PlayerComposer({ state }) {
   const { thread, page, mode, changeDelivery, title, setTitle, body, setBody, busy, selected, scopes, scope, reply,
-    setReply, setReview, review, publish, ready } = state;
+    setReply, setReview, review, publish, ready, eventDirect, messageLimit } = state;
   const sendAs = scopes.find(item => item.id === scope);
   return <form className="ap-section ap-comms-panel" onSubmit={event => { event.preventDefault(); void publish(); }}>
     <h3>{thread ? 'Reply' : 'Write a message'}</h3>
@@ -81,22 +81,23 @@ function PlayerComposer({ state }) {
       <label className="ap-comms-field"><span>Delivery</span><SearchableDropdown value={mode} disabled={busy} onChange={event => changeDelivery(event.target.value)}>
         <option value="private">Separate private messages</option><option value="group">Shared group chat</option>
       </SearchableDropdown></label>
-      <p className="ap-comms-subtext">{mode === 'private' ? 'Players each receive a private invitation, and replies stay private.' : 'Players choose whether to join. Joined members can see each other’s names and messages.'}</p>
+      <p className="ap-comms-subtext">{eventDirect ? 'Messages go straight to each registered player’s inbox. Replies stay private.'
+        : mode === 'private' ? 'Players each receive a private invitation, and replies stay private.' : 'Players choose whether to join. Joined members can see each other’s names and messages.'}</p>
       {mode === 'group' && <label className="ap-comms-field"><span>Group name</span><input value={title} maxLength={60} disabled={busy} onChange={event => { setTitle(event.target.value); setReview(false); }} /></label>}
     </>}
     <ReplyDraft reply={reply} onCancel={() => { setReply(null); setReview(false); }} />
-    <label className="ap-comms-field"><span>{thread ? 'Message' : 'Introduction'}</span>
-      <textarea id="player-message-body" rows={5} value={body} maxLength={thread ? 4000 : 300}
+    <label className="ap-comms-field"><span>{thread || eventDirect ? 'Message' : 'Introduction'}</span>
+      <textarea id="player-message-body" rows={5} value={body} maxLength={messageLimit}
         disabled={busy || Boolean(thread && !page?.conversation.canSend)} onChange={event => { setBody(event.target.value); setReview(false); }} />
     </label>
-    <p className="ap-comms-subtext">{Array.from(body).length}/{thread ? '4,000' : '300'} · Push alerts keep your message text private.</p>
+    <p className="ap-comms-subtext">{Array.from(body).length}/{messageLimit === 4000 ? '4,000' : '300'} · Push alerts keep your message text private.</p>
     {review && <div className="ap-comms-review">
       <strong>{thread ? 'Send to this conversation' : mode === 'group' ? `Invite ${selected.length} players to “${title}”` : `Send privately to ${selected.length} players`}</strong>
       {sendAs && <p>Sending as {senderOption(sendAs).label}</p>}
       {!thread && <p>{selected.map(player => player.name).join(', ')}</p>}
       <p>{body}</p><div className="ap-comms-actions"><button type="button" className="ap-secondary" onClick={() => setReview(false)} disabled={busy}>Edit message</button></div>
     </div>}
-    <div className="ap-comms-actions"><button className="ap-primary" disabled={!ready}><Send size={15} aria-hidden="true" />{busy ? 'Sending…' : review ? thread ? 'Send message' : 'Send invitations' : 'Review message'}</button></div>
+    <div className="ap-comms-actions"><button className="ap-primary" disabled={!ready}><Send size={15} aria-hidden="true" />{busy ? 'Sending…' : review ? thread || eventDirect ? 'Send message' : 'Send invitations' : 'Review message'}</button></div>
     {thread && page?.conversation.reason && <p className="ap-comms-subtext">{page.conversation.reason}</p>}
   </form>;
 }

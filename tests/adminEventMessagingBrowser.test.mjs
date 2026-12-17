@@ -61,7 +61,7 @@ export const supabase = {
     if (action === 'admin_players') return { data: data.query === 'Sam' ? [
       { id: '26', name: 'Sam Hill', home_club: 'Island Padel' }, { id: '27', name: 'Sam West' },
     ] : [] };
-    if (action === 'admin_send') return { data: [{ id: personal.id, status: window.waiting ? 'waiting' : 'requested' }] };
+    if (action === 'admin_send') return { data: [{ id: personal.id, status: window.waiting ? 'waiting' : 'sent' }] };
     if (action === 'read' && data.conversationId === personal.id) return { data: { conversation: personal, messages: [
       { id: 'response', seq: 2, body: 'See you on court' },
     ] } };
@@ -356,6 +356,8 @@ test('organisers can search for one event player, send privately and read replie
   await badge('2 unread messages');
   await waitForText('6 eligible app accounts');
   await page.locator('label::-p-text(Individual player)').click();
+  await waitForText('straight to the selected player’s inbox');
+  assert.equal(await page.$eval('#em-message', el => el.maxLength), 4000);
   const search = '[aria-label="Compose event message"] input[type="search"]';
   await page.type(search, 'No match');
   await waitForText('No eligible players found for this event.');
@@ -378,7 +380,7 @@ test('organisers can search for one event player, send privately and read replie
   await click('Review message');
   await waitForText('Private message to Sam Hill');
   await click('Send private message');
-  await waitForText('Private invitation sent to Sam Hill.');
+  await waitForText('Private message sent to Sam Hill.');
   const [sent] = await calls('admin_send');
   assert.deepEqual(sent.playerIds, [26]);
   assert.equal(sent.scope, 'event:77');
@@ -392,7 +394,8 @@ test('organisers can search for one event player, send privately and read replie
   await page.type('#em-message', 'Private follow-up');
   await click('Review message');
   await click('Send private message');
-  await waitForText('This message was not sent.');
+  await waitForText('Delivery could not be confirmed.');
+  assert.equal(await page.$eval('#em-message', el => el.value), 'Private follow-up');
   await page.locator('label::-p-text(All registered players)').click();
   assert.equal(await page.$eval('#em-message', el => el.value), '');
   assert.equal(await page.$(search), null);

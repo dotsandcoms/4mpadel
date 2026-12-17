@@ -151,7 +151,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
     const publish = async () => {
         if (!conversation?.canSend || sending.current || !body.trim()) return;
         if (individual) {
-            if (!playerAccess || !player || kind !== 'event_announcements' || body.length > 300
+            if (!playerAccess || !player || kind !== 'event_announcements' || body.length > 4000
                 || !Number.isSafeInteger(Number(player.id)) || Number(player.id) < 1 || String(analytics?.event?.id) !== eventId) return;
         } else if (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0)) return;
         const payload = individual
@@ -167,15 +167,10 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
             if (!alive.current || epoch !== version.current) return;
             if (individual) {
                 const receipt = result?.[0];
-                if (result?.length !== 1 || !receipt?.id || !['requested', 'sent', 'waiting'].includes(receipt.status)) {
+                if (result?.length !== 1 || !receipt?.id || receipt.status !== 'sent') {
                     throw new Error('Delivery could not be confirmed. Check Player messages before trying again.');
                 }
-                if (receipt.status === 'waiting') {
-                    setReview(false);
-                    setError(player.name + ' still needs to accept your earlier invitation. This message was not sent.');
-                    return;
-                }
-                setFeedback((receipt.status === 'requested' ? 'Private invitation sent to ' : 'Private message sent to ') + player.name + '.');
+                setFeedback('Private message sent to ' + player.name + '.');
                 setBody(''); setPlayer(null); setReview(false); retry.current = null;
                 refreshCounts?.();
                 return;

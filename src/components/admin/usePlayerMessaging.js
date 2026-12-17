@@ -104,8 +104,10 @@ export function usePlayerMessaging({ rpc, owner, eventScope, refreshCounts }) {
         else if (selected.length >= (mode === 'group' ? 19 : 50)) setError(mode === 'group' ? 'Choose up to 19 players for a group.' : 'Choose up to 50 players per private send.');
         else setSelected(items => [...items, player]);
     };
+    const eventDirect = mode === 'private' && scope.startsWith('event:');
+    const messageLimit = thread || eventDirect ? 4000 : 300;
     const publish = async () => {
-        if (lock.current || !scope || !body.trim() || (!thread && !selected.length) || (mode === 'group' && !thread && (selected.length < 2 || title.trim().length < 2))) return;
+        if (lock.current || !scope || !body.trim() || body.length > messageLimit || (!thread && !selected.length) || (mode === 'group' && !thread && (selected.length < 2 || title.trim().length < 2))) return;
         if (!review) { setReview(true); return; }
         const version = epoch.current;
         const payload = thread ? { conversationId: thread, body: body.trim(), replyId: reply?.id } : { scope, mode, title: title.trim(), body: body.trim(), playerIds: selected.map(row => Number(row.id)).sort((a,b) => a-b) };
@@ -116,7 +118,15 @@ export function usePlayerMessaging({ rpc, owner, eventScope, refreshCounts }) {
             if (!alive.current || version !== epoch.current) return;
             setBody(''); setReview(false); setReply(null); retry.current = null;
             if (thread) { setFeedback('Message sent.'); await loadThread(thread); }
-            else { const waiting = result.filter(row => row.status === 'waiting').length; setFeedback(`${result.length - waiting} conversation${result.length - waiting === 1 ? '' : 's'} updated${waiting ? ` · ${waiting} still awaiting acceptance` : ''}. New recipients receive an invitation first.`); setSelected([]); setQuery(''); setPlayers([]); setView('inbox'); }
+            else {
+                const waiting = result.filter(row => row.status === 'waiting').length;
+                const updated = result.length - waiting;
+                const invited = result.some(row => row.status === 'requested');
+                setFeedback(`${updated} conversation${updated === 1 ? '' : 's'} updated.`
+                    + (invited ? ' New recipients received invitations.' : '')
+                    + (waiting ? ` ${waiting} still awaiting acceptance.` : ''));
+                setSelected([]); setQuery(''); setPlayers([]); setView('inbox');
+            }
             await loadInbox();
         } catch (e) { if (alive.current && version === epoch.current) setError(e.message); }
         finally { if (alive.current && version === epoch.current) { lock.current = false; setBusy(false); } }
@@ -129,12 +139,12 @@ export function usePlayerMessaging({ rpc, owner, eventScope, refreshCounts }) {
     };
     const changeDelivery = value => { setMode(value); setReview(false); retry.current = null; };
     const globalAudience = scope.startsWith('org:') && scopes.some(row => row.id === scope && row.globalAudience === true);
-    const ready = !busy && !!body.trim() && (thread ? !!page?.conversation.canSend : !!scope && selected.length > 0 && (mode !== 'group' || selected.length >= 2 && selected.length <= 19 && title.trim().length >= 2));
+    const ready = !busy && !!body.trim() && body.length <= messageLimit && (thread ? !!page?.conversation.canSend : !!scope && selected.length > 0 && (mode !== 'group' || selected.length >= 2 && selected.length <= 19 && title.trim().length >= 2));
     return {
         scopes, scope, eventScope, query, setQuery, players, selected, mode, changeDelivery, title, setTitle, body, setBody,
         review, setReview, rows, setRows, thread, page, reply, setReply, view, setView, filters, cursors, setCursors,
         next, inboxLoading, inboxError, searchError, setSearchAttempt, loading, busy, error, feedback,
         loadInbox, loadThread, clearDraft, changeFilter, chooseScope, showInbox, openConversation, toggle,
-        publish, remove, globalAudience, ready
+        publish, remove, globalAudience, ready, eventDirect, messageLimit
     };
 }

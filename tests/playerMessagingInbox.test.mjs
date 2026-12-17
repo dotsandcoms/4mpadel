@@ -10,7 +10,7 @@ window.crypto.randomUUID=()=> 'fixture-key-'+Math.random();
 window.__calls=[];window.__rows=Array.from({length:121},(_,n)=>({id:'chat-'+n,title:n===0?'Brad Elin':n===1?'Testing Group Chats':'Player '+n,group:n===1,scope:org,senderLabel:'10by20 Events',participants:n===1?['Brad Elin','Mark Stillerman']:['Brad Elin'],participantCount:n===1?2:1,unread:n===0?3:0,waitingCount:n===2?1:0,canSend:true,preview:n===0?'Can you confirm our next match time?':'Thanks, see you on court.',lastMessageMine:n===1,updatedAt:'2026-11-16T07:10:00Z'}));
 window.__rpc=async(action,data={})=>{
  window.__calls.push({action,data});
- if(action==='admin_scopes')return [{id:'platform',label:'4M platform'},{id:org,label:'10by20 Events',globalAudience:window.__globalAudience===true}];
+ if(action==='admin_scopes')return [{id:'platform',label:'4M platform'},{id:org,label:'10by20 Events',globalAudience:window.__globalAudience===true},{id:'event:77',label:'Event audience · Invitational'}];
  if(action==='admin_inbox_page'){
   if(window.__inboxFail)throw Error('Connection unavailable.');
   const rows=window.__rows.filter(r=>(!data.query||r.title.toLowerCase().includes(data.query.toLowerCase()))&&(data.status!=='unread'||r.unread)&&(data.status!=='waiting'||r.waitingCount)&&(data.kind==='all'||(data.kind==='group')===r.group)&&(data.scope==='all'||data.scope===r.scope));
@@ -54,6 +54,7 @@ test('server search and filters survive opening and replying to a conversation',
 }finally{await page.close();}});
 test('organisation player search has its own error and retry, rather than a false empty result',async()=>{const page=await open();try{
  await click(page,'New message');await chooseOrg(page);await page.evaluate(()=>window.__searchFail=true);await page.type('[aria-label="Search authorised players"]','brad');
+ assert.equal(await page.$eval('#player-message-body',el=>el.maxLength),300);
  await page.waitForSelector('.pm-search-error');assert.doesNotMatch(await page.$eval('body',n=>n.textContent),/No eligible players match/);
  await page.evaluate(()=>window.__searchFail=false);await click(page,'Retry player search');await page.waitForSelector('.pm-player');
  assert(await page.evaluate(()=>window.__calls.some(c=>c.action==='admin_players'&&c.data.scope.startsWith('org:')&&c.data.query==='brad')));
@@ -62,6 +63,33 @@ test('organisation player search has its own error and retry, rather than a fals
  await click(page,'Send private messages');await page.waitForSelector('.pm-table');
  assert(await page.evaluate(()=>window.__calls.some(c=>c.action==='admin_send'&&c.data.scope.startsWith('org:')&&c.data.playerIds[0]===42)));
 }finally{await page.close();}});
+test('private event messages use the full message limit and groups still invite', async () => {
+ const page=await open();
+ try {
+  await click(page,'New message');
+  await page.click('#player-message-scope');
+  await page.type('#player-message-scope','Invitational');
+  await page.waitForSelector('[role="option"]');
+  await page.click('[role="option"]');
+  const limit=()=>page.$eval('#player-message-body',el=>el.maxLength);
+  assert.equal(await limit(),4000);
+  assert.match(await page.$eval('.pm-composer',el=>el.textContent),/straight to each registered player/);
+  await page.select('#player-message-delivery','group');
+  assert.equal(await limit(),300);
+  await page.select('#player-message-delivery','private');
+  await page.type('[aria-label="Search authorised players"]','brad');
+  await page.waitForSelector('.pm-player input');
+  await page.click('.pm-player input');
+  await page.focus('#player-message-body');
+  await page.keyboard.sendCharacter('x'.repeat(301));
+  await page.waitForFunction(()=>document.querySelector('.pm-composer').textContent.includes('301/4,000'));
+  await click(page,'Review message');
+  await click(page,'Send private messages');
+  await page.waitForSelector('.pm-table');
+  assert.doesNotMatch(await page.$eval('.em-feedback',el=>el.textContent),/invitation/i);
+  assert.ok(await page.evaluate(()=>window.__calls.some(c=>c.action==='admin_send'&&c.data.scope==='event:77'&&c.data.body.length===301)));
+ } finally { await page.close(); }
+});
 test('failed inbox loads can retry and a stale reply cannot replace filtered results',async()=>{const page=await open();try{
  await page.evaluate(()=>window.__inboxFail=true);await click(page,'Refresh list');await page.waitForSelector('.pm-queue-error');assert.doesNotMatch(await page.$eval('body',n=>n.textContent),/No conversations match/);
  await page.evaluate(()=>window.__inboxFail=false);await click(page,'Retry conversations');await page.waitForSelector('.pm-conversation-link');
