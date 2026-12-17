@@ -16,9 +16,12 @@
 .ap-comms-panel > h3 { font-size: 16px; }
 .ap-comms-subtext { color: var(--ap-muted); line-height: 1.55; }
 .ap-comms-tab-bar { margin: 0; }
+.ap-comms-tab-bar button[aria-pressed="true"] { color: var(--ap-accent); border-bottom-color: var(--ap-accent); }
 .ap-comms-grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(280px,1fr); gap: 16px; align-items: start; }
 .ap-comms-filter { display: grid; grid-template-columns: minmax(0,1.5fr) repeat(2,minmax(120px,1fr)); gap: 12px; }
 .ap-comms-fields, .ap-comms-field { display: grid; gap: 7px; min-width: 0; }
+.ap-messaging fieldset.ap-comms-fields { border: 0; margin: 0; padding: 0; }
+.ap-messaging .ap-comms-fields legend { padding: 0; margin-bottom: 7px; font-weight: 700; }
 .ap-comms-field > span { color: var(--ap-muted); font-size: 12px; font-weight: 650; }
 .ap-comms-field > :is(input, textarea) {
   width: 100%;
@@ -91,6 +94,9 @@
 @media (max-width: 620px) {
   .ap-communications .ap-page-heading, .ap-comms-pager { align-items: flex-start; flex-direction: column; }
   .ap-comms-panel { padding: 13px; }
+  .ap-messaging .ap-comms-definition { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ap-messaging .ap-comms-inline-row { min-width: 0; }
+  .ap-messaging .ap-comms-tab-bar button { padding-inline: 8px; font-size: 12px; }
   .ap-comms-filter { grid-template-columns: minmax(0,1fr); }
 }
 .ap-comms-conversation { display: grid; gap: 12px; max-height: 550px; min-height: 75px; overflow: auto; overscroll-behavior: contain; }

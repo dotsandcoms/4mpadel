@@ -10,7 +10,7 @@ async function rpc(action, data = {}) {
     }
     return result.data;
 }
-export function useEventMessaging({ initialEventId = '', initialActorId = null } = {}) {
+export function useEventMessaging({ initialEventId = '', initialActorId = null, eventOnly = false } = {}) {
     const [workspace, setWorkspace] = useState('events');
     const [chosenEvent, setChosenEvent] = useState(null);
     const [events, setEvents] = useState([]), [eventId, setEventId] = useState(initialEventId), [channels, setChannels] = useState([]), [kind, setKind] = useState('event_announcements');
@@ -23,7 +23,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     const [targetDivisions, setTargetDivisions] = useState(null), [audience, setAudience] = useState(null), [audienceLoading, setAudienceLoading] = useState(false);
     const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
     const eventReady = Boolean(status?.enabled);
-    const canUsePlayerMessages = Boolean(status?.enabled && status.groupsEnabled && !status.eventStaffOnly);
+    const canUsePlayerMessages = Boolean(!eventOnly && status?.enabled && status.groupsEnabled && !status.eventStaffOnly);
     const version = useRef(0), alive = useRef(true), sending = useRef(false), retry = useRef(null), owner = useRef(initialActorId);
     const conversation = channels.find(c => c.kind === kind);
     // Event selection clears the previous conversation, while account changes
@@ -77,7 +77,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
     }, [clearEvent, eventId, kind, eventReady]);
     useEffect(() => { audienceEpoch.current++; setTargetDivisions(null); setAudience(null); setPage(null); setChannels([]); setBody(''); setReply(null); setReview(false); setReports([]); setEntrants([]); void open(); }, [open]);
     useEffect(() => {
-        if (!eventReady) return;
+        if (eventOnly || !eventReady) return;
         const epoch = ++directoryEpoch.current;
         setDirectoryLoading(true);
         setDirectoryError('');
@@ -89,7 +89,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
                 .finally(() => { if (alive.current && epoch === directoryEpoch.current) setDirectoryLoading(false); });
         }, 250);
         return () => { clearTimeout(timer); if (directoryEpoch.current === epoch) directoryEpoch.current = epoch + 1; };
-    }, [eventReady, status, eventQuery]);
+    }, [eventOnly, eventReady, status, eventQuery]);
     const targetKey = targetDivisions === null ? 'all' : targetDivisions.join(',');
     useEffect(() => {
         const request = ++audienceEpoch.current;
@@ -171,7 +171,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null }
         },
         onSelect: id => {
             const event = events.find(item => String(item.id) === id);
-            if (!event || id === eventId || directoryLoading) return;
+            if (eventOnly || !event || id === eventId || directoryLoading) return;
             clearEvent();
             setChosenEvent(event);
             setEventId(id);
