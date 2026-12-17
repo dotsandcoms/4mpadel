@@ -60,7 +60,8 @@ function query(resolve) {
   let changes;
   const builder = {
     eq: (column, value) => { filters[column] = value; return builder; },
-    select: () => builder, ilike: () => builder, neq: () => builder,
+    select: () => builder, ilike: () => builder, neq: () => builder, in: () => builder,
+    limit: value => { filters.limit = value; return builder; },
     update: value => { changes = value; return builder; },
     maybeSingle: () => builder, single: () => builder,
     then: (fulfilled, rejected) => Promise.resolve().then(() => ok(resolve(filters, changes))).then(fulfilled, rejected),
@@ -150,6 +151,213 @@ test('native checkout initializes once, resumes after rename and returns the ins
   assert.equal((await callback(receipt.reference, 518)).status, 400);
   assert.equal((await callback('MOBILE-UNKNOWN-17949878596810000000043')).status, 400);
 });
+
+const stageUrl = 'https://cefmzkwabdqqoagxhekc.supabase.co';
+const stageEnv = {
+  SUPABASE_URL: stageUrl,
+  DENO_DEPLOYMENT_ID: 'cefmzkwabdqqoagxhekc_function_1',
+  FOURM_PAID_STAGING_EVENT_ID: '899200001',
+  FOURM_PAID_STAGING_PAYER_ID: user.id,
+  PAYSTACK_SECRET_KEY_TEST: 'sk_test_fixture',
+  NATIVE_NAMED_PAYSTACK_REFERENCES: 'off',
+};
+const stageEvent = {
+  id: 899200001, event_name: 'Paid rehearsal example', slug: 'paid-rehearsal-example',
+  is_manual: true, is_visible: true, sanction_status: 'approved', registration_access: 'code',
+  allow_payments: true, payment_method: 'platform', entry_fee: 300,
+};
+const stagePayer = { ...user, email: 'rehearsal-example-001@example.test', email_confirmed_at: '2026-12-01T00:00:00Z' };
+const stagePartner = { ...user, id: 9, name: 'Fictional partner', email: 'rehearsal-example-196@example.test' };
+const stagedInput = {
+  eventId: stageEvent.id, action: 'checkout', mode: 'register', isTest: true, accessGrantId: 'grant',
+  selections: [{ divisionId: 'open', partnerEmail: stagePartner.email, payForPartner: true }],
+  agreed: true, acceptedTotal: 600, attemptId,
+};
+
+function stagedCheckoutFixture(options = {}) {
+  const calls = [];
+  let receipt;
+  let initialized;
+  const eventRow = { ...stageEvent, ...options.event };
+  const authUser = { ...stagePayer, ...options.user };
+  const authenticated = {
+    auth: { getUser: async () => ok({ user: authUser }) },
+    from: table => query(filters => {
+      calls.push('read:' + table);
+      const data = {
+        calendar: () => { assert.equal(filters.id, stageEvent.id); return eventRow; },
+        players: () => ({ ...stagePayer, id: 8, ...options.profile }),
+        event_registrations: () => options.registrations ?? [],
+        tournament_divisions: () => [{ id: 'open', name: 'Open', license_required: options.licenceRequired, ...options.division }],
+        commerce_config: () => ({ event_fee_percent: 0, temp_license_enabled: true, temp_license_price: 100 }),
+        license_seasons: () => ({}),
+      };
+      assert.ok(table in data, table);
+      return data[table]();
+    }),
+    rpc: async (name, params) => {
+      calls.push('authenticated-rpc:' + name);
+      if (name === 'event_access_grant_valid') {
+        assert.deepEqual(params, { p_event_id: stageEvent.id, p_grant_id: 'grant' });
+        return ok(options.grant !== false);
+      }
+      if (name === 'find_registration_partner') {
+        assert.equal(params.p_event_id, stageEvent.id);
+        assert.equal(params.p_email, stagePartner.email);
+        return ok([stagePartner]);
+      }
+      if (name === 'get_event_registrations_for_matching') return ok(options.registrations ?? []);
+      assert.equal(name, 'player_license_eligibility');
+      return ok({ full: !options.licenceRequired, purchase_year: 2026 });
+    },
+  };
+  const service = {
+    from: table => query(filters => {
+      assert.equal(table, 'event_registrations');
+      assert.deepEqual(filters, { event_id: stageEvent.id, limit: 1000 });
+      calls.push('read:fictional-roster');
+      return options.roster ?? [];
+    }),
+    rpc: async (name, params) => {
+      calls.push('service-rpc:' + name);
+      if (name === 'prepare_native_checkout_payment') {
+        assert.equal(params.p_app_reference, appToken);
+        assert.match(params.p_gateway_reference, /^MOBILE-PAID-REHEARSAL-EXAMPLE-\d{23}$/);
+        assert.equal(params.p_event_id, stageEvent.id);
+        assert.equal(params.p_player_id, 8);
+        assert.equal(params.p_is_test, true);
+        assert.equal(params.p_metadata.staging_payer_auth_id, stagePayer.id);
+        assert.deepEqual(params.p_metadata.covers.map(cover => cover.email), [stagePayer.email, stagePartner.email]);
+        assert.deepEqual(params.p_metadata.registration_rows.map(row => row.email), [stagePayer.email, stagePartner.email]);
+        receipt ??= {
+          id: 'payment', player_id: 8, event_id: stageEvent.id, status: 'processing', amount: params.p_amount,
+          is_test: true, reference: params.p_gateway_reference, ...options.receipt,
+          metadata: { ...params.p_metadata, reference: params.p_gateway_reference, ...options.metadata },
+        };
+        return ok(receipt);
+      }
+      if (name === 'save_native_checkout_url') {
+        assert.deepEqual(params, { p_reference: receipt.reference, p_url: checkoutUrl });
+        receipt.metadata.native_authorization_url = params.p_url;
+        return ok(params.p_url);
+      }
+      assert.equal(name, 'resolve_native_checkout_reference');
+      return ok(receipt?.reference === params.p_reference && !options.missingAlias
+        ? { app_reference: options.alias ?? appToken, gateway_reference: receipt.reference, event_id: stageEvent.id } : null);
+    },
+  };
+  const handler = nativeHandler((_url, key) => key === 'service' ? service : authenticated, async (url, options) => {
+    calls.push('provider');
+    assert.equal(url, 'https://api.paystack.co/transaction/initialize');
+    assert.equal(options.headers.Authorization, 'Bearer sk_test_fixture');
+    initialized = JSON.parse(options.body);
+    assert.equal(initialized.reference, receipt.reference);
+    assert.deepEqual(initialized.metadata, {
+      source: 'manual_event', reference: receipt.reference, event_id: stageEvent.id, is_test: true,
+    });
+    assert.equal(initialized.amount, 60000);
+    assert.deepEqual(initialized.channels, ['card']);
+    assert.equal(initialized.callback_url, stageUrl + '/functions/v1/native-event-checkout/return?event_id=899200001');
+    return Response.json({ status: true, data: { authorization_url: checkoutUrl, reference: receipt.reference } });
+  }, { ...stageEnv, ...options.env });
+  return { handler, calls, initialized: () => initialized };
+}
+
+test('protected staging quotes and starts named test checkout, retries and returns to the expected app entry', async () => {
+  const { handler, calls, initialized } = stagedCheckoutFixture();
+  const send = input => handler(post('native-event-checkout', input));
+  const quote = await send({ ...stagedInput, action: 'quote' });
+  assert.equal(quote.status, 200);
+  assert.equal((await quote.json()).quote.total, 600);
+  assert.equal(calls.some(call => call.startsWith('service-rpc:') || call === 'provider'), false);
+
+  for (let index = 0; index < 2; index++) {
+    const response = await send(stagedInput);
+    const body = await response.json();
+    assert.equal(response.status, 200, JSON.stringify(body));
+    assert.equal(body.reference, appToken);
+    assert.equal(body.authorizationUrl, checkoutUrl);
+  }
+  assert.equal(calls.filter(call => call === 'provider').length, 1);
+  assert.equal(calls.includes('authenticated-rpc:reserve_event_registration_places'), false);
+  const callback = new URL(initialized().callback_url);
+  callback.searchParams.set('trxref', initialized().reference);
+  const returned = await handler(new Request(callback));
+  assert.equal(returned.status, 302);
+  assert.deepEqual(parsePaymentReturn(returned.headers.get('Location')), { eventId: '899200001', reference: appToken });
+  for (const query of [
+    { trxref: appToken },
+    { trxref: initialized().reference, reference: appToken },
+    { event_id: '899200002' },
+    { mode: 'pay' },
+  ]) {
+    const changed = new URL(callback);
+    for (const [key, value] of Object.entries(query)) changed.searchParams.set(key, value);
+    assert.equal((await handler(new Request(changed))).status, 400);
+  }
+});
+
+for (const [label, setup, input, status] of [
+  ['missing test key', { env: { PAYSTACK_SECRET_KEY_TEST: undefined } }, {}, 503],
+  ['live key in test slot', { env: { PAYSTACK_SECRET_KEY_TEST: 'sk_live_fixture' } }, {}, 503],
+  ['missing payer configuration', { env: { FOURM_PAID_STAGING_PAYER_ID: undefined } }, {}, 503],
+  ['different project URL', { env: { SUPABASE_URL: 'https://production.example.test' } }, {}, 503],
+  ['noncanonical Staging URL without configuration', {
+    env: { SUPABASE_URL: stageUrl + '/', DENO_DEPLOYMENT_ID: undefined,
+      FOURM_PAID_STAGING_EVENT_ID: undefined, FOURM_PAID_STAGING_PAYER_ID: undefined },
+  }, {}, 503],
+  ['conflicting deployment project', { env: { DENO_DEPLOYMENT_ID: 'wrong_function_1' } }, {}, 503],
+  ['caller is not the designated payer', { user: { id: '61ecac36-0000-4000-8000-000000000000' } }, {}, 403],
+  ['payer email is unconfirmed', { user: { email_confirmed_at: null } }, {}, 403],
+  ['different event', {}, { eventId: stageEvent.id + 1 }, 403],
+  ['live payment mode', {}, { isTest: false }, 403],
+  ['paying an existing entry', {}, { mode: 'pay' }, 403],
+  ['register now, pay later', {}, { paymentIntent: 'reserve' }, 403],
+  ['payer email outside the fixture namespace', { user: { email: 'rehearsal-other-001@example.test' } }, {}, 400],
+  ['player profile email is different', { profile: { email: 'rehearsal-example-002@example.test' } }, {}, 400],
+  ['incorrect fixture slug', { event: { slug: 'nationals-rehearsal-example' } }, {}, 400],
+  ['hidden fixture', { event: { is_visible: false } }, {}, 400],
+  ['public registration', { event: { registration_access: 'public' } }, {}, 400],
+  ['bad code grant', { grant: false }, {}, 400],
+  ['organisation settlement enabled', { event: { paystack_subaccount_checkout: true } }, {}, 400],
+  ['free fixture', { event: { payment_method: 'free' } }, {}, 400],
+  ['zero price', { division: { entry_fee: 0 } }, { acceptedTotal: 0 }, 400],
+  ['licence in cart', { licenceRequired: true }, {
+    licenseChoice: 'temporary',
+    selections: [{ ...stagedInput.selections[0], licenseChoice: 'temporary' }],
+  }, 400],
+  ['real or out-of-scope partner', {}, { selections: [{ ...stagedInput.selections[0], partnerEmail: 'rehearsal-other-196@example.test' }] }, 400],
+  ['suffix outside the fictional fixture', {}, { selections: [{ ...stagedInput.selections[0], partnerEmail: 'rehearsal-example-197@example.test' }] }, 400],
+  ['cart does not pay for both included rows', {}, { selections: [{ ...stagedInput.selections[0], payForPartner: false }] }, 400],
+  ['pre-existing non-test registrations', { roster: [{ email: stagePayer.email, is_test: false }] }, {}, 400],
+  ['pre-existing test registrations outside the fixture', { roster: [{ email: 'real@example.test', is_test: true }] }, {}, 400],
+  ['attempt that cannot be reconciled to an app reference', {}, { attemptId: 'a'.repeat(36) }, 400],
+]) {
+  test('protected staging rejects ' + label + ' before writes and provider calls', async () => {
+    const { handler, calls } = stagedCheckoutFixture(setup);
+    const response = await handler(post('native-event-checkout', { ...stagedInput, ...input }));
+    assert.equal(response.status, status, await response.text());
+    assert.equal(calls.some(call => call.startsWith('service-rpc:') || call === 'provider'), false);
+    assert.equal(calls.includes('authenticated-rpc:reserve_event_registration_places'), false);
+  });
+}
+
+for (const [label, options] of [
+  ['cached live payment', { receipt: { is_test: false, status: 'success' } }],
+  ['cached organisation settlement', { metadata: { organisation_paystack_required: true, native_authorization_url: checkoutUrl } }],
+  ['different payer marker', { metadata: { staging_payer_auth_id: '61ecac36-0000-4000-8000-000000000000' } }],
+  ['an unnamed legacy receipt', { receipt: { reference: oldToken } }],
+  ['no private reference mapping', { missingAlias: true }],
+  ['a reference mapping belonging to a different attempt', { alias: oldToken }],
+]) {
+  test('protected staging rejects ' + label + ' before returning a payment link', async () => {
+    const { handler, calls } = stagedCheckoutFixture(options);
+    const response = await handler(post('native-event-checkout', stagedInput));
+    assert.equal(response.status, 400, await response.text());
+    assert.equal(calls.includes('provider'), false);
+    assert.equal(calls.includes('service-rpc:save_native_checkout_url'), false);
+  });
+}
 
 for (const [requested, reference] of [[appToken, namedReference], [oldToken, oldToken]]) {
   test(`confirms a ${reference === oldToken ? 'legacy' : 'named'} checkout against its original Paystack charge`, async () => {

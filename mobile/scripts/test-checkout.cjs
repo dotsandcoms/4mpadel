@@ -4,6 +4,7 @@ const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const references = require('../supabase/functions/native-event-checkout/references.mjs');
+const stagingCheckout = require('../supabase/functions/native-event-checkout/staging-checkout.mjs');
 const source = ts.transpileModule(fs.readFileSync('supabase/functions/native-event-checkout/index.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -36,8 +37,21 @@ function server(overrides = {}) {
       return query;
     },
   };
-  vm.runInNewContext(source, { exports: {}, require: name => name === './references.mjs' ? references : { createClient: () => client },
-    Deno: { env: { get: name => name === 'PUSH_TEST_RECIPIENTS' ? overrides.testRecipients : 'test' }, serve: fn => { handler = fn; } },
+  const env = {
+    SUPABASE_URL: 'test',
+    SUPABASE_ANON_KEY: 'test',
+    SUPABASE_SERVICE_ROLE_KEY: 'test',
+    PAYSTACK_SECRET_KEY: 'test',
+    PAYSTACK_SECRET_KEY_TEST: 'test',
+    PUSH_TEST_RECIPIENTS: overrides.testRecipients,
+  };
+  const imports = {
+    './references.mjs': references,
+    './staging-checkout.mjs': stagingCheckout,
+    'https://esm.sh/@supabase/supabase-js@2': { createClient: () => client },
+  };
+  vm.runInNewContext(source, { exports: {}, require: name => imports[name],
+    Deno: { env: { get: name => env[name] }, serve: fn => { handler = fn; } },
     Response, Request, URL, Date: overrides.now ? class extends Date { constructor(...args) { super(...(args.length ? args : [overrides.now])); } static now() { return new Date(overrides.now).getTime(); } } : Date, Intl, Number, Set, Error, JSON, AbortSignal,
     fetch: async (url, options) => {
       if (url === 'https://api.paystack.co/transaction/initialize' && overrides.gateway) {

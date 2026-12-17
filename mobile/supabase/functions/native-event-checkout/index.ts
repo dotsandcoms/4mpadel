@@ -2,6 +2,7 @@
 // remains owned by the existing confirm-manual-payment and webhook functions.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { nativeAppReference, nativePaystackReference, nativeCheckoutReturn, nativeCheckoutDetailsMatch } from './references.mjs';
+import { paidStagingCheckout, stagingCheckoutContact, isStagingEntryCart, stagingGatewayReference } from './staging-checkout.mjs';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { ...cors, 'Content-Type': 'application/json' } });
@@ -14,11 +15,29 @@ const feeFor = (event: any, division: any) => event.early_bird_ends_at && new Da
   ? Number(event.early_bird_fee) : Number(division.entry_fee ?? event.entry_fee ?? 0);
 
 Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
+  let staging: ReturnType<typeof paidStagingCheckout>;
+  try {
+    staging = paidStagingCheckout((key: string) => Deno.env.get(key));
+  } catch {
+    return json({ error: 'Test event checkout is unavailable.' }, 503);
+  }
   if (req.method === 'GET' && new URL(req.url).pathname.endsWith('/native-event-checkout/return')) {
     try {
-      const target = await nativeCheckoutReturn(new URL(req.url).searchParams, (reference: string) => {
+      const params = new URL(req.url).searchParams;
+      if (staging) {
+        const reference = params.get('reference');
+        const trxref = params.get('trxref');
+        if (params.get('event_id') !== String(staging.eventId) || params.has('mode')
+          || !stagingGatewayReference.test(reference || trxref || '') || (reference && trxref && reference !== trxref)) {
+          return json({ error: 'Invalid payment return.' }, 400);
+        }
+      }
+      const target = await nativeCheckoutReturn(params, async (reference: string) => {
         const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
-        return checked(admin.rpc('resolve_native_checkout_reference', { p_reference: reference }));
+        const mapping = await checked(admin.rpc('resolve_native_checkout_reference', { p_reference: reference }));
+        if (staging && !mapping?.app_reference?.startsWith(nativeAppReference(staging.payerId, ''))) return null;
+        return mapping;
       });
       if (!target) return json({ error: 'Invalid payment return.' }, 400);
       return new Response(null, { status: 302, headers: { Location: target.href, 'Cache-Control': 'no-store' } });
@@ -26,7 +45,6 @@ Deno.serve(async req => {
       return json({ error: 'Payment return is temporarily unavailable. Open your event entry to check the payment.' }, 503);
     }
   }
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
   try {
     const url = Deno.env.get('SUPABASE_URL')!;
@@ -39,7 +57,15 @@ Deno.serve(async req => {
     // Same super-admin identities as website useAdminPermissions.js. Never let
     // arbitrary players turn test gateway payments into real paid entries.
     const testAdmins = ['bradein@dotsandcoms.co.za', 'brad@dotsandcoms.co.za', 'admin@4mpadel.co.za', 'markstillerman@gmail.com'];
-    if (input.isTest === true && !testAdmins.includes(email)) fail('Test checkout is available to platform administrators only.');
+    if (staging) {
+      if (user.id !== staging.payerId || !user.email_confirmed_at || Number(input.eventId) !== staging.eventId
+        || input.isTest !== true || !['quote', 'checkout'].includes(input.action)
+        || (input.mode != null && input.mode !== 'register') || input.paymentIntent === 'reserve') {
+        return json({ error: 'Test checkout is limited to the designated event and payer.' }, 403);
+      }
+    } else if (input.isTest === true && !testAdmins.includes(email)) {
+      fail('Test checkout is available to platform administrators only.');
+    }
     const payOnly = input.mode === 'pay';
     const selections = Array.isArray(input.selections) ? input.selections : [];
     if (selections.length > 30 || new Set(selections.map((s: any) => s.divisionId)).size !== selections.length) fail('Choose each division once.');
@@ -48,6 +74,8 @@ Deno.serve(async req => {
     const eventId = Number(input.eventId);
     if (!Number.isSafeInteger(eventId) || eventId <= 0) fail('Choose a valid event.');
     const event = await checked(client.from('calendar').select('*').eq('id', eventId).maybeSingle());
+    const stagingContact = staging && event ? stagingCheckoutContact(event) : null;
+    if (staging && (!stagingContact || user.email !== email || !stagingContact(email))) fail('This test event is unavailable.');
     if (!event || event.is_visible === false || ![null, undefined, 'approved'].includes(event.sanction_status)) fail('This event is not available.');
     if (!event.is_manual) fail('This event uses RankedIn registration. Please register with the event organiser.');
     if (event.event_status === 'cancelled') fail('This event has been cancelled.');
@@ -62,6 +90,7 @@ Deno.serve(async req => {
     }
     const profile = await checked(client.from('players').select('id, name, email, contact_number, license_type, paid_registration, temporary_licenses(event_id,event_date)')
       .ilike('email', email).maybeSingle());
+    if (staging && profile?.email !== email) fail('This test payer profile is unavailable.');
     if (!profile?.name || !profile.contact_number) fail('Add your name and phone number to your profile before registering.');
     const mine = await checked(client.from('event_registrations').select('*').eq('event_id', eventId).ilike('email', email).neq('status', 'withdrawn'));
     const createdPartners = payOnly ? await checked(client.from('event_registrations').select('*').eq('event_id', eventId).ilike('registered_by', email).neq('email', email).neq('status', 'withdrawn')) : [];
@@ -148,6 +177,7 @@ Deno.serve(async req => {
       const selection = selectionFor(d.id);
       const partnerEmail = payOnly ? '' : norm(selection?.partnerEmail ?? input.partnerEmail);
       const payForPartner = selection?.payForPartner ?? input.payForPartner;
+      if (stagingContact && partnerEmail && !stagingContact(partnerEmail)) fail('Choose a fictional partner for this test event.');
       if (partnerEmail === email) fail('Choose a partner other than yourself.');
       let partner: any = null;
       if (partnerEmail) {
@@ -271,6 +301,19 @@ Deno.serve(async req => {
     const fee = money(base * percent / 100);
     const licenseTotal = money(licenceItems.reduce((sum, item) => sum + item.amount, 0));
     const total = money(base + fee + licenseTotal);
+    if (staging && (!stagingContact || total <= 0 || soloLinks.length
+      || !isStagingEntryCart({ eventId, payer: email, contact: stagingContact, rows, covers }))) {
+      fail('Test checkout must cover every new fictional entry in the cart.');
+    }
+    const stagingAdmin = staging ? createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!) : null;
+    if (stagingAdmin && stagingContact) {
+      const roster = await checked(stagingAdmin.from('event_registrations').select('email,partner_email,is_test')
+        .eq('event_id', eventId).limit(1000));
+      if (!Array.isArray(roster) || roster.length >= 1000 || !roster.every(row => row.is_test === true
+        && stagingContact(row.email) && (row.partner_email == null || stagingContact(row.partner_email)))) {
+        fail('This test event has registrations outside the fictional roster.');
+      }
+    }
     lineItems.push(...licenceItems);
     if (fee) lineItems.push({ label: commerce.fee_label || 'Management fee', amount: fee });
     const quote = { allowPayLater: !payOnly && event.weekly_payment_policy === 'allow_reserve' && method === 'platform', paymentIntent: reserving ? 'reserve' : 'pay', licenseTotal, licenseItems: licenceItems, total, base: money(base), fee, feeLabel: commerce.fee_label || 'Management fee', lineItems,
@@ -281,7 +324,8 @@ Deno.serve(async req => {
     if (input.action !== 'checkout') fail('Choose a valid registration action.');
     if (input.agreed !== true) fail('Accept the event rules and registration obligations.');
     if (money(input.acceptedTotal) !== total) return json({ error: 'The price changed. Review the updated total before continuing.', quote }, 409);
-    if (!/^[a-f0-9-]{36}$/i.test(input.attemptId || '')) fail('Start a new checkout attempt.');
+    const attemptPattern = staging ? /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/ : /^[a-f0-9-]{36}$/i;
+    if (!attemptPattern.test(input.attemptId || '')) fail('Start a new checkout attempt.');
     if (method === 'free' && total > 0) fail('The organiser must correct this event’s free-entry pricing before registration.');
     if (licenceCovers.length && method !== 'platform') fail('SAPA licences require online payment. Purchase your licence before using the organiser’s payment method.');
     if (reserving) {
@@ -290,7 +334,9 @@ Deno.serve(async req => {
     }
     // Allocate capped division places before any gateway charge. The RPC leaves
     // unpaid entries available for payment retries or withdrawal after cancellation.
-    if (method === 'platform' && total > 0 && rows.length) {
+    // The staging receipt insert places its holds atomically. Re-running the preliminary
+    // reservation on resume would detach those holds from the existing receipt.
+    if (!staging && method === 'platform' && total > 0 && rows.length) {
       await checked(client.rpc('reserve_event_registration_places', { p_rows: rows, p_solo_links: soloLinks }));
     }
     if (payOnly && method !== 'platform') {
@@ -356,12 +402,12 @@ Deno.serve(async req => {
       return json({ registered: true, paymentPending: total > 0, quote,
         ...(emailFailed ? { emailWarning: 'Your entry is saved, but the confirmation email could not be sent.' } : {}) });
     }
-    const secret = Deno.env.get(input.isTest === true ? 'PAYSTACK_SECRET_KEY_TEST' : 'PAYSTACK_SECRET_KEY');
+    const secret = staging?.secret ?? Deno.env.get(input.isTest === true ? 'PAYSTACK_SECRET_KEY_TEST' : 'PAYSTACK_SECRET_KEY');
     if (!secret) fail('Checkout is not configured for this payment mode. Contact the organiser.');
-    const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+    const admin = stagingAdmin ?? createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
     const reference = nativeAppReference(user.id, input.attemptId);
     // Keep resolving already-created references if named generation is disabled.
-    const suggestedReference = Deno.env.get('NATIVE_NAMED_PAYSTACK_REFERENCES') === 'off'
+    const suggestedReference = !staging && Deno.env.get('NATIVE_NAMED_PAYSTACK_REFERENCES') === 'off'
       ? reference : nativePaystackReference(event);
     const eventUrl = `https://4mpadel.co.za/calendar/${event.slug || eventId}`;
     const metadata = { source: 'manual_event', is_test: input.isTest === true, event_id: eventId,
@@ -370,13 +416,23 @@ Deno.serve(async req => {
       event_url: eventUrl, registration_rows: rows, solo_link_updates: soloLinks,
       division_names: quote.divisionNames.join(', '), primary_partner_name: [...new Set(partnerNames)].join(', ') || 'TBD',
       event_dates: event.event_dates || '', event_venue: [event.venue, event.city].filter(Boolean).join(', '),
-      division_entry_fees: divisionFees, commerce };
+      division_entry_fees: divisionFees, commerce, ...(staging ? { staging_payer_auth_id: user.id } : {}) };
     const saved = await checked(admin.rpc('prepare_native_checkout_payment', {
       p_app_reference: reference, p_gateway_reference: suggestedReference, p_player_id: profile.id,
       p_event_id: eventId, p_amount: total, p_is_test: input.isTest === true, p_metadata: metadata,
     }));
     if (!saved || saved.player_id !== profile.id || saved.event_id !== eventId || norm(saved.metadata?.registrant_email) !== email) {
       fail('This checkout belongs to another account. Start again.');
+    }
+    if (staging) {
+      if (saved.is_test !== true || saved.metadata?.staging_payer_auth_id !== staging.payerId
+        || saved.metadata?.organisation_paystack_required === true || !stagingGatewayReference.test(saved.reference)) {
+        fail('This checkout attempt is outside the test event scope.');
+      }
+      const mapping = await checked(admin.rpc('resolve_native_checkout_reference', { p_reference: saved.reference }));
+      if (mapping?.app_reference !== reference || mapping.gateway_reference !== saved.reference || Number(mapping.event_id) !== eventId) {
+        fail('This checkout attempt is outside the test event scope.');
+      }
     }
     if (saved.status === 'success') return json({ registered: true, quote });
     if (!nativeCheckoutDetailsMatch(saved, rows, covers, total, input.isTest === true)) fail('This checkout attempt has changed. Start again.');
@@ -396,11 +452,12 @@ Deno.serve(async req => {
       if (!authorizationUrl) fail('Could not save checkout. Please try again.');
       return json({ authorizationUrl, reference, quote });
     }
+    const gatewayMetadata = staging ? { source: 'manual_event', reference: saved.reference, event_id: eventId, is_test: true } : saved.metadata;
     const gateway = await fetch('https://api.paystack.co/transaction/initialize', { method: 'POST',
       headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, amount: Math.round(total * 100), currency: 'ZAR', reference: saved.reference,
-        callback_url: `${url}/functions/v1/native-event-checkout/return?event_id=${eventId}${payOnly ? '&mode=pay' : ''}`, metadata: saved.metadata,
-        channels: ['card', 'eft', 'bank_transfer', 'apple_pay'] }) });
+        callback_url: `${url}/functions/v1/native-event-checkout/return?event_id=${eventId}${payOnly ? '&mode=pay' : ''}`, metadata: gatewayMetadata,
+        channels: staging ? ['card'] : ['card', 'eft', 'bank_transfer', 'apple_pay'] }) });
     const result = await gateway.json();
     if (!gateway.ok || !result.status || !result.data?.authorization_url || result.data.reference !== saved.reference) {
       fail('Could not start checkout. Please try again.');
