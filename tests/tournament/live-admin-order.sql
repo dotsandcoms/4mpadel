@@ -312,7 +312,13 @@ end $$;
 \ir live-organiser-rotations.sql
 \ir live-inbox.sql
 \if :{?draw_worker}
+savepoint regular_publication;
+\set quick_draw false
 \ir draw-publication.sql
+rollback to savepoint regular_publication;
+\set quick_draw true
+\ir draw-publication.sql
+\unset quick_draw
 \endif
 \endif
 rollback;

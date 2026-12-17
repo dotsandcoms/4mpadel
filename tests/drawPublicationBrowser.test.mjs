@@ -2,7 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
-import { createPublicationRequest } from '../src/pages/admin-preview/drawPublication.js';
+import { canRequestDrawPublication, createPublicationRequest } from '../src/pages/admin-preview/drawPublication.js';
+
+test('Quick Event publication uses the same event-scoped roles and exclusions as ordinary draws', () => {
+  for (const quick of [true, false]) {
+    const event = { id: 612, is_manual: true, is_quick_event: quick };
+    assert.equal(canRequestDrawPublication(event, { tournamentWorkspaces: ['results'] }), false);
+    for (const access of [{ canOperateHostDraw: true }, { assignedDrawScoring: true }, { tournamentWorkspaces: ['draws'] }]) {
+      assert.equal(canRequestDrawPublication(event, access), true);
+      for (const excluded of [{ is_league: true }, { is_weekly: true }, { is_manual: false }, { cancelled_at: '2026-12-01' }, { event_status: 'cancelled' }]) {
+        assert.equal(canRequestDrawPublication({ ...event, ...excluded }, access), false);
+      }
+    }
+  }
+});
 
 test('publication checks the workspace and actor before writing, and verifies the receipt', async () => {
   const calls = [];
@@ -28,7 +41,8 @@ test('saved division switches keep drafts private until confirmed and allow late
       import { createRoot } from 'react-dom/client';
       import EventDrawWorkspace from './src/pages/admin-preview/EventDrawWorkspace.jsx';
       import './src/pages/AdminPreview.css';
-      const event = {id: 7, is_manual: true, event_name: 'The Invitational', is_visible: true};
+      import { canRequestDrawPublication } from './src/pages/admin-preview/drawPublication.js';
+      const event = {id: 7, is_manual: true, is_quick_event: true, event_name: 'The Invitational', is_visible: true};
       const draw = { id:'one', format:'knockout', status:'draft', division_id:'division', review:'initial',
         matches:1, pairings:[{round:'Final', one:'Alex / Jamie', two:'Taylor / Sam'}], notify:false };
       window.writes = [];
@@ -41,7 +55,7 @@ test('saved division switches keep drafts private until confirmed and allow late
       }
       createRoot(document.getElementById('app')).render(<EventDrawWorkspace event={event}
         divisions={[{id:'division',name:'Intermediate'},{id:'other',name:'Advanced'}]} draws={[]}
-        registrationCount={()=>4} onDrawDetails={()=>{}} publicationRequest={request} />);
+        registrationCount={()=>4} onDrawDetails={()=>{}} publicationRequest={canRequestDrawPublication(event, {tournamentWorkspaces:['draws']}) ? request : undefined} />);
     ` },
     jsx: 'automatic', bundle: true, write: false, outdir: 'out', format: 'iife',
     loader: { '.woff2': 'empty', '.woff': 'empty' }, define: { 'import.meta.env': '{}' },
