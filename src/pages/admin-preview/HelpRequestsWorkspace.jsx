@@ -17,10 +17,11 @@ import { eventContext } from './communicationEvent.js';
 const statusTone = { resolved: 'positive', waiting_on_player: 'warning', open: 'info' };
 const HelpStatus = ({ value }) => <span className={`ap-status ap-status--${statusTone[value] || 'neutral'}`}>{helpStatusText[value] || '—'}</span>;
 
-function HelpQueue({ controller }) {
+function HelpQueue({ controller, embedded }) {
   const table = useTableSort([
     ['Ticket', 'reference'], ['From', row => [row.requester.name || 'Player', row.requester.email]],
-    ['Event / topic', row => [row.eventName, helpTopicText[row.topic]]], ['Status', 'status'],
+    embedded ? ['Topic', row => helpTopicText[row.topic]] : ['Event / topic', row => [row.eventName, helpTopicText[row.topic]]],
+    ['Status', 'status'],
     ['Team', 'recipient'], ['Updated', row => Date.parse(row.updatedAt)],
   ], { pageOnly: true });
   const { rows, loading, query, changeQuery, status, changeStatus, team, changeTeam, open, cursors, setCursors, next } = controller;
@@ -28,7 +29,8 @@ function HelpQueue({ controller }) {
   return <>
     <div className="ap-comms-filter">
       <label className="ap-comms-field">
-        <span>Search</span><input type="search" value={query} onChange={event => changeQuery(event.target.value)} placeholder="Name, email, event or ticket" maxLength={80} />
+        <span>Search</span><input type="search" value={query} onChange={event => changeQuery(event.target.value)}
+          placeholder={embedded ? 'Name, email or ticket' : 'Name, email, event or ticket'} maxLength={80} />
       </label>
       <label className="ap-comms-field">
         <span>Status</span><SearchableDropdown value={status} onChange={event => changeStatus(event.target.value)}>
@@ -53,7 +55,8 @@ function HelpQueue({ controller }) {
               {row.preview && <small>{row.preview}</small>}
             </td>
             <td><strong>{row.requester.name || 'Player'}</strong><small>{row.requester.email || 'Email unavailable'}</small></td>
-            <td>{row.eventName || 'No linked event'}<small>{helpTopicText[row.topic]}{row.eventId ? ` · #${row.eventId}` : ''}</small></td>
+            {embedded ? <td>{helpTopicText[row.topic]}</td>
+              : <td>{row.eventName || 'No linked event'}<small>{helpTopicText[row.topic]}{row.eventId ? ` · #${row.eventId}` : ''}</small></td>}
             <td><HelpStatus value={row.status} /></td>
             <td>{row.recipient}</td>
             <td><time dateTime={row.updatedAt}>{communicationDate(row.updatedAt)}</time></td>
@@ -64,7 +67,7 @@ function HelpQueue({ controller }) {
     </div>
     <CommunicationPages label="Help request pages" pageNumber={cursors.length}
       previous={!loading && cursors.length > 1 ? () => setCursors(items => items.slice(0, -1)) : undefined}
-      next={!loading && next ? () => setCursors(items => [...items, next]) : undefined}>{rows.length} requests shown</CommunicationPages>
+      next={!loading && next ? () => setCursors(items => [...items, next]) : undefined}>{rows.length} {rows.length === 1 ? 'request' : 'requests'} shown</CommunicationPages>
   </>;
 }
 
@@ -108,7 +111,7 @@ function HelpThread({ controller }) {
   </div>;
 }
 
-function HelpWorkspace({ eventId, pendingCount, request, picker }) {
+function HelpWorkspace({ eventId, pendingCount, request, picker, embedded }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { unread, revision, refresh } = useHelpUnread(!request);
@@ -128,10 +131,10 @@ function HelpWorkspace({ eventId, pendingCount, request, picker }) {
   const { signedIn, thread, loading, busy, error, threadError, back } = controller;
   return (
     <section className="ap-communications" aria-label="Help requests">
-      <CommunicationHeading eyebrow="Operate" title="Help requests"
+      <CommunicationHeading embedded={embedded} eyebrow="Operate" title="Help requests" refreshLabel={embedded ? 'Refresh requests' : undefined}
         description={request ? 'Player enquiries for this event.' : `Player enquiries for your events and the 4M team${unread > 0 ? ` · ${unread} unread` : ''}`}
         onRefresh={controller.refresh} refreshing={loading || busy} onBack={thread ? back : undefined} backLabel="All requests" />
-      {picker || (eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>)}
+      {picker || (!embedded && eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>)}
       {signedIn && !eventId && !thread && pendingCount != null && (
         <nav className="ap-review-tabs" aria-label="Help request views">
           <button type="button" aria-pressed={!controller.status} onClick={() => controller.changeStatus('')}>All requests</button>
@@ -142,12 +145,12 @@ function HelpWorkspace({ eventId, pendingCount, request, picker }) {
       )}
       <CommunicationFeedback error={threadError || error} />
       {!signedIn ? <p role="status">Checking your sign-in…</p>
-        : thread ? <HelpThread controller={controller} /> : <HelpQueue controller={controller} />}
+        : thread ? <HelpThread controller={controller} /> : <HelpQueue controller={controller} embedded={embedded} />}
     </section>
   );
 }
 
-function ScopedHelp({ permissions, scope, checkPlayerAccess }) {
+function ScopedHelp({ permissions, scope, checkPlayerAccess, fixedEventId, platformAdmin }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [directory, setDirectory] = useState(null);
@@ -155,13 +158,13 @@ function ScopedHelp({ permissions, scope, checkPlayerAccess }) {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    readHelpEvents(supabase, permissions, scope, signal).then(events => {
+    readHelpEvents(supabase, permissions, scope, signal, { fixedEventId, platformAdmin }).then(events => {
       if (!signal.aborted) setDirectory({ events, signal, permissions, scope });
     }).catch(() => {
       if (!signal.aborted) setDirectory({ error: true, signal, permissions, scope });
     });
     return () => controller.abort();
-  }, [permissions, scope, retry]);
+  }, [permissions, scope, retry, fixedEventId, platformAdmin]);
 
   const ready = directory && !directory.signal.aborted && directory.permissions === permissions && directory.scope === scope;
   const events = ready ? directory.events || [] : [];
@@ -177,7 +180,7 @@ function ScopedHelp({ permissions, scope, checkPlayerAccess }) {
     params.delete('ticket');
     navigate({ pathname: location.pathname, search: params.toString() });
   };
-  const picker = events.length > 0 && <label className="ap-comms-field">
+  const picker = !fixedEventId && events.length > 0 && <label className="ap-comms-field">
     <span>Event</span>
     <SearchableDropdown value={eventId} onChange={e => choose(e.target.value)}>
       <option value="" disabled>Choose an event</option>
@@ -186,9 +189,9 @@ function ScopedHelp({ permissions, scope, checkPlayerAccess }) {
       </option>)}
     </SearchableDropdown>
   </label>;
-  if (eventId) return <HelpWorkspace key={eventId} eventId={eventId} request={request} picker={picker} />;
+  if (eventId) return <HelpWorkspace key={eventId} eventId={eventId} request={request} picker={picker} embedded={Boolean(fixedEventId)} />;
   return <section className="ap-communications" aria-label="Help requests">
-    <CommunicationHeading eyebrow="Operate" title="Help requests" onRefresh={() => setRetry(n => n + 1)}
+    <CommunicationHeading embedded={Boolean(fixedEventId)} eyebrow="Operate" title="Help requests" onRefresh={() => setRetry(n => n + 1)}
       description="Player enquiries for events you manage." />
     {picker}
     <p className="ap-comms-notice" role="status">{!ready ? 'Checking your events…'
@@ -198,13 +201,19 @@ function ScopedHelp({ permissions, scope, checkPlayerAccess }) {
   </section>;
 }
 
-export default function HelpRequestsWorkspace({ session, pendingCount, permissions, scope, platformAdmin, checkPlayerAccess }) {
+export default function HelpRequestsWorkspace({ session, pendingCount, permissions, scope, platformAdmin, checkPlayerAccess, fixedEventId }) {
   const { search } = useLocation();
   const actor = session?.user;
   if (!actor?.id) return null;
-  if (!platformAdmin || checkPlayerAccess || permissions?.role !== 'super_admin' || scope?.id !== 'all') {
-    return <ScopedHelp permissions={permissions} scope={scope} checkPlayerAccess={checkPlayerAccess} />;
-  }
   const eventId = eventContext(search);
+  const embedded = fixedEventId !== undefined;
+  if (embedded && (!eventId || eventId !== String(fixedEventId))) {
+    return <p className="ap-comms-error" role="alert">Reopen this event to load its help requests.</p>;
+  }
+  const platform = platformAdmin && !checkPlayerAccess && permissions?.role === 'super_admin' && scope?.id === 'all';
+  if (embedded || !platform) {
+    return <ScopedHelp key={embedded ? eventId : 'directory'} permissions={permissions} scope={scope} checkPlayerAccess={checkPlayerAccess}
+      fixedEventId={embedded ? eventId : undefined} platformAdmin={platform} />;
+  }
   return <HelpWorkspace pendingCount={pendingCount} key={actor.id + ':' + eventId} eventId={eventId} />;
 }

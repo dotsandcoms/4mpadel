@@ -1,4 +1,4 @@
-import { canOpenPreviewEventRecord, canReadPreviewEvents, restrictPreviewEvents } from './access.js';
+import { canOpenPreviewEventRecord, canReadHelpEvents, restrictPreviewEvents } from './access.js';
 import { readAll } from './playersData.js';
 
 const unavailable = () => Object.assign(new Error('This help request is unavailable for this event.'), { code: '42501' });
@@ -8,12 +8,13 @@ function eventQuery(client, permissions, scope) {
   return restrictPreviewEvents(query, permissions, scope);
 }
 
-export async function readHelpEvents(client, permissions, scope, signal) {
-  const assignments = permissions?.module_permissions?.['event-mgmt']?.allowedEvents;
-  // An account-wide view without a bounded event assignment is reserved for platform staff.
-  if (!canReadPreviewEvents(permissions, scope)
-    || (assignments != null && !Array.isArray(assignments))
-    || (scope.id === 'all' && (!assignments?.length || permissions.role === 'super_admin'))) return [];
+export async function readHelpEvents(client, permissions, scope, signal, { fixedEventId, platformAdmin } = {}) {
+  if (!canReadHelpEvents(permissions, scope, Boolean(fixedEventId && platformAdmin))) return [];
+  if (fixedEventId) {
+    const { data, error } = await eventQuery(client, permissions, scope).eq('id', fixedEventId).abortSignal(signal).maybeSingle();
+    if (error) throw error;
+    return String(data?.id) === fixedEventId && canOpenPreviewEventRecord(permissions, scope, data) ? [data] : [];
+  }
   const events = await readAll(() => eventQuery(client, permissions, scope)
     .order('start_date', { ascending: false, nullsFirst: false }).order('id'), signal);
   return events.filter(event => canOpenPreviewEventRecord(permissions, scope, event));

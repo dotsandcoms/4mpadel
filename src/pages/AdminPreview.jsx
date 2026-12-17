@@ -73,7 +73,8 @@ import { supabase, isSupabaseConfigured } from '../supabaseClient';
 import { useAdminPermissions } from '../hooks/useAdminPermissions';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { adminPublicEventUrl } from '../utils/adminPublicLinks.js';
-import { canOpenPlayerPage, canOpenReviewPage, canReadPreviewEvents, canRequestAssignedDrawScoring, restrictPreviewEvents, previewScopes } from './admin-preview/access';
+import { helpTicketFromSearch } from '../utils/helpLinks.js';
+import { canOpenPlayerPage, canOpenPreviewEventRecord, canOpenReviewPage, canReadHelpEvents, canReadPreviewEvents, canRequestAssignedDrawScoring, restrictPreviewEvents, previewScopes } from './admin-preview/access';
 import {
   getRegistrationEntryFeePaid,
   isExplicitAdminMarkedPayment, isLicensePaymentRow, hasBlockingProcessedRefund, normalizePaymentMetadata,
@@ -774,10 +775,10 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
   </Motion.div>;
 }
 
-export function LiveEventCommandCentre({ event, canOpenRegistrations = true, registrations, payments, divisions, activity, draws = [], refunds = [], go, financeRestricted = false, canReadEventStatement = false, canAwardQuickPoints = false, canManagePayments = false, canEditHostEvent = false, canCancelHostEvent = false, canOperateHostDraw = false, assignedDrawScoring = false, canManageTeamLeague = false, session, scopeId = 'all', client = supabase, canRehearse = false, eventMessages, onOpenHelp, onOpenTournament, tournamentWorkspaces = [], onOpenPayouts, onOpenFinance, initialTab, initialAction, initialRegistrationId, initialDivisionId, onOpenRegistrationSettings, onRefresh }) {
+export function LiveEventCommandCentre({ event, canOpenRegistrations = true, registrations, payments, divisions, activity, draws = [], refunds = [], go, financeRestricted = false, canReadEventStatement = false, canAwardQuickPoints = false, canManagePayments = false, canEditHostEvent = false, canCancelHostEvent = false, canOperateHostDraw = false, assignedDrawScoring = false, canManageTeamLeague = false, session, scopeId = 'all', client = supabase, canRehearse = false, eventMessages, eventHelp, onOpenTournament, tournamentWorkspaces = [], onOpenPayouts, onOpenFinance, initialTab, initialAction, initialRegistrationId, initialDivisionId, onOpenRegistrationSettings, onRefresh }) {
   const canManageLeague = Boolean(canManageTeamLeague && session?.user?.id && event.is_manual && event.is_league
     && !event.is_weekly && !event.is_quick_event && event.event_status !== 'cancelled');
-  const [requestedTab, setTab] = useState(({ statement: 'Income statement', teams: 'Teams', draws: 'Draws', messaging: 'Messaging', registrations: 'Registrations', league: 'League',
+  const [requestedTab, setTab] = useState(({ statement: 'Income statement', teams: 'Teams', draws: 'Draws', messaging: 'Messaging', help: 'Help requests', registrations: 'Registrations', league: 'League',
     'team-league': 'Team league', 'club-league': 'Club league' })[initialTab] || 'Overview');
   const [leagueView, setLeagueView] = useState(null);
   const [leagueReload, setLeagueReload] = useState(0);
@@ -802,7 +803,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
   const clubRosterLabel = clubRound ? `Round ${clubRound.number} roster` : null;
   const leagueTab = league?.mode === 'team' ? 'Team league' : league?.mode === 'club' ? 'Club league' : 'League';
   const leagueTabRequested = ['League', 'Team league', 'Club league'].includes(requestedTab);
-  const tab = requestedTab === 'Messaging' && !eventMessages ? 'Overview'
+  const tab = (requestedTab === 'Messaging' && !eventMessages) || (requestedTab === 'Help requests' && !eventHelp) ? 'Overview'
     : !leagueTabRequested ? requestedTab : !canManageLeague ? 'Overview'
     : (requestedTab === 'Team league' && showTeamLeague) || (requestedTab === 'Club league' && showClubLeague) ? requestedTab : leagueTab;
   const reloadLeague = () => setLeagueReload(value => value + 1);
@@ -1161,7 +1162,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     : { label: stage, tone: { Completed: 'positive', 'In progress': 'positive', Upcoming: 'info', 'Awaiting completion': 'amber' }[stage] || 'neutral' };
   const tabs = ['Overview', ...(canManageLeague && tab === 'League' ? ['League'] : []),
     ...(showTeamLeague ? ['Team league'] : []), ...(showClubLeague ? ['Club league'] : []),
-    'Teams', 'Solo entries', 'Registrations', 'Needs attention', 'Draws', ...(eventMessages ? ['Messaging'] : []), 'Income statement', 'Activity log'];
+    'Teams', 'Solo entries', 'Registrations', 'Needs attention', 'Draws', ...(eventMessages ? ['Messaging'] : []), ...(eventHelp ? ['Help requests'] : []), 'Income statement', 'Activity log'];
   const paymentDisplayFor = (row) => {
     const recordedMethod = recordedHostMethods?.get(row.id);
     if (recordedMethod === 'comp' || registrationIsCompedEntry(row, successPayments)) {
@@ -1353,7 +1354,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
   const soloList = <EventAttentionList solo rows={soloEntries.map(row => ({ id: row.id, name: personName(row), division: divisionLabelFor(row), issue: 'Solo · No partner recorded', eligibility: registrationEligibility(row).label, canMove: canMovePlatformEntries || !canManagePayments && Boolean(hostMoveOptions([row])) }))} onBack={() => setTab('Overview')}
     onMove={id => { const registration = soloEntries.find(row => row.id === id); if (registration) openDivisionMove([registration]); }}
     onOpen={id => { const registration = soloEntries.find(row => row.id === id); if (registration) setAction({ type: 'team', registration, team: teamFor(registration) }); }}/>;
-  const sections = { 'Solo entries': soloList, Overview: overview, Teams: players, Registrations: registrationList, 'Needs attention': attentionList, Draws: drawWorkspace, Messaging: eventMessages, 'Income statement': incomeStatement, 'Activity log': history,
+  const sections = { 'Solo entries': soloList, Overview: overview, Teams: players, Registrations: registrationList, 'Needs attention': attentionList, Draws: drawWorkspace, Messaging: eventMessages, 'Help requests': eventHelp, 'Income statement': incomeStatement, 'Activity log': history,
     League: <section className="ap-section ap-league-panel"><header><div><h2>League workspace</h2>
       {league?.mode === 'choice' && <p>Choose how this event will run. The first saved setup sets the format.</p>}</div></header>
       {!league ? <RecordLoading label="Checking this event’s league format…"/>
@@ -1405,7 +1406,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
       ? row => { setAction(null); setPairTarget(row); } : inviteDivisionFor(action.registration) ? openHostInvite : undefined}
     onMatchProfileName={canMatchProfileName ? setProfileNameReview : undefined} profileNameReviewOpen={Boolean(profileNameReview)}
     onViewPartnerInvitation={currentSavedInvitation ? openSavedHostInvite : undefined} onEditDetails={canManagePayments || canEditOrganisationEvent ? () => openEventDetails('Details') : undefined} onCancelScope={openCancellation} leagueCancellation={leagueCancellation} onReturnToTournamentPlayers={action.divisionId ? returnToTournamentPlayers : undefined} onSaveEntry={canAddEntry ? draft => saveEventEntry(event, draft, { client, session, scopeId }) : undefined} onReplace={canAddEntry ? (team, registration) => { setAction(null); setReplacement({ team, registration }); } : undefined} onMessages={eventMessages ? () => { setAction(null); setTab('Messaging'); } : undefined}
-    onHelp={onOpenHelp} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}
+    onHelp={eventHelp ? () => { setAction(null); setTab('Help requests'); } : undefined} onRehearsal={openRehearsal} onOpenDraw={openDivisionDraw} onExport={exportEvent} onPaymentAction={canManagePayments ? (member, type) => { setAction(null); setPaymentAction({ registration: member, type }); } : null} />}</AnimatePresence>{canAddEntry && replacement && <EventReplacementDialog client={client} session={session} scopeId={scopeId} event={event} team={replacement.team} initialRegistrationId={replacement.registration.id} onClose={result => { setReplacement(null); if (result?.refresh) onRefresh?.(); }} />}
     {canMatchProfileName && profileNameReview && <RegistrationProfileNameDialog
       client={client} session={session} scopeId={scopeId} event={event} registration={profileNameReview}
       onClose={result => {
@@ -1477,11 +1478,13 @@ function organiserTournamentPath(query, permissions, selectedScopeId) {
   const division = query.get('division');
   if (scope?.kind !== 'org' || !canReadPreviewEvents(permissions, scope)
     || !/^[1-9]\d*$/.test(event) || !Number.isSafeInteger(Number(event))
-    || !['overview', 'details', 'players', 'divisions', 'draws', 'schedule', 'results', 'messaging', 'access'].includes(workspace)
+    || !['overview', 'details', 'players', 'divisions', 'draws', 'schedule', 'results', 'messaging', 'help', 'access'].includes(workspace)
     || ['event', 'workspace', 'division'].some(key => query.getAll(key).length > 1)
     || (division && !/^[\w-]{1,64}$/.test(division))) return '/admin/events';
   const target = new URLSearchParams({ event, action: 'host-draw', tab: 'draws', workspace });
   if (division) target.set('division', division);
+  const ticket = workspace === 'help' && helpTicketFromSearch(query);
+  if (ticket) target.set('ticket', ticket);
   return '/admin/event?' + target;
 }
 
@@ -1684,6 +1687,17 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
       <MessagingWorkspace session={session} fixedEventId={event.id} />
     </Suspense>
   ) : undefined;
+  const helpProps = { permissions, scope, platformAdmin, session, checkPlayerAccess: acting ? playerWorkspace.checkPlayerAccess : undefined };
+  const helpKey = JSON.stringify([userId, acting?.player.id, scope?.id, playerRefresh]);
+  const canHelp = !localFixture && userId && canOpen('help') && canReadHelpEvents(permissions, scope, platformAdmin);
+  const renderEventHelp = canHelp ? event => {
+    // Host tournament snapshots may omit the organisation. Use the verified calendar record for that event.
+    const record = page === 'event' && String(activeEvent?.id) === String(event.id) ? activeEvent : event;
+    if (!canOpenPreviewEventRecord(permissions, scope, record)) return null;
+    return <Suspense fallback={<RecordLoading label="Loading help requests…"/>}>
+      <HelpRequestsWorkspace key={helpKey} {...helpProps} fixedEventId={event.id} />
+    </Suspense>;
+  } : undefined;
   const onOpenEventMessages = canMessageEvents
     ? event => go('messaging', { event }) : undefined;
   const onOpenEventHelp = !localFixture && canOpen('help')
@@ -1710,10 +1724,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     canOpenPushBroadcasts={!localFixture && scope.id === 'all' && canOpen('push')}
     canOpenEmailBroadcast={!localFixture && scope.id === 'all' && canOpen('email')}
     canPreviewOrganiserAccess={!localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} />;
-  else if (page === 'help') content = <HelpRequestsWorkspace
-    key={JSON.stringify([userId, acting?.player.id, scope.id, playerRefresh])}
-    permissions={permissions} scope={scope} platformAdmin={platformAdmin} session={session}
-    checkPlayerAccess={acting ? playerWorkspace.checkPlayerAccess : undefined} pendingCount={pageQueue?.total} />;
+  else if (page === 'help') content = <HelpRequestsWorkspace key={helpKey} {...helpProps} pendingCount={pageQueue?.total} />;
   else if (page === 'security') content = <AccountSecurityWorkspace session={session} permissions={permissions} client={supabase} targetEmail={session?.user?.email} />;
   else if (page === 'audit-log') content = <ReviewAuditWorkspace key={scope.id} client={supabase} permissions={permissions} scope={scope} refreshRevision={playerRefresh} />;
   else if (page === 'integrations') content = <ReviewIntegrationsWorkspace canOpen={canOpen} />;
@@ -1752,7 +1763,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   else if (page === 'tournaments') content = <TournamentAdminWorkspace
       playerAccess={canOpen('players') && !localFixture ? { permissions, canManageLicences: canOpen('licenses') } : undefined} key={`${session.user.id}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
     verifiedEventList={tournamentAssignmentReceipt} canBuildEvents={!localFixture && permissions?.role === 'super_admin'}
-    renderEventMessages={renderEventMessages} />;
+    renderEventMessages={renderEventMessages} renderEventHelp={renderEventHelp} />;
   else if (page === 'events' && data.loading) content = <section className="ap-section"><RecordLoading label="Loading Event Manager records…" detail="Reading events in your current workspace."/></section>;
   else if (page === 'events' && data.error) content = <section className="ap-section ap-live-loading"><h2>Event Manager could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
@@ -1765,7 +1776,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     ? <TournamentAdminWorkspace
       playerAccess={canOpen('players') && !localFixture ? { permissions, canManageLicences: canOpen('licenses') } : undefined} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
       hostEvent={{ id: activeEvent.id, organisationId: activeEvent.organisation_id, registrationClosesAt: activeEvent.registration_closes_at }}
-      renderEventMessages={renderEventMessages} />
+      renderEventMessages={renderEventMessages} renderEventHelp={renderEventHelp} />
     : <WorkspaceRecovery title="Host tournament access is required">
       Choose an active 4M event owned by your selected organisation, then open Draws.
     </WorkspaceRecovery>;
@@ -1784,7 +1795,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     canManageTeamLeague={String(activeEvent.id) === String(focusEventId) && (canPrepareHostDraw || Boolean(session && !localFixture && scope.id === 'all' && canOpen('calendar')))}
     canRehearse={permissions?.role === 'super_admin' && scope.id === 'all'}
     eventMessages={renderEventMessages?.(activeEvent)}
-    onOpenHelp={onOpenEventHelp ? () => onOpenEventHelp(activeEvent) : undefined}
+    eventHelp={renderEventHelp?.(activeEvent)}
     onOpenPayouts={canOpen('payouts') && activeEvent.organisation_id ? () => go('payouts', { event: activeEvent }) : undefined}
     onOpenFinance={canOpen('reports') ? () => go('reports') : undefined}
     tournamentWorkspaces={canPrepareHostDraw ? ['draws', 'schedule', ...(data.draws.some(canScoreNativeDraw) ? ['results'] : [])] : session && !localFixture ? eventTournamentWorkspaces(permissions, scope.id, activeEvent) : []}

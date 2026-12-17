@@ -1,17 +1,17 @@
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import './CommunicationsWorkspace.css';
 
-export function CommunicationHeading({ eyebrow, title, description, onRefresh, onBack, backLabel, refreshing }) {
+export function CommunicationHeading({ eyebrow, title, description, onRefresh, onBack, backLabel, refreshLabel = 'Refresh', refreshing, embedded }) {
   return (
-    <header className="ap-page-heading">
-      <div>
+    <header className={embedded ? 'ap-comms-inline-row ap-comms-title' : 'ap-page-heading'}>
+      {embedded ? <h2>{title}</h2> : <div>
         <p className="ap-kicker">{eyebrow}</p>
         <h1>{title}</h1>
         {description && <p>{description}</p>}
-      </div>
+      </div>}
       <div className="ap-comms-header-actions">
         {onBack && <button className="ap-secondary" type="button" onClick={onBack}><ArrowLeft size={15} aria-hidden="true" />{backLabel}</button>}
-        {onRefresh && <button className="ap-secondary" type="button" onClick={onRefresh} disabled={refreshing}><RefreshCw size={15} aria-hidden="true" />Refresh</button>}
+        {onRefresh && <button className="ap-secondary" type="button" onClick={onRefresh} disabled={refreshing}><RefreshCw size={15} aria-hidden="true" />{refreshLabel}</button>}
       </div>
     </header>
   );

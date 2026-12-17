@@ -14,14 +14,15 @@ export const WORKSPACES = [
     ['players', 'Players', 'players'], ['divisions', 'Divisions', 'seeds'],
     ['draws', 'Draws', 'draws'], ['schedule', 'Schedule', 'schedule'],
     ['results', 'Results', 'results'], ['messaging', 'Messaging', null],
-    ['finances', 'Finances', 'finance'],
+    ['help', 'Help requests', null], ['finances', 'Finances', 'finance'],
     ['activity', 'Activity log', null], ['access', 'Access', 'access'],
 ];
 export const can = (capabilities, capability) => capabilities?.includes(capability) || false;
 export const canEditCourtAvailability = capabilities => can(capabilities, 'settings') || can(capabilities, 'host_schedule_settings');
-export const visibleWorkspaces = (capabilities, canMessage = false) => WORKSPACES.filter(([id, , capability]) => {
-    // Messaging has its own access checks, independent of tournament roles.
+export const visibleWorkspaces = (capabilities, canMessage = false, canHelp = false) => WORKSPACES.filter(([id, , capability]) => {
+    // Messaging and Help have their own access checks, independent of tournament roles.
     if (id === 'messaging') return canMessage;
+    if (id === 'help') return canHelp;
     return !capability || can(capabilities, capability) || (id === 'results' && can(capabilities, 'corrections'))
         || (id === 'players' && can(capabilities, 'host_players_review')) || (id === 'details' && canEditCourtAvailability(capabilities));
 });
