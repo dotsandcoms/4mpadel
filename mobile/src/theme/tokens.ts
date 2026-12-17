@@ -1,18 +1,12 @@
-/**
- * Brand tokens, mirrored from the web app's `src/index.css` @theme block.
- * Tailwind classes come from tailwind.config.js; this file is for the places
- * that need raw values — native tab bars, status bar, splash, Reanimated.
- */
+/** Native palette. Keep NativeWind's court colours aligned in tailwind.config.js. */
 
 /** App loading/refresh feedback uses blue independently of event tier colours. */
-export const loadingBlue = '#27517B';
+export const loadingBlue = '#225A78';
 
 export const brand = {
-  /** Blue brand accent for dark surfaces and light-filled controls. */
-  padel: '#8DB9E0',
-  /** Blue at 60%. For large areas — borders, fills — where full strength
-   *  shouts over everything else on the screen. */
-  padelSoft: 'rgba(141,185,224,0.6)',
+  /** The ball and sweatband accent. Pair this light fill with dark text. */
+  padel: '#C9F442',
+  padelSoft: 'rgba(201,244,66,0.6)',
 
   /** Surface ramp, darkest to lightest. */
   page: '#0a0a0a',
@@ -71,44 +65,54 @@ export const motion = {
 } as const;
 
 /**
- * Blue `boxShadow` for Reanimated worklets. Alpha is quantized so JS never
+ * Accent `boxShadow` for Reanimated worklets. Alpha is quantized so JS never
  * interpolates `rgba(..., 7e-7)` — Reanimated's color parser rejects that.
  */
 export function padelGlow(offsetY: number, blur: number, alpha: number): string {
   'worklet';
   const a = Math.round(Math.min(1, Math.max(0, alpha)) * 1000) / 1000;
   if (a <= 0) return 'none';
-  return `0px ${offsetY}px ${blur}px rgba(141, 185, 224, ${a})`;
+  return `0px ${offsetY}px ${blur}px rgba(201, 244, 66, ${a})`;
 }
 
-/** V2 application surfaces. V1 tokens above remain dedicated to onboarding/auth. */
+/** Court blue for actions, ink for copy, sky for surfaces and selected states. */
 export const lightBrand = {
   ...brand,
-  page: '#F5F6F3',
+  ice: '#A9DFFF',
+  court: '#C0E1FF',
+  page: '#F2F6FA',
   elevated: '#FFFFFF',
-  surface: '#EDF0EB',
+  surface: '#ECF2FC',
   warning: '#8A5300',
   warningSurface: '#FFF0CC',
-  panel: '#E5EAE2',
-  premium: '#16251F',
-  muted: '#52625A',
-  faint: '#65726B',
-  label: '#34473D',
-  placeholder: '#65726B',
+  panel: '#DDE9FF',
+  premium: '#122F4A',
+  muted: '#455977',
+  faint: '#576B87',
+  label: '#213859',
+  placeholder: '#60718B',
   danger: '#B7352D',
-  edge: '#DCE2DA',
-  glass: '#EAF0E5',
-  accent: '#386018',
-  messagingAction: '#27517B',
+  edge: '#D5E0F0',
+  glass: '#E7F0FF',
+  accent: '#1C5576',
+  messagingAction: loadingBlue,
   supportInk: '#72508E',
   supportTint: '#F1EBF6',
 } as const;
 
-/** Legible text/icons on both blue defaults and the preserved SAPA tier fills. */
+function luminance(hex: string) {
+  const [r, g, b] = [0, 2, 4]
+    .map(index => parseInt(hex.slice(index, index + 2), 16) / 255)
+    .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  return r * 0.2126 + g * 0.7152 + b * 0.0722;
+}
+
+const navyLuminance = luminance(lightBrand.premium.slice(1));
+
+/** Choose the higher contrast text for brand and SAPA tier fills. */
 export function onAccent(fill: string) {
   const hex = fill.replace('#', '');
   if (!/^[0-9a-f]{6}$/i.test(hex)) return '#FFFFFF';
-  const channels = [0, 2, 4].map(index => parseInt(hex.slice(index, index + 2), 16) / 255).map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-  const luminance = channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
-  return 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.0667 ? '#FFFFFF' : '#16251F';
+  const background = luminance(hex) + 0.05;
+  return 1.05 / background >= background / (navyLuminance + 0.05) ? '#FFFFFF' : lightBrand.premium;
 }

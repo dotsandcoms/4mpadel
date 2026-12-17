@@ -25,11 +25,11 @@ export default function MatchResultSheet() {
   return <ScrollView style={{ flex: 1 }} contentInsetAdjustmentBehavior="never" contentContainerStyle={{ padding: 16, paddingTop: 24, paddingBottom: 36 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
       <Text accessibilityRole="header" style={{ flex: 1, fontSize: 18 }}>Match result</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close match result" hitSlop={12} onPress={() => router.back()}><Text style={{ fontSize: 24, color: '#65726B' }}>×</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close match result" hitSlop={12} onPress={() => router.back()}><Text style={{ fontSize: 24, color: brand.faint }}>×</Text></Pressable>
     </View>
-    {!match ? <Text style={{ color: '#65726B' }}>Select a completed match from your profile to view its result.</Text> :
-      <View style={{ padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#16251f20', backgroundColor: '#FFFFFF', gap: 14 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingBottom: 12, borderBottomWidth: 1, borderColor: '#16251f0d' }}>
+    {!match ? <Text style={{ color: brand.faint }}>Select a completed match from your profile to view its result.</Text> :
+      <View style={{ padding: 16, borderRadius: 16, borderWidth: 1, borderColor: `${brand.premium}20`, backgroundColor: '#FFFFFF', gap: 14 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, paddingBottom: 12, borderBottomWidth: 1, borderColor: `${brand.premium}0d` }}>
           {!!(info?.Date || info?.EventStartDate) && <Text style={{ fontSize: 10, color: brand.faint, letterSpacing: 0.5 }}>{info?.Date || info?.EventStartDate}</Text>}
           <Text style={{ fontSize: 10, color: brand.accent, letterSpacing: 0.5 }}>{(info?.EventName || 'Tour Match').toUpperCase()}</Text>
         </View>
@@ -46,21 +46,21 @@ export default function MatchResultSheet() {
               </View>;
             })}
           </View>
-          {!!scores.length && <View style={{ borderLeftWidth: 1, borderColor: '#16251f0d', paddingLeft: 12, alignItems: 'center', gap: 10, maxWidth: 114 }}>
-            {match.Score?.IsSummary && <Text style={{ fontSize: 9, color: '#65726B' }}>MATCH SCORE</Text>}
+          {!!scores.length && <View style={{ borderLeftWidth: 1, borderColor: `${brand.premium}0d`, paddingLeft: 12, alignItems: 'center', gap: 10, maxWidth: 114 }}>
+            {match.Score?.IsSummary && <Text style={{ fontSize: 9, color: brand.faint }}>MATCH SCORE</Text>}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 6 }}>
-              {scores.map((set, index) => <View key={index} accessibilityLabel={`${match.Score?.IsSummary ? 'Match score' : `Set ${index + 1}`}: ${set.Score1} to ${set.Score2}`} style={{ minWidth: 23, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: '#16251f0d', backgroundColor: '#16251f0a', alignItems: 'center' }}>
+              {scores.map((set, index) => <View key={index} accessibilityLabel={`${match.Score?.IsSummary ? 'Match score' : `Set ${index + 1}`}: ${set.Score1} to ${set.Score2}`} style={{ minWidth: 23, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 8, borderWidth: 1, borderColor: `${brand.premium}0d`, backgroundColor: `${brand.premium}0a`, alignItems: 'center' }}>
                 <Text style={{ fontSize: 14, fontWeight: '600', color: Number(set.Score1) > Number(set.Score2) ? brand.accent : brand.muted }}>{set.Score1 ?? '—'}</Text>
-                <View style={{ height: 1, backgroundColor: '#16251f18', alignSelf: 'stretch', marginVertical: 3 }} />
+                <View style={{ height: 1, backgroundColor: `${brand.premium}18`, alignSelf: 'stretch', marginVertical: 3 }} />
                 <Text style={{ fontSize: 14, fontWeight: '600', color: Number(set.Score2) > Number(set.Score1) ? brand.accent : brand.muted }}>{set.Score2 ?? '—'}</Text>
               </View>)}
             </View>
             {victory !== undefined && <View style={{ borderRadius: 20, paddingHorizontal: 10, paddingVertical: 4, borderWidth: 1, borderColor: victory ? brand.accent : '#B7352D33', backgroundColor: victory ? brand.glass : '#FBECEB' }}><Text style={{ fontSize: 9, letterSpacing: 0.8, color: victory ? brand.accent : brand.danger }}>{victory ? 'VICTORY' : 'DEFEAT'}</Text></View>}
           </View>}
         </View>
-        {!!location && <Text style={{ color: '#65726B', fontSize: 11 }}>{location}</Text>}
+        {!!location && <Text style={{ color: brand.faint, fontSize: 11 }}>{location}</Text>}
         {!!info?.Court && <View style={{ alignSelf: 'flex-start', borderRadius: 9, borderWidth: 1, borderColor: '#f9731640', backgroundColor: '#f973161a', paddingHorizontal: 9, paddingVertical: 4 }}><Text style={{ fontSize: 10, letterSpacing: 0.6, color: '#f97316' }}>{info.Court.toUpperCase()}</Text></View>}
-        {!scores.length && <Text style={{ color: '#65726B', fontSize: 13 }}>The score is not available here yet.</Text>}
+        {!scores.length && <Text style={{ color: brand.faint, fontSize: 13 }}>The score is not available here yet.</Text>}
       </View>}
   </ScrollView>;
 }

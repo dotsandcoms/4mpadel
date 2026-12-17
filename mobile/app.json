@@ -13,8 +13,8 @@
     "icon": "./assets/images/icon.png",
     "scheme": "fourmpadel",
     "userInterfaceStyle": "light",
-    "backgroundColor": "#F5F6F3",
-    "primaryColor": "#27517B",
+    "backgroundColor": "#F2F6FA",
+    "primaryColor": "#225A78",
     "ios": {
       "bundleIdentifier": "com.fourmpadel.app",
       "googleServicesFile": "./GoogleService-Info.plist",
@@ -128,15 +128,16 @@
         "expo-notifications",
         {
           "icon": "./assets/images/icon.png",
-          "color": "#27517B",
+          "color": "#225A78",
           "defaultChannel": "default"
         }
       ],
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F5F6F3",
-          "image": "./assets/images/icon.png"
+          "backgroundColor": "#F2F6FA",
+          "image": "./assets/mascot/launch.png",
+          "imageWidth": 132
         }
       ],
       "@react-native-google-signin/google-signin",

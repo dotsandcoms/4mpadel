@@ -154,7 +154,7 @@ test('an absent email does not query player data', async () => {
   assert.deepEqual(h.queries, []);
 });
 
-function signupScreen(signUpWithEmail) {
+function authScreen(intent, providers) {
   const React = require('react');
   const { act, create } = require('react-test-renderer');
   global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -165,7 +165,7 @@ function signupScreen(signUpWithEmail) {
   const dependencies = {
     react: React,
     'react/jsx-runtime': require('react/jsx-runtime'),
-    'react-native': { ...native, Platform: { OS: 'ios' } },
+    'react-native': { ...native, Platform: { OS: 'ios' }, Keyboard: { dismiss() {} } },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     'react-native-reanimated': {
       __esModule: true, default: { View: 'AnimatedView' },
@@ -175,18 +175,18 @@ function signupScreen(signUpWithEmail) {
     },
     'expo-image': { Image: 'Image' },
     'expo-symbols': { SymbolView: 'Symbol' },
-    'expo-router': { useLocalSearchParams: () => ({ intent: 'signup' }), useRouter: () => ({}) },
+    'expo-router': { useLocalSearchParams: () => ({ intent }), useRouter: () => ({}) },
     '@/assets/images/4m-logo.png': 1,
     '@/assets/images/google-g.png': 2,
+    '@/components/mascot': { Court: 'Court', Mascot: 'Mascot', Wordmark: 'Wordmark' },
     '@/components/field-colors': { useFieldColors: () => ({}) },
     '@/components/expand-reveal': { ExpandReveal: ({ open, children }) => open ? children : null },
     '@/components/fade-up': { FadeUp: ({ children }) => children },
     '@/components/observe-ready': { ObserveReady: () => null },
     '@/components/pressable-scale': { PressableScale: 'AuthButton' },
-    '@/components/toast': { Toast: 'Toast' },
     '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
     '@/lib/analytics': { trackEvent() {} },
-    '@/lib/auth': { AuthCancelled: class extends Error {}, isAppleAvailable: async () => false, signUpWithEmail },
+    '@/lib/auth': { AuthCancelled: class extends Error {}, isAppleAvailable: async () => false, ...providers },
     '@/lib/haptics': { hapticError() {} },
     '@/theme/tokens': { lightBrand: {}, motion: { duration: {} } },
   };
@@ -210,10 +210,11 @@ test('signup replaces local format feedback with the full server password error 
     [{ code: 'weak_password', reasons: ['characters'] }, 'Use uppercase and lowercase letters, a number and a symbol such as @ or #.'],
     [{ code: 'weak_password' }, 'Choose a longer, unique password.'],
   ]) {
-    const { act, render } = signupScreen(async () => { throw issue; });
+    const { act, render } = authScreen('signup', { signUpWithEmail: async () => { throw issue; } });
     let screen;
     try {
       await act(async () => { screen = render(); });
+      assert.equal(screen.root.findByType('Mascot').props.pose, 'play');
       const input = label => screen.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === label);
       const textIsShown = text => screen.root.findAllByType('Text').some(node => node.props.children === text);
       await act(async () => input('Email address').props.onChangeText('test@example.test'));
@@ -226,7 +227,7 @@ test('signup replaces local format feedback with the full server password error 
       await act(async () => createAccount.props.onPress());
       assert.equal(input('Password').props['aria-invalid'], true);
       assert.ok(textIsShown(expected));
-      assert.equal(screen.root.findByType('Toast').props.message, null);
+      assert.equal(screen.root.findByType('Mascot').props.pose, 'oops');
       assert.equal(textIsShown('Length and character checks passed'), false);
       await act(async () => input('Password').props.onChangeText('DifferentTestValue54@'));
       assert.equal(input('Password').props['aria-invalid'], false);
@@ -235,5 +236,44 @@ test('signup replaces local format feedback with the full server password error 
     } finally {
       if (screen) await act(async () => screen.unmount());
     }
+  }
+});
+
+test('the sign-in mascot reacts to focus, an invalid login and correcting the password', async () => {
+  let count = 0;
+  const { act, render } = authScreen('signin', {
+    signInWithEmail: async () => {
+      count++;
+      throw new Error('Invalid login credentials');
+    },
+  });
+  let screen;
+  try {
+    await act(async () => { screen = render(); });
+    const pose = () => screen.root.findByType('Mascot').props.pose;
+    const input = label => screen.root.findAllByType('TextInput').find(node => node.props.accessibilityLabel === label);
+    const submit = () => screen.root.findByProps({ accessibilityLabel: 'Sign in' }).props.onPress();
+    assert.equal(pose(), 'wave');
+    await act(async () => submit());
+    assert.equal(pose(), 'oops');
+    assert.equal(count, 0);
+    await act(async () => input('Email address').props.onChangeText('user@example.test'));
+    assert.equal(pose(), 'cheer');
+    await act(async () => input('Password').props.onFocus({}));
+    assert.equal(pose(), 'privacy');
+    await act(async () => input('Password').props.onChangeText('Example9@'));
+    assert.equal(pose(), 'privacy');
+    await act(async () => submit());
+    assert.equal(count, 1);
+    assert.equal(pose(), 'oops');
+    assert.equal(input('Password').props['aria-invalid'], true);
+    assert.match(input('Password').props.accessibilityHint, /Email or password is incorrect/);
+    await act(async () => input('Password').props.onChangeText('Example8@'));
+    assert.equal(pose(), 'privacy');
+    assert.equal(input('Password').props['aria-invalid'], false);
+    await act(async () => input('Password').props.onBlur({}));
+    assert.equal(pose(), 'cheer');
+  } finally {
+    if (screen) await act(async () => screen.unmount());
   }
 });

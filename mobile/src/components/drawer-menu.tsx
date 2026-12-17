@@ -329,7 +329,7 @@ export function DrawerMenu({
                   />
                   <Text
                     className="ml-3 text-xs font-bold uppercase tracking-widest"
-                    style={{ color: active ? brand.accent : '#52625A' }}>
+                    style={{ color: active ? brand.accent : brand.muted }}>
                     {item.name}{item.name === 'Help & enquiries' && help.unread ? ` (${help.unread})` : ''}
                   </Text>
                 </View>

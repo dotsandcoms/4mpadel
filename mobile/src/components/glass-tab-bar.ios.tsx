@@ -35,8 +35,8 @@ const gap = 10;
 const inset = 4;
 const restingInset = 14;
 const selectedTabExtraWidth = 10;
-const selectedFill = '#38601822';
-const restingSelectionFill = '#16251F16';
+const selectedFill = `${brand.accent}22`;
+const restingSelectionFill = `${brand.premium}16`;
 const glass = glassEffect({ glass: { variant: 'regular', interactive: true }, shape: 'capsule' });
 const collapseMs = 300;
 const handoffMs = 90;
@@ -47,7 +47,7 @@ function TabButton({ label, symbol, width, onPress, selected, badge, compact, re
   label: string; symbol: SymbolName; width: number; onPress?: () => void;
   selected?: boolean; badge?: string; compact?: boolean; resting?: boolean;
 }) {
-  const ink = selected ? brand.accent : '#131715';
+  const ink = selected ? brand.accent : brand.premium;
   const content = <VStack spacing={3} modifiers={[
       frame({ width, height: height - inset * 2 }), contentShape(shapes.capsule()),
       ...(selected && !compact && !resting ? [background(selectedFill, shapes.capsule())] : []),

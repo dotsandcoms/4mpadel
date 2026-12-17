@@ -17,7 +17,7 @@ export function OfficialFipFeed() {
     <Text accessibilityRole="header" style={{ color: brand.premium, fontSize: 21, fontWeight: '700' }}>FIP Promises & Bronze</Text>
     <Text style={{ color: brand.muted, fontSize: 12 }}>Official FIP calendar · Updated {proDate(calendar.updatedAt)}</Text>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-      {events.map(event => <Pressable key={event.id} accessibilityRole="button" accessibilityLabel={`View ${event.name} inside the app`} onPress={() => router.push({ pathname: '/pro/fip/[id]', params: { id: String(event.id) } })} style={{ width: 264, borderRadius: 18, overflow: 'hidden', backgroundColor: '#FFF', borderWidth: 1, borderColor: '#DCE2DA' }}>
+      {events.map(event => <Pressable key={event.id} accessibilityRole="button" accessibilityLabel={`View ${event.name} inside the app`} onPress={() => router.push({ pathname: '/pro/fip/[id]', params: { id: String(event.id) } })} style={{ width: 264, borderRadius: 18, overflow: 'hidden', backgroundColor: '#FFF', borderWidth: 1, borderColor: brand.edge }}>
         {event.photoUrl && <Image source={{ uri: event.photoUrl }} contentFit="cover" contentPosition="top" style={{ width: 264, height: 160 }} />}
         <View style={{ padding: 16, gap: 8 }}>
           <Text style={{ color: brand.accent, fontSize: 10, fontWeight: '700', letterSpacing: 1 }}>{event.level === 'fip_promises' ? 'FIP PROMISES' : 'FIP BRONZE'}{event.status === 'live' ? ' · IN PROGRESS' : ''}</Text>

@@ -16,7 +16,7 @@ function handler(send, valid = true) {
     resetLock: { current: false }, busy: null, emailValid: valid, email: 'preview@example.com',
     emailRef: { current: { focus: () => calls.push(['focus']) } },
     sendPasswordReset: send, friendlyError: e => e.message,
-    ...Object.fromEntries(['setError', 'setNotice', 'setEmailTouched', 'setResetting', 'flash'].map(name => [name, (...args) => calls.push([name, ...args])])),
+    ...Object.fromEntries(['setError', 'setNotice', 'setEmailTouched', 'setResetting'].map(name => [name, (...args) => calls.push([name, ...args])])),
   };
   vm.createContext(context);
   vm.runInContext(ts.transpile(node.getText(file)), context);
@@ -27,7 +27,7 @@ test('reset rejects invalid email before sending', async () => {
   const h = handler(() => { throw new Error('Must not send'); }, false);
   await h.run();
   assert.ok(h.calls.some(([name]) => name === 'focus'));
-  assert.ok(!h.calls.some(([name, , kind]) => name === 'flash' && kind === 'success'));
+  assert.ok(!h.calls.some(([name, message]) => name === 'setNotice' && message));
 });
 test('reset waits for success and prevents duplicate requests', async () => {
   let resolve, count = 0;
@@ -35,9 +35,9 @@ test('reset waits for success and prevents duplicate requests', async () => {
   const first = h.run();
   await h.run();
   assert.equal(count, 1);
-  assert.ok(!h.calls.some(([name, , kind]) => name === 'flash' && kind === 'success'));
+  assert.ok(!h.calls.some(([name, message]) => name === 'setNotice' && message));
   resolve(); await first;
-  assert.ok(h.calls.some(([name, , kind]) => name === 'flash' && kind === 'success'));
+  assert.ok(h.calls.some(([name, message]) => name === 'setNotice' && message));
   assert.equal(h.context.resetLock.current, false);
 });
 test('reset failure shows error and allows retry', async () => {
@@ -46,7 +46,7 @@ test('reset failure shows error and allows retry', async () => {
   await h.run(); await h.run();
   assert.equal(count, 2);
   assert.ok(h.calls.some(([name, message]) => name === 'setError' && message === 'Network unavailable'));
-  assert.ok(!h.calls.some(([name, , kind]) => name === 'flash' && kind === 'success'));
+  assert.ok(!h.calls.some(([name, message]) => name === 'setNotice' && message));
 });
 
 function recovery(update, overrides = {}) {

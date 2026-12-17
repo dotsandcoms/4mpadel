@@ -64,9 +64,9 @@ function NextTourCard({ event, local = false, onOpen }: { event: ProTournament; 
     </View>
     <Pressable disabled={!onOpen} accessibilityRole={onOpen ? "button" : undefined} accessibilityLabel={onOpen ? `View ${event.name}` : undefined} onPress={onOpen} style={{ gap: 12 }}>
       <Text accessibilityRole="header" numberOfLines={3} adjustsFontSizeToFit minimumFontScale={0.75} ellipsizeMode="tail" textBreakStrategy="simple" lineBreakStrategyIOS="standard" style={s.tourTitle}>{event.name}</Text>
-      <View style={s.tourMeta}><Ionicons name="location-outline" size={15} color="#52625A" /><Text numberOfLines={1} style={s.tourLocation}>{event.location || event.venue || 'Location to be announced'}</Text></View>
+      <View style={s.tourMeta}><Ionicons name="location-outline" size={15} color={brand.muted} /><Text numberOfLines={1} style={s.tourLocation}>{event.location || event.venue || 'Location to be announced'}</Text></View>
     </Pressable>
-    <View style={s.tourMeta}><Ionicons name="calendar-outline" size={16} color="#52625A" /><Text style={s.tourLocation}>{proDate(event.startDate)} – {proDate(event.endDate)}</Text></View>
+    <View style={s.tourMeta}><Ionicons name="calendar-outline" size={16} color={brand.muted} /><Text style={s.tourLocation}>{proDate(event.startDate)} – {proDate(event.endDate)}</Text></View>
     <Pressable accessibilityRole="button" accessibilityState={{ disabled: adding }} disabled={adding} onPress={() => void add()} style={[s.tourCalendar, local && { backgroundColor: '#2449D8' }, adding && { opacity: 0.65 }]}>
       <Ionicons name="calendar-outline" size={19} color={local ? '#FFFFFF' : '#17200c'} /><Text style={[s.tourCalendarText, local && { color: '#FFFFFF' }]}>{adding ? 'Opening calendar…' : 'Add to my calendar'}</Text>
     </Pressable>
@@ -501,7 +501,7 @@ export function ProPadelFeed({ state, localState, showInternationalResults = tru
       <Ionicons name="arrow-forward" size={20} color={brand.padel} />
     </Pressable>
     <View style={s.tabs}>{(['for-you', 'tour'] as const).map(v => <Pressable key={v} accessibilityRole="tab" accessibilityState={{ selected: view === v }}
-      onPress={() => { setView(v); setCount(6); }} style={[s.tab, view === v && s.activeTab]}><Text style={[s.tabLabel, view === v && { color: '#16251F' }]}>{v === 'for-you' ? 'For you' : 'Tour'}</Text></Pressable>)}</View>
+      onPress={() => { setView(v); setCount(6); }} style={[s.tab, view === v && s.activeTab]}><Text style={[s.tabLabel, view === v && { color: brand.premium }]}>{v === 'for-you' ? 'For you' : 'Tour'}</Text></Pressable>)}</View>
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.filterScroll} contentContainerStyle={s.filters}>{(localState ? ['all', '4m', 'pro', 'men', 'women'] as const : ['all', 'men', 'women'] as const).map(v => <Pressable key={v} accessibilityRole="button" accessibilityState={{ selected: filter === v }}
       onPress={() => { setFilter(v); setCount(6); }} style={[s.filter, filter === v && s.activeFilter, v === '4m' && filter === v && { backgroundColor: '#EAF0FF', borderColor: '#2449D8' }]}><Text style={[s.caption, filter === v && { color: v === '4m' ? '#2449D8' : brand.premium }]}>{v === 'all' ? 'All' : v === '4m' ? '4M' : v === 'pro' ? 'FIP' : v === 'men' ? 'Men' : 'Women'}</Text></Pressable>)}</ScrollView>
 
@@ -651,17 +651,17 @@ const s = StyleSheet.create({
   tourLevel: { color: brand.accent, borderWidth: 1, borderColor: brand.padel, borderRadius: 4, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11, fontWeight: '800' },
   tourKicker: { color: brand.accent, fontSize: 10, letterSpacing: 1.5, fontWeight: '800' },
   tourMain: { flexDirection: 'row', gap: 14, alignItems: 'center' },
-  tourTitle: { color: '#16251F', fontSize: 26, lineHeight: 31, fontWeight: '800', letterSpacing: -0.7 },
+  tourTitle: { color: brand.premium, fontSize: 26, lineHeight: 31, fontWeight: '800', letterSpacing: -0.7 },
   countryTag: { fontSize: 19, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: '#FFFFFF' },
   tourDate: { width: 64, paddingVertical: 7, alignItems: 'center', borderRadius: 12, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D3DFC6' },
-  tourMonth: { color: '#52625A', fontSize: 10, letterSpacing: 2, fontWeight: '700' },
-  tourDay: { color: '#386018', fontSize: 32, lineHeight: 37, fontWeight: '800', letterSpacing: -1, fontVariant: ['tabular-nums'] },
-  tourYear: { color: '#52625A', fontSize: 10, letterSpacing: 1 },
+  tourMonth: { color: brand.muted, fontSize: 10, letterSpacing: 2, fontWeight: '700' },
+  tourDay: { color: brand.accent, fontSize: 32, lineHeight: 37, fontWeight: '800', letterSpacing: -1, fontVariant: ['tabular-nums'] },
+  tourYear: { color: brand.muted, fontSize: 10, letterSpacing: 1 },
   tourMeta: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  tourLocation: { color: '#52625A', fontSize: 13, lineHeight: 19, flexShrink: 1 },
+  tourLocation: { color: brand.muted, fontSize: 13, lineHeight: 19, flexShrink: 1 },
   tourCalendar: { minHeight: 48, backgroundColor: brand.padel, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 9 },
   tourCalendarText: { color: '#17200c', fontSize: 14, fontWeight: '700', flexShrink: 1 },
-  tourNote: { color: '#52625A', fontSize: 12, lineHeight: 18, paddingHorizontal: 4 },
+  tourNote: { color: brand.muted, fontSize: 12, lineHeight: 18, paddingHorizontal: 4 },
   tourArrow: { width: 44, height: 44, borderRadius: 22, backgroundColor: brand.glass, alignItems: 'center', justifyContent: 'center' },
   liveTourCard: { flexGrow: 1, minHeight: 320, borderRadius: 20, overflow: 'hidden', backgroundColor: '#172E20' },
   liveArtwork: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },

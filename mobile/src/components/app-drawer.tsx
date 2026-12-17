@@ -200,7 +200,7 @@ export function AppDrawer({ children }: { children: ReactNode }) {
                   right: 0,
                   bottom: 0,
                   left: 0,
-                  backgroundColor: '#F5F6F3',
+                  backgroundColor: brand.page,
                   pointerEvents: open ? 'auto' : 'none',
                 },
                 dimStyle,

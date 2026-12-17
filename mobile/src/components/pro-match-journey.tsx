@@ -12,7 +12,7 @@ export function ProMatchJourney({ feed, names }: { feed: PointFeed | null; names
   const maxPoints = Math.max(1, ...sets.flatMap(set => set.games.flatMap(game => game.points)));
   const height = (points: number) => points ? Math.max(3, points / maxPoints * 62) : 3;
   const recorded = sets.some(set => set.games.some(game => game.points.some(points => points > 0)));
-  return <View style={{ backgroundColor: '#16251F', borderRadius: 20, padding: 18, gap: 16 }}>
+  return <View style={{ backgroundColor: b.premium, borderRadius: 20, padding: 18, gap: 16 }}>
     <View style={{ flexDirection: 'row', gap: 10, justifyContent: 'space-between', alignItems: 'center' }}><Text style={{ color: '#FFFFFF', fontSize: 18, fontWeight: '800' }}>Match journey</Text>{feed?.coverage && <Text style={{ color: '#C6D7C9', fontSize: 9, fontWeight: '700' }}>{feed.coverage === 'full' ? 'RECORDED FEED' : feed.coverage.toUpperCase()}</Text>}</View>
     {recorded ? <>
       <View style={{ gap: 7 }}>{names.map((name, index) => <View key={index} style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}><View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: colors[index] }} /><Text style={{ color: '#D8E4DA', fontSize: 11, flex: 1 }}>{name}</Text></View>)}</View>

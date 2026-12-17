@@ -27,7 +27,7 @@ import { ActivityIndicator, AppState, Pressable, ScrollView, Share, Text, View }
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 const terminal = new Set(['finished', 'retired', 'walkover', 'bye', 'not_played']);
-const matchAccent = '#27517B';
+const matchAccent = b.messagingAction;
 const photoCache = new Map<number, string>();
 const stringify = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value) : null;
 const securePhoto = (value: string | null | undefined) => typeof value === 'string' && value.startsWith('https://') ? value : null;

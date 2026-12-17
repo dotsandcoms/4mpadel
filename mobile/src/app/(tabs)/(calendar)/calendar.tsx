@@ -27,7 +27,7 @@ const tierOptions = [
 ];
 const defaultFilters: EventFilters = { search: '', timing: 'upcoming', city: '', tier: '', status: 'active' };
 const timings = [{ value: 'upcoming', label: 'Upcoming' }, { value: 'past', label: 'Past' }, { value: 'saved', label: 'My schedule' }];
-const fieldColors = { ...b, soft: b.glass, selection: '#38601833' };
+const fieldColors = { ...b, soft: b.glass, selection: `${b.accent}33` };
 
 export default function CalendarScreen() {
   const { circuit, timing } = useLocalSearchParams<{ circuit?: string; timing?: string }>();

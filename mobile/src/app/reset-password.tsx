@@ -2,6 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Mascot } from '@/components/mascot';
 import { LiquidField } from '@/components/liquid-field';
 import { ObserveReady } from '@/components/observe-ready';
 import { supabase } from '@/lib/supabase';
@@ -15,6 +16,11 @@ export default function ResetPasswordScreen() {
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const passwordFocus = {
+    onFocus: () => setPasswordFocused(true),
+    onBlur: () => setPasswordFocused(false),
+  };
   const [saving, setSaving] = useState(false);
   const [done, setDone] = useState(false);
   const lock = useRef(false);
@@ -65,15 +71,18 @@ export default function ResetPasswordScreen() {
     <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1, backgroundColor: brand.page, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
       <ObserveReady ready={ready || !!error} />
       <ScrollView style={{ flex: 1 }} contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 28, paddingTop: 32, paddingBottom: 24 }}>
+        <View style={{ alignItems: 'center', marginBottom: 18 }}>
+          <Mascot pose={done ? 'cheer' : error ? 'oops' : passwordFocused ? 'privacy' : 'alerts'} size={116} />
+        </View>
         <Text accessibilityRole="header" className="text-[28px] font-extrabold text-court-ink">{done ? 'Password updated' : 'Set a new password'}</Text>
         <Text className="mb-7 mt-3 text-[16px] leading-6 text-court-muted">{done ? 'Your new password is ready to use.' : 'Choose a password you haven’t used before.'}</Text>
         {!ready && !error && <ActivityIndicator color={loadingBlue} accessibilityLabel="Verifying reset link" />}
         {ready && !done && <View>
-          <LiquidField label="New password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="new-password" textContentType="newPassword" editable={!saving} />
+          <LiquidField {...passwordFocus} label="New password" value={password} onChangeText={text => { setPassword(text); setError(null); }} secureTextEntry autoComplete="new-password" textContentType="newPassword" editable={!saving} />
           <Text className="mb-4 text-[12px] leading-5 text-court-muted">Use 6+ characters with uppercase, lowercase, a number and a symbol.</Text>
-          <LiquidField label="Confirm password" value={confirm} onChangeText={setConfirm} secureTextEntry autoComplete="new-password" textContentType="newPassword" editable={!saving} onSubmitEditing={() => void save()} />
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: saving, busy: saving }} disabled={saving} onPress={() => void save()} className="mt-4 min-h-[52px] items-center justify-center rounded-[14px] bg-court-action">
-            <Text className="font-bold text-white">{saving ? 'Updating…' : 'Update password'}</Text>
+          <LiquidField {...passwordFocus} label="Confirm password" value={confirm} onChangeText={text => { setConfirm(text); setError(null); }} secureTextEntry autoComplete="new-password" textContentType="newPassword" editable={!saving} onSubmitEditing={() => void save()} />
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: saving, busy: saving }} disabled={saving} onPress={() => void save()} className="mt-4 min-h-[52px] items-center justify-center rounded-[14px]" style={{ backgroundColor: brand.ice }}>
+            <Text className="font-bold text-court-ink">{saving ? 'Updating…' : 'Update password'}</Text>
           </Pressable>
         </View>}
         {error && <Text accessibilityRole="alert" className="mt-4 text-[14px] leading-5 text-court-danger">{error}</Text>}

@@ -277,6 +277,7 @@ test('the Messages guide selects All for requests and event chats, then Help for
 function targetComponents() {
   const ctx = load('src/components/guided-tour/context.ts');
   const components = load('src/components/guided-tour/targets.tsx', {
+    '@/theme/tokens': load('src/theme/tokens.ts'),
     './context': ctx, '@/lib/guided-tour': lib,
     'react-native': { View: 'View', ScrollView: 'ScrollView', Text: 'Text', Pressable: 'Pressable' },
     'expo-router': { usePathname: () => '/clubs', useFocusEffect: callback => React.useEffect(callback, [callback]) },

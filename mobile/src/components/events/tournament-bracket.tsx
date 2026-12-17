@@ -38,7 +38,7 @@ export function TournamentBracket({ section, onMatch, highlighted }: { section: 
             </View>}
             <Pressable accessibilityRole="button" accessibilityLabel={`${round.name}. ${names(match.one)} versus ${names(match.two)}. ${match.status}. View full match details.`} onPress={() => onMatch(match, round)}
               style={[s.match, { position: 'absolute', top: y, width, height: cardHeight }, match.id === highlighted && s.highlight]}>
-              <View style={s.meta}><Text numberOfLines={1} style={s.status}>{match.status}</Text><Ionicons name="expand-outline" size={15} color="#27517B" /></View>
+              <View style={s.meta}><Text numberOfLines={1} style={s.status}>{match.status}</Text><Ionicons name="expand-outline" size={15} color={b.messagingAction} /></View>
               {[match.one, match.two].map((team, side) => <View key={side} style={[s.team, match.winner === side + 1 && s.winner]}>
                 <BracketPhotos team={team} />
                 <Text numberOfLines={1} ellipsizeMode="tail" style={[s.names, match.winner === side + 1 && s.winnerName]}>{names(team)}{team.seed ? ` (${team.seed})` : ''}</Text>
@@ -55,7 +55,7 @@ export function TournamentBracket({ section, onMatch, highlighted }: { section: 
 const s = StyleSheet.create({
   hint: { color: b.muted, fontSize: 12, lineHeight: 18 }, round: { minHeight: 34, color: b.premium, fontWeight: '700', fontSize: 14, paddingBottom: 12 },
   match: { borderWidth: 1, borderColor: b.edge, borderRadius: 14, backgroundColor: '#FFF', padding: 10, gap: 7, justifyContent: 'space-between' }, highlight: { borderWidth: 2, borderColor: '#2449D8' },
-  meta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }, status: { flex: 1, color: '#27517B', fontSize: 11, fontWeight: '600' },
+  meta: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 6 }, status: { flex: 1, color: b.messagingAction, fontSize: 11, fontWeight: '600' },
   team: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 8, borderRadius: 7, minHeight: 48 }, winner: { backgroundColor: '#E7F2E4' },
   names: { flex: 1, color: b.premium, fontSize: 12, lineHeight: 17, fontWeight: '500' }, winnerName: { color: '#234923', fontWeight: '700' }, score: { color: b.muted, fontSize: 12, fontVariant: ['tabular-nums'] },
   photos: { flexDirection: 'row', alignItems: 'center', flexShrink: 0 }, avatar: { width: 24, height: 24, borderRadius: 12, borderWidth: 1.5, borderColor: '#FFF', overflow: 'hidden', backgroundColor: '#E5EBE5', alignItems: 'center', justifyContent: 'center' },

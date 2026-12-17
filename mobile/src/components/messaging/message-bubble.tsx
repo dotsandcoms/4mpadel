@@ -8,7 +8,7 @@ import { EventArtwork } from '@/components/event-artwork';
 
 function Sender({ message, kind }: { message: ChatMessage; kind: ChatKind }) {
   const role = message.sender.role;
-  const roleTheme = role === 'admin' ? { ink: '#27517B', fill: '#EAF1FA', edge: '#D2E0EF' }
+  const roleTheme = role === 'admin' ? { ink: b.messagingAction, fill: '#EAF1FA', edge: '#D2E0EF' }
     : role === 'organiser' ? { ink: '#47632C', fill: '#EDF3E4', edge: '#D6E2C5' }
     : { ink: b.muted, fill: b.surface, edge: b.edge };
   return <View style={[styles.sender, { justifyContent: message.mine && kind !== 'event_announcements' ? 'flex-end' : 'flex-start' }]}>

@@ -7,7 +7,6 @@ import {
   isValidElement,
   type ReactElement,
   type ReactNode,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -15,6 +14,7 @@ import {
 import {
   ActivityIndicator,
   Alert,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -27,17 +27,14 @@ import Animated, {
   Easing,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { ExpandReveal } from '@/components/expand-reveal';
-import { FadeUp } from '@/components/fade-up';
+import { Court, Mascot, sheet, Wordmark } from '@/components/mascot';
 import { LiquidField } from '@/components/liquid-field';
 import { ObserveReady } from '@/components/observe-ready';
 import { PressableScale } from '@/components/pressable-scale';
-import { Toast, type ToastKind } from '@/components/toast';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import {
   AuthAlreadyRegistered,
@@ -58,7 +55,6 @@ import { lightBrand as brand, motion } from '@/theme/tokens';
 type Mode = 'signin' | 'signup';
 
 const CONTROL_H = 52;
-const SOCIAL_H = CONTROL_H;
 const CONTROL_R = 14;
 const RING = 2;
 
@@ -70,7 +66,6 @@ export default function SignInScreen() {
   const emailRef = useRef<TextInput>(null);
   const passwordRef = useRef<TextInput>(null);
   const confirmRef = useRef<TextInput>(null);
-  const pendingPasswordFocus = useRef(false);
   const passwordRevision = useRef(0);
 
   const [mode, setMode] = useState<Mode>(intent === 'signup' ? 'signup' : 'signin');
@@ -84,23 +79,13 @@ export default function SignInScreen() {
   const [notice, setNotice] = useState<string | null>(null);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [confirmError, setConfirmError] = useState<string | null>(null);
   const [emailTouched, setEmailTouched] = useState(false);
   const [passwordTouched, setPasswordTouched] = useState(false);
   const [confirmTouched, setConfirmTouched] = useState(false);
+  const [passwordFocused, setPasswordFocused] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [attempted, setAttempted] = useState(false);
-  const [emailOpen, setEmailOpen] = useState(intent === 'existing-profile');
   const [appleReady, setAppleReady] = useState(false);
-  const [toast, setToast] = useState<{ id: number; message: string; kind: ToastKind } | null>(
-    null
-  );
-  const toastSeq = useRef(0);
-  const dismissToast = useCallback(() => setToast(null), []);
-
-  function flash(message: string, kind: ToastKind = 'error') {
-    toastSeq.current += 1;
-    setToast({ id: toastSeq.current, message, kind });
-  }
 
   useEffect(() => {
     isAppleAvailable().then(setAppleReady);
@@ -109,7 +94,6 @@ export default function SignInScreen() {
   useEffect(() => {
     if (intent === 'existing-profile') {
       setMode('signin');
-      setEmailOpen(true);
     }
   }, [intent]);
 
@@ -131,39 +115,40 @@ export default function SignInScreen() {
       if (!data.session) {
         const confirmMsg = 'Confirm your email, then sign in to finish your player profile.';
         setNotice(confirmMsg);
-        flash(confirmMsg, 'success');
+        setConfirm('');
+        setPassword('');
+        setPasswordTouched(false);
+        setAttempted(false);
         setMode('signin');
         return;
       }
+      setAuthenticated(true);
       router.replace(await destinationAfterAuth(data.session));
     } catch (e: any) {
+      setAuthenticated(false);
       if (e instanceof AuthCancelled) return;
       void trackEvent('action_error', { feature: 'authentication' });
       hapticError();
       if (kind === 'email' && mode === 'signin' && isInvalidCredentials(e)) {
         const msg = 'Email or password is incorrect. Try again or reset your password.';
         setPasswordError(msg);
-        flash(msg);
-        passwordRef.current?.focus();
+        Keyboard.dismiss();
         return;
       }
       if (kind === 'email' && mode === 'signup' && isSignupPasswordError(e)) {
         if (submittedPasswordRevision !== passwordRevision.current) return;
         setPasswordError(signupPasswordError(e));
-        setToast(null);
         passwordRef.current?.focus();
         return;
       }
       if (kind === 'email' && isAlreadyRegistered(e)) {
         const msg = 'That email already has an account. Try signing in instead.';
         setEmailError(msg);
-        flash(msg);
         emailRef.current?.focus();
         return;
       }
       const msg = friendlyError(e, kind === 'email' ? mode : 'signin');
       setError(msg);
-      flash(msg);
     } finally {
       setBusy(null);
     }
@@ -184,23 +169,9 @@ export default function SignInScreen() {
       ? 'Enter your password.'
       : null);
   const shownConfirmError =
-    confirmError ??
     ((confirmTouched || attempted) && mode === 'signup' && !confirmValid
       ? confirmIssue
       : null);
-
-  function revealPassword() {
-    setEmailOpen(true);
-  }
-
-  function revealAndFocusPassword() {
-    if (emailOpen) {
-      passwordRef.current?.focus();
-      return;
-    }
-    pendingPasswordFocus.current = true;
-    setEmailOpen(true);
-  }
 
   function confirmApplePrivateRelay() {
     return new Promise<boolean>((resolve) => {
@@ -210,7 +181,6 @@ export default function SignInScreen() {
         [
           { text: 'Use my existing account', style: 'cancel', onPress: () => {
             setMode('signin');
-            setEmailOpen(true);
             resolve(false);
           } },
           { text: "I'm new to 4M Padel", onPress: () => resolve(true) },
@@ -219,42 +189,26 @@ export default function SignInScreen() {
     });
   }
 
-  useEffect(() => {
-    if (!emailOpen || !pendingPasswordFocus.current) return;
-    pendingPasswordFocus.current = false;
-    const id = requestAnimationFrame(() => {
-      passwordRef.current?.focus();
-    });
-    return () => cancelAnimationFrame(id);
-  }, [emailOpen]);
-
   function submitEmail() {
+    if (locked) return;
     setAttempted(true);
     setError(null);
-
-    if (!emailOpen) {
-      revealPassword();
-      emailRef.current?.focus();
-      return;
-    }
+    setNotice(null);
 
     if (!emailValid) {
-      flash('Enter a valid email address.');
       emailRef.current?.focus();
       return;
     }
     if (mode === 'signup' && passwordIssues.length > 0) {
-      flash(`Password still needs ${listAnd(passwordIssues)}.`);
+      setPasswordError(`Password still needs ${listAnd(passwordIssues)}.`);
       passwordRef.current?.focus();
       return;
     }
     if (mode === 'signin' && password.length === 0) {
-      flash('Enter your password.');
       passwordRef.current?.focus();
       return;
     }
     if (!confirmValid) {
-      flash(confirmIssue);
       confirmRef.current?.focus();
       return;
     }
@@ -270,8 +224,6 @@ export default function SignInScreen() {
     setNotice(null);
     if (!emailValid) {
       setEmailTouched(true);
-      const msg = 'Enter a valid email address.';
-      flash(msg);
       emailRef.current?.focus();
       return;
     }
@@ -281,23 +233,39 @@ export default function SignInScreen() {
       await sendPasswordReset(email);
       const msg = 'If an account uses this email, a reset link is on its way. Open it on this device.';
       setNotice(msg);
-      flash(msg, 'success');
     } catch (e: any) {
       const msg = friendlyError(e);
       setError(msg);
-      flash(msg);
     } finally {
       resetLock.current = false;
       setResetting(false);
     }
   }
 
+  const locked = !!busy || resetting;
+  const signin = mode === 'signin';
+  const mascotSize = signin ? 150 : 114;
+  const failed = error || shownEmailError || shownPasswordError || shownConfirmError ||
+    (attempted && !signin && !passwordValid);
+
+  function expression() {
+    if (authenticated || notice) return 'cheer';
+    if (locked || (passwordFocused && !attempted && !passwordError && !error)) return 'privacy';
+    if (failed) return 'oops';
+    if (emailValid) return 'cheer';
+    return signin ? 'wave' : 'play';
+  }
+
+  function editing() {
+    setError(null);
+    setNotice(null);
+    setAttempted(false);
+  }
+
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={0}
-      className="flex-1 bg-court-page"
-      style={{ flex: 1, backgroundColor: brand.page, paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }}>
+      style={{ flex: 1, backgroundColor: brand.page, paddingLeft: insets.left, paddingRight: insets.right }}>
       <ObserveReady />
       <ScrollView
         style={{ flex: 1 }}
@@ -305,115 +273,101 @@ export default function SignInScreen() {
         automaticallyAdjustContentInsets={false}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
-        contentContainerStyle={{
-          flexGrow: 1,
-          paddingTop: 12,
-          paddingHorizontal: 28,
-          paddingBottom: 20,
-        }}>
-        <FadeUp>
-          <View className="items-start self-start py-2">
-            <Image
-              source={require('@/assets/images/4m-logo.png')}
-              style={{ width: 68, height: 51 }}
-              tintColor={brand.premium}
-              contentFit="contain"
-              accessibilityLabel="4M Padel"
-            />
-          </View>
-        </FadeUp>
-
-        <FadeUp delay={80}>
-          <Text
-            accessibilityRole="header"
-            className="mb-2 mt-8 font-extrabold text-court-ink"
-            style={{ fontSize: 28, lineHeight: 33 }}>
-            {mode === 'signin' ? 'Welcome back' : 'Create your account'}
-          </Text>
-          <Text className="mb-7 text-court-muted" style={{ fontSize: 16, lineHeight: 24 }}>
-            {mode === 'signin'
-              ? 'Sign in to enter tournaments and follow the game.'
-              : 'Join 4M Padel to compete locally and follow players around the world.'}
-          </Text>
-        </FadeUp>
-
-        <FadeUp delay={200}>
-          {appleReady ? (
-            <FocusRing>
-              <PressableScale
-                onPress={() => run('apple', () => signInWithApple(confirmApplePrivateRelay))}
-                disabled={!!busy}
-                accessibilityRole="button"
-                accessibilityState={{ busy: busy === 'apple', disabled: !!busy }}
-                accessibilityLabel="Continue with Apple"
-                className="flex-row items-center justify-center bg-black"
-                style={{ height: SOCIAL_H, borderRadius: CONTROL_R }}>
-                <View className="absolute left-4 h-11 w-11 items-center justify-center" accessible={false}>
-                  {busy === 'apple' ? <ActivityIndicator color="#FFFFFF" /> : (
-                    <SymbolView name="apple.logo" size={18} tintColor="#FFFFFF" />
-                  )}
-                </View>
-                <Text className="text-[14px] font-semibold text-white">Continue with Apple</Text>
-              </PressableScale>
-            </FocusRing>
-          ) : null}
-
-          <FocusRing>
-            <PressableScale
-              onPress={() => run('google', signInWithGoogle)}
-              disabled={!!busy}
-              accessibilityRole="button"
-              accessibilityState={{ busy: busy === 'google' }}
-              accessibilityLabel="Continue with Google"
-              className="flex-row items-center justify-center border border-court-edge bg-court-elevated"
-              style={{ height: SOCIAL_H, borderRadius: CONTROL_R }}>
-              <View className="absolute left-4 h-11 w-11 items-center justify-center">
-                {busy === 'google' ? (
-                  <ActivityIndicator color={brand.premium} />
-                ) : (
-                  <Image
-                    source={require('@/assets/images/google-g.png')}
-                    style={{ width: 16, height: 16 }}
-                    contentFit="contain"
-                    accessible={false}
-                  />
-                )}
+        contentContainerStyle={{ flexGrow: 1 }}>
+        <View>
+          <Court>
+            <View style={{ paddingTop: insets.top + 6, paddingBottom: 34, alignItems: 'center' }}>
+              <View style={{ position: 'absolute', left: 26, top: insets.top + 8 }}>
+                <Wordmark />
               </View>
-              <Text className="text-[14px] font-semibold text-court-ink">Continue with Google</Text>
-            </PressableScale>
-          </FocusRing>
+              <Mascot pose={expression()} size={mascotSize} />
+              <Pressable
+                onPress={() => router.push('/(auth)/onboarding?replay=1')}
+                accessibilityLabel="Replay introduction"
+                accessibilityRole="button"
+                disabled={locked}
+                style={{ position: 'absolute', right: 22, top: insets.top + 8, minHeight: 44, minWidth: 44, justifyContent: 'center' }}>
+                <Text style={{ textAlign: 'right', color: brand.premium, fontSize: 15, fontWeight: '600' }}>Intro</Text>
+              </Pressable>
+            </View>
+          </Court>
+        </View>
 
-          <View className="mb-6 mt-1 flex-row items-center">
-            <View className="h-px flex-1 bg-court-edge" />
-            <Text className="px-3 text-[12px] text-court-muted">or continue with email</Text>
-            <View className="h-px flex-1 bg-court-edge" />
-          </View>
+        <View style={{ ...sheet, flexGrow: 1, paddingTop: 22, paddingHorizontal: 22, paddingBottom: insets.bottom + 8 }}>
+          <View style={{ width: '100%', maxWidth: 440, alignSelf: 'center' }}>
+            <Text
+              accessibilityRole="header"
+              accessibilityLiveRegion="polite"
+              style={{ textAlign: 'center', fontSize: 32, lineHeight: 38, fontWeight: '800', color: brand.premium, letterSpacing: -1 }}>
+              {signin ? 'Welcome back' : 'Create an account'}
+            </Text>
+            <Pressable
+              className="min-h-11 items-center justify-center"
+              disabled={locked}
+              accessibilityState={{ disabled: locked }}
+              accessibilityRole="button"
+              accessibilityLabel={
+                mode === 'signin' ? 'Sign up' : 'Sign in'
+              }
+              onPress={() => {
+                passwordRevision.current++;
+                setPasswordFocused(false);
 
-          <LiquidField
-            ref={emailRef}
-            label="Email address"
-            icon="envelope.fill"
-            value={email}
-            error={shownEmailError ?? undefined}
-            invalid={!!shownEmailError}
-            valid={emailValid}
-            onFocus={revealPassword}
-            onBlur={() => setEmailTouched(true)}
-            onChangeText={(v) => {
-              setEmail(v);
-              if (v.length > 0) revealPassword();
-              if (emailError) setEmailError(null);
-            }}
-            placeholder="name@email.com"
-            keyboardType="email-address"
-            inputMode="email"
-            autoComplete="email"
-            textContentType="emailAddress"
-            autoCapitalize="none"
-            returnKeyType="next"
-            onSubmitEditing={revealAndFocusPassword}
-          />
-          <ExpandReveal open={emailOpen}>
+                setConfirm('');
+                setPassword('');
+                setError(null);
+                setNotice(null);
+                setEmailError(null);
+                setPasswordError(null);
+
+                setEmailTouched(false);
+                setPasswordTouched(false);
+                setConfirmTouched(false);
+                setAttempted(false);
+                setMode((m) => (m === 'signin' ? 'signup' : 'signin'));
+              }}>
+              <Text className="text-center text-[15px] text-court-muted">
+                {mode === 'signin' ? "New to 4M Padel? " : 'Already have an account? '}
+                <Text className="font-bold text-court-accent">
+                  {mode === 'signin' ? 'Sign up' : 'Sign in'}
+                </Text>
+              </Text>
+            </Pressable>
+            <View style={{ height: 10 }} />
+            {notice ? (
+              <View accessibilityLiveRegion="polite" className="mb-2 px-1">
+                <Text className="text-[14px] leading-5 text-court-accent">{notice}</Text>
+              </View>
+            ) : null}
+            {error ? (
+              <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="mb-2 px-1">
+                <Text className="text-[14px] leading-5 text-court-danger">{error}</Text>
+              </View>
+            ) : null}
+            <LiquidField
+              ref={emailRef}
+              label="Email address"
+              icon="envelope.fill"
+              value={email}
+              error={shownEmailError ?? undefined}
+              invalid={!!shownEmailError}
+              valid={emailValid}
+              onBlur={() => setEmailTouched(true)}
+              onChangeText={(v) => {
+                editing();
+                if (signin) setPasswordError(null);
+                setEmail(v);
+                if (emailError) setEmailError(null);
+              }}
+              placeholder="you@example.com"
+              keyboardType="email-address"
+              inputMode="email"
+              autoComplete="email"
+              textContentType="emailAddress"
+              autoCapitalize="none"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
+            />
             <LiquidField
               ref={passwordRef}
               label="Password"
@@ -422,15 +376,19 @@ export default function SignInScreen() {
               error={shownPasswordError ?? undefined}
               invalid={!!shownPasswordError}
               valid={mode === 'signin' ? passwordValid && !shownPasswordError : undefined}
-              onBlur={() => setPasswordTouched(true)}
+              onFocus={() => setPasswordFocused(true)}
+              onBlur={() => {
+                setPasswordFocused(false);
+                setPasswordTouched(true);
+              }}
               onChangeText={(v) => {
                 if (v === password) return;
                 passwordRevision.current++;
+                editing();
                 setPassword(v);
                 setPasswordError(null);
               }}
-              placeholder="********"
-              keyboardType="visible-password"
+              placeholder={mode === 'signin' ? 'Enter your password' : 'Choose a password'}
               inputMode="text"
               autoCapitalize="none"
               secureTextEntry
@@ -444,13 +402,12 @@ export default function SignInScreen() {
                 mode === 'signin' ? (
                   <Pressable
                     className="min-h-11 justify-center pl-3"
-                    hitSlop={8}
                     accessibilityRole="button"
                     accessibilityLabel="Forgot password?"
                     disabled={resetting || !!busy}
                     accessibilityState={{ disabled: resetting || !!busy, busy: resetting }}
                     onPress={resetPassword}>
-                    <Text className="text-[12px] font-medium text-court-muted">{resetting ? 'Sending link…' : 'Forgot password?'}</Text>
+                    <Text className="text-[14px] font-semibold text-court-accent">{resetting ? 'Sending link…' : 'Forgot password?'}</Text>
                   </Pressable>
                 ) : null
               }
@@ -459,16 +416,21 @@ export default function SignInScreen() {
             {mode === 'signup' ? (
               <LiquidField
                 ref={confirmRef}
+                placeholder="Repeat your password"
                 label="Confirm password"
                 icon="lock.fill"
                 value={confirm}
                 error={shownConfirmError ?? undefined}
                 invalid={!!shownConfirmError}
                 valid={confirmValid}
-                onBlur={() => setConfirmTouched(true)}
+                onFocus={() => setPasswordFocused(true)}
+                onBlur={() => {
+                  setPasswordFocused(false);
+                  setConfirmTouched(true);
+                }}
                 onChangeText={(v) => {
+                  editing();
                   setConfirm(v);
-                  if (confirmError) setConfirmError(null);
                 }}
                 secureTextEntry
                 autoComplete="new-password"
@@ -477,96 +439,90 @@ export default function SignInScreen() {
                 onSubmitEditing={submitEmail}
               />
             ) : null}
-
-            <View className="mt-5">
+            <View style={{ marginTop: 6 }}>
               <FocusRing flush>
-                <EmailCta
-                  busy={busy === 'email'}
-                  signin={mode === 'signin'}
-                  onPress={submitEmail}
-                />
+                <EmailCta busy={busy === 'email'} locked={locked} signin={signin} onPress={submitEmail} />
               </FocusRing>
+            </View>
 
-              {mode === 'signup' ? (
-                <View className="mt-3 items-center">
-                  <Text className="text-center text-[13px] leading-5" style={{ color: brand.label }}>
-                    By creating an account, you agree to the
-                  </Text>
-                  <View className="flex-row items-center">
-                    <Pressable
-                      onPress={() => openLegal('terms')}
-                      accessibilityRole="link"
-                      accessibilityLabel="Terms"
-                      className="min-h-11 justify-center px-1">
-                      <Text className="text-[13px] font-semibold text-court-accent">Terms</Text>
-                    </Pressable>
-                    <Text className="text-[13px]" style={{ color: brand.label }}>
-                      and
-                    </Text>
-                    <Pressable
-                      onPress={() => openLegal('privacy')}
-                      accessibilityRole="link"
-                      accessibilityLabel="Privacy Policy"
-                      className="min-h-11 justify-center px-1">
-                      <Text className="text-[13px] font-semibold text-court-accent">Privacy Policy</Text>
-                    </Pressable>
+            <View className="flex-row items-center" style={{ marginVertical: 16 }}>
+              <View className="h-px flex-1 bg-court-edge" />
+              <Text className="px-4 text-[14px] text-court-muted">or</Text>
+              <View className="h-px flex-1 bg-court-edge" />
+            </View>
+            {appleReady ? (
+              <FocusRing>
+                <PressableScale
+                  onPress={() => run('apple', () => signInWithApple(confirmApplePrivateRelay))}
+                  disabled={locked}
+                  accessibilityRole="button"
+                  accessibilityState={{ busy: busy === 'apple', disabled: locked }}
+                  accessibilityLabel="Continue with Apple"
+                  className="flex-row items-center justify-center bg-black"
+                  style={{ minHeight: CONTROL_H, borderRadius: CONTROL_R, paddingVertical: 12, paddingHorizontal: 16, gap: 10 }}>
+                  <View className="items-center justify-center" accessible={false}>
+                    {busy === 'apple' ? <ActivityIndicator color="#FFFFFF" /> : (
+                      <SymbolView name="apple.logo" size={21} tintColor="#FFFFFF" />
+                    )}
                   </View>
+                  <Text className="shrink text-center text-[16px] font-semibold text-white">Continue with Apple</Text>
+                </PressableScale>
+              </FocusRing>
+            ) : null}
+
+            <FocusRing>
+              <PressableScale
+                onPress={() => run('google', signInWithGoogle)}
+                disabled={locked}
+                accessibilityRole="button"
+                accessibilityState={{ busy: busy === 'google', disabled: locked }}
+                accessibilityLabel="Continue with Google"
+                className="flex-row items-center justify-center border border-court-edge bg-court-elevated"
+                style={{ minHeight: CONTROL_H, borderRadius: CONTROL_R, paddingVertical: 12, paddingHorizontal: 16, gap: 10 }}>
+                <View className="items-center justify-center">
+                  {busy === 'google' ? (
+                    <ActivityIndicator color={brand.premium} />
+                  ) : (
+                    <Image
+                      source={require('@/assets/images/google-g.png')}
+                      style={{ width: 19, height: 19 }}
+                      contentFit="contain"
+                      accessible={false}
+                    />
+                  )}
                 </View>
-              ) : null}
-            </View>
-          </ExpandReveal>
-
-          {notice ? (
-            <View accessibilityLiveRegion="polite" className="mb-2 px-1">
-              <Text className="text-[14px] leading-5 text-court-accent">{notice}</Text>
-            </View>
-          ) : null}
-          {error ? (
-            <View accessibilityRole="alert" accessibilityLiveRegion="assertive" className="mb-2 px-1">
-              <Text className="text-[14px] leading-5 text-court-danger">{error}</Text>
-            </View>
-          ) : null}
-        </FadeUp>
-
-        <View style={{ flexGrow: 1, minHeight: 24 }} />
-
-        <FadeUp delay={280}>
-          <Pressable
-            className="min-h-11 items-center justify-center"
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel={
-              mode === 'signin' ? 'Create an account' : 'Sign in'
-            }
-            onPress={() => {
-              passwordRevision.current++;
-              setError(null);
-              setNotice(null);
-              setEmailError(null);
-              setPasswordError(null);
-              setConfirmError(null);
-              setEmailTouched(false);
-              setPasswordTouched(false);
-              setConfirmTouched(false);
-              setAttempted(false);
-              setMode((m) => (m === 'signin' ? 'signup' : 'signin'));
-            }}>
-            <Text className="text-[14px] text-court-muted">
-              {mode === 'signin' ? "Don't have an account? " : 'Already have an account? '}
-              <Text className="font-semibold text-court-accent">
-                {mode === 'signin' ? 'Create one' : 'Sign in'}
-              </Text>
-            </Text>
-          </Pressable>
-        </FadeUp>
-        </ScrollView>
-
-      <Toast
-        key={toast?.id ?? 0}
-        message={toast?.message ?? null}
-        kind={toast?.kind}
-        onDismiss={dismissToast}
-      />
+                <Text className="shrink text-center text-[16px] font-semibold text-court-ink">Continue with Google</Text>
+              </PressableScale>
+            </FocusRing>
+            {mode === 'signup' ? (
+              <View className="mt-1 items-center">
+                <Text className="text-center text-[13px] leading-5" style={{ color: brand.label }}>
+                  By creating an account, you agree to the
+                </Text>
+                <View className="flex-row flex-wrap items-center justify-center">
+                  <Pressable
+                    onPress={() => openLegal('terms')}
+                    accessibilityRole="link"
+                    accessibilityLabel="Terms"
+                    className="min-h-11 justify-center px-1">
+                    <Text className="text-[13px] font-semibold text-court-accent">Terms</Text>
+                  </Pressable>
+                  <Text className="text-[13px]" style={{ color: brand.label }}>
+                    and
+                  </Text>
+                  <Pressable
+                    onPress={() => openLegal('privacy')}
+                    accessibilityRole="link"
+                    accessibilityLabel="Privacy Policy"
+                    className="min-h-11 justify-center px-1">
+                    <Text className="text-[13px] font-semibold text-court-accent">Privacy Policy</Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
@@ -574,12 +530,14 @@ export default function SignInScreen() {
 function EmailCta({
   busy,
   signin,
+  locked,
   onPress,
   onFocus,
   onBlur,
 }: {
   busy: boolean;
   signin: boolean;
+  locked: boolean;
   onPress: () => void;
   onFocus?: (e: unknown) => void;
   onBlur?: (e: unknown) => void;
@@ -589,70 +547,20 @@ function EmailCta({
 
   return (
     <PressableScale
-      disabled={busy}
+      disabled={locked}
       onPress={onPress}
       onFocus={onFocus}
       onBlur={onBlur}
       accessibilityRole="button"
-      accessibilityState={{ busy }}
+      accessibilityState={{ busy, disabled: locked }}
       accessibilityLabel={label}
-      style={{ height: CONTROL_H, borderRadius: CONTROL_R }}>
-      <Animated.View
-        style={[
-          { backgroundColor: brand.messagingAction },
-          {
-            height: CONTROL_H,
-            borderRadius: CONTROL_R,
-            flexDirection: 'row',
-            alignItems: 'center',
-            justifyContent: 'center',
-            elevation: 0,
-          },
-        ]}>
-        {busy ? <EmailCtaSpinner /> : null}
-        <Text className="text-base font-bold" style={{ color: '#FFFFFF' }}>{label}</Text>
-      </Animated.View>
-    </PressableScale>
-  );
-}
-
-function EmailCtaSpinner() {
-  const spin = useSharedValue(0);
-
-  useEffect(() => {
-    spin.value = withRepeat(withTiming(1, { duration: 700, easing: Easing.linear }), -1, false);
-  }, [spin]);
-
-  const style = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${spin.value * 360}deg` }],
-  }));
-
-  return (
-    <View
-      accessibilityElementsHidden
       style={{
-        width: 20,
-        height: 20,
-        marginRight: 10,
-        borderRadius: 10,
-        backgroundColor: 'transparent',
-        alignItems: 'center',
-        justifyContent: 'center',
+        minHeight: 56, borderRadius: 16, backgroundColor: brand.ice,
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', padding: 12,
       }}>
-      <Animated.View
-        style={[
-          {
-            width: 14,
-            height: 14,
-            borderRadius: 7,
-            borderWidth: 2,
-            borderColor: 'rgba(255,255,255,0.28)',
-            borderTopColor: '#FFFFFF',
-          },
-          style,
-        ]}
-      />
-    </View>
+      {busy && <ActivityIndicator color={brand.premium} style={{ marginRight: 10 }} />}
+      <Text className="text-center text-[17px] font-bold text-court-ink">{label}</Text>
+    </PressableScale>
   );
 }
 
@@ -674,7 +582,7 @@ function FocusRing({ children, flush }: { children: ReactNode; flush?: boolean }
   return (
     <View
       style={{
-        marginBottom: flush ? 0 : 12,
+        marginBottom: flush ? 0 : 8,
         overflow: 'visible',
         borderWidth: RING,
         borderColor: focused ? brand.accent : 'transparent',
@@ -808,7 +716,7 @@ function PasswordRules({ password }: { password: string }) {
       <View className="mb-3 flex-row items-center">
         <View className="h-[3px] flex-1 overflow-hidden rounded-full" style={{ backgroundColor: brand.edge }}>
           <Animated.View
-            style={[{ height: 3, borderRadius: 2, backgroundColor: brand.padel }, bar]}
+            style={[{ height: 3, borderRadius: 2, backgroundColor: brand.messagingAction }, bar]}
           />
         </View>
         {next ? (

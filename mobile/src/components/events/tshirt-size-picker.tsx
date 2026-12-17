@@ -15,7 +15,7 @@ export function SizePicker({ label, value, onChange }: { label: string; value: s
   return <>
     <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value || 'Select size'}`} accessibilityHint="Opens size selection" accessibilityState={{ expanded: open }} onPress={() => setOpen(true)}
       style={{ flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, minHeight: 82, borderRadius: 16, borderWidth: 1, borderColor: value ? brand.accent : brand.edge, backgroundColor: brand.elevated }}>
-      <View style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EDF0EB' }}><Ionicons name="shirt-outline" size={22} color={value ? brand.accent : brand.muted} /></View>
+      <View style={{ width: 42, height: 42, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: brand.surface }}><Ionicons name="shirt-outline" size={22} color={value ? brand.accent : brand.muted} /></View>
       <View style={{ flex: 1, gap: 5 }}>
         <Text style={{ color: brand.premium, fontSize: 14, fontWeight: '600', lineHeight: 20 }}>{label}</Text>
         <Text style={{ color: brand.muted, fontSize: 12 }}>{value ? 'Tap to change size' : 'Choose your fit'}</Text>
