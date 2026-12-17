@@ -171,7 +171,7 @@ const OrgHostBanner = ({ player, variant = 'inline' }) => {
                     {status === 'approved' && (
                         <button
                             type="button"
-                            onClick={() => navigate('/admin?tab=organisations&view=host')}
+                            onClick={() => navigate(`/admin/organisations?org=${encodeURIComponent(userOrg.id)}`)}
                             className="text-[10px] md:text-[11px] font-bold md:font-black uppercase tracking-wide md:tracking-widest px-3 py-1.5 md:px-5 md:py-3 border border-padel-green/25 md:border-0 bg-padel-green/10 md:bg-padel-green !text-padel-green md:!text-black hover:bg-padel-green/20 md:hover:bg-white rounded-lg md:rounded-xl transition-all cursor-pointer md:shadow-lg md:hover:scale-[1.02] active:scale-95 flex items-center gap-1.5 whitespace-nowrap"
                         >
                             <span className="md:hidden !text-padel-green">Open</span>

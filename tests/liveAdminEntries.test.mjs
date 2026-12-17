@@ -3,13 +3,44 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { preview } from 'vite';
 import puppeteer from 'puppeteer';
+import { adminTabDestination, legacyAdminTab } from '../src/utils/adminRoutes.js';
+import { isAdminPath, requiresAuth } from '../src/utils/routeAccess.js';
 
-test('the live website separates the two Admin entries and preserves bookmarked legacy tabs', () => {
-  const { rewrites, redirects } = JSON.parse(readFileSync('vercel.json'));
+test('only the explicit legacy URL opens the legacy portal', () => {
+  const { headers, rewrites, redirects } = JSON.parse(readFileSync('vercel.json'));
   assert.ok(rewrites.some(r => r.source === '/admin/:path*' && r.destination === '/admin.html'));
-  assert.ok(rewrites.some(r => r.source.includes('|admin-legacy|') && r.destination === '/index.html'));
-  assert.ok(redirects.some(r => r.source === '/admin' && r.has?.some(h => h.type === 'query' && h.key === 'tab')
-    && r.destination === '/admin-legacy' && !r.permanent));
+  assert.ok(rewrites.some(r => r.source.includes('|legacy-admin|') && r.destination === '/index.html'));
+  assert.ok(redirects.some(r => r.source === '/admin-legacy' && r.destination === '/admin' && !r.permanent));
+  assert.ok(!redirects.some(r => r.source === '/admin' || r.destination === '/legacy-admin'));
+  const legacyHeaders = headers.find(r => r.source === '/legacy-admin').headers;
+  assert.ok(legacyHeaders.some(h => h.key === 'Cache-Control' && h.value.includes('no-store')));
+  assert.ok(legacyHeaders.some(h => h.key === 'X-Robots-Tag' && h.value.includes('noindex')));
+  for (const path of ['/admin', '/admin/events', '/legacy-admin', '/legacy-admin/', '/reports']) {
+    assert.ok(isAdminPath(path));
+    assert.equal(requiresAuth(path), false);
+  }
+  assert.equal(isAdminPath('/admin-other'), false);
+  assert.equal(legacyAdminTab('licenses', { player: 12 }), '/legacy-admin?tab=licenses&player=12');
+});
+
+test('old tab links select new workspaces without rewriting event tabs or accepting arbitrary destinations', () => {
+  for (const [query, expected] of [
+    ['event-mgmt', '/admin/events'],
+    ['tournament-mgmt&event=42', '/admin/event?event=42'],
+    ['event-mgmt&section=help&ticket=abc', '/admin/help?ticket=abc'],
+    ['event-mgmt&section=messages&event=42', '/admin/messaging?event=42'],
+    ['organisations&reviewEvent=42', '/admin/calendar?reviewEvent=42'],
+    ['licenses&player=17', '/admin/licenses?license_player=17'],
+    ['security', '/admin/security'],
+    ['admin-mgmt', '/admin/team-access'],
+    ['//example.invalid', '/admin'],
+  ]) {
+    const target = adminTabDestination(new URL('https://example.test/admin?tab=' + query));
+    assert.equal(target.pathname + (target.search ? '?' + target.search : ''), expected);
+  }
+  for (const path of ['/admin', '/admin/event?tab=draws', '/legacy-admin?tab=clubs']) {
+    assert.equal(adminTabDestination(new URL('https://example.test' + path)), null);
+  }
 });
 
 test('built Admin sign-in, deep links and legacy return path work without an account', { timeout: 60000 }, async t => {
@@ -26,18 +57,28 @@ test('built Admin sign-in, deep links and legacy return path work without an acc
   });
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  for (const [path, width] of [['/admin', 1440], ['/admin/tournaments?event=42', 390], ['/admin/event?event=42&tab=draws', 820]]) {
+  for (const [path, width, target = path] of [
+    ['/admin', 1440],
+    ['/admin/tournaments?event=42', 390],
+    ['/admin/event?event=42&tab=draws', 820],
+    ['/admin-legacy', 1440, '/admin'],
+    ['/admin-legacy?tab=clubs&view=mine&club=23', 390, '/admin/clubs?club=23'],
+    ['/admin?tab=event-mgmt&event=42#details', 820, '/admin/event?event=42#details'],
+    ['/admin/?tab=organisations&view=host&org=north', 390, '/admin/organisations?org=north'],
+  ]) {
     await page.setViewport({ width, height: 850 });
     await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.admin-login input[type=password]', { visible: true, timeout: 8000 });
-    assert.equal(page.url(), origin + path);
-    assert.equal(await page.$('.hosted-review-notice, a[href="/admin-legacy"]'), null);
+    assert.equal(page.url(), origin + target);
+    assert.equal(await page.$('.hosted-review-notice, a[href="/legacy-admin"]'), null);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   }
-  for (const path of ['/admin-legacy', '/admin?tab=event-mgmt&event=42']) {
+  for (const path of ['/legacy-admin', '/legacy-admin?tab=event-mgmt&event=42']) {
     await page.goto(origin + path, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('input[type=password]', { visible: true, timeout: 8000 });
-    assert.equal(page.url(), origin + path.replace('/admin?', '/admin-legacy?'));
+    assert.equal(page.url(), origin + path);
+    assert.equal(await page.$('nav, footer, [role="dialog"]'), null);
+    assert.equal(await page.$eval('h2', el => el.textContent), 'Legacy Admin Access');
     assert.equal(await page.$eval('a[href="/admin"]', el => el.textContent), 'Open new Admin');
   }
   await Promise.all([page.waitForNavigation({ waitUntil: 'domcontentloaded' }), page.click('a[href="/admin"]')]);

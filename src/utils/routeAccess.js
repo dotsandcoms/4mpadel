@@ -1,3 +1,5 @@
+import { LEGACY_ADMIN_PATH } from './adminRoutes.js';
+
 const PUBLIC_EXACT = ['/app', '/reset-password', '/contact', '/rankings', '/privacy-policy'];
 
 /** Match the same optional trailing slash and casing as React Router. */
@@ -19,9 +21,14 @@ export function isPublicRoute(pathname) {
     return PUBLIC_EXACT.includes(pathname);
 }
 
+export function isAdminPath(pathname) {
+    return /^\/(admin|reports)(\/|$)/i.test(pathname)
+        || pathname.toLowerCase().replace(/\/+$/, '') === LEGACY_ADMIN_PATH;
+}
+
 /** Member-only routes (modal / gate — excludes admin which has its own auth) */
 export function requiresAuth(pathname) {
-    if (pathname.startsWith('/admin') || pathname.startsWith('/reports')) {
+    if (isAdminPath(pathname)) {
         return false;
     }
     return !isPublicRoute(pathname);

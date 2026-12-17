@@ -1,3 +1,4 @@
+import { legacyAdminTab } from '../../utils/adminRoutes.js';
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Save, Instagram, Youtube, Facebook, Globe, Loader, CheckCircle, AlertCircle, X, CreditCard, Percent } from 'lucide-react';
@@ -248,7 +249,7 @@ const SettingsManager = () => {
                     </div>
                 ) : (
                     <div className="space-y-8">
-                        <p className="text-sm text-gray-400">License prices and sales availability are managed in the <a href="/admin?tab=licenses" className="text-padel-green underline">Licenses module</a>.</p>
+                        <p className="text-sm text-gray-400">License prices and sales availability are managed in the <a href={legacyAdminTab('licenses')} className="text-padel-green underline">Licenses module</a>.</p>
                         <div className="border-t border-white/10 pt-8 space-y-6">
                             <h4 className="text-white font-bold flex items-center gap-2">
                                 <Percent size={18} className="text-padel-green" /> Percentage fee

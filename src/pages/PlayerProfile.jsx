@@ -1572,7 +1572,7 @@ const PlayerProfile = () => {
                                 <div className="flex flex-wrap gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => navigate('/admin?tab=clubs')}
+                                        onClick={() => navigate(`/admin/clubs?club=${encodeURIComponent(club.id)}`)}
                                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 text-black text-[9px] font-black uppercase tracking-wider hover:bg-sky-400 transition-colors"
                                     >
                                         <LayoutDashboard size={12} /> Club Dashboard
@@ -1680,7 +1680,7 @@ const PlayerProfile = () => {
                                 <div className="flex flex-wrap gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => navigate(`/admin?tab=organisations&view=host&org=${org.id}`)}
+                                        onClick={() => navigate(`/admin/organisations?org=${encodeURIComponent(org.id)}`)}
                                         className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-500 text-black text-[9px] font-black uppercase tracking-wider hover:bg-violet-400 transition-colors"
                                     >
                                         <LayoutDashboard size={12} /> Organisation Dashboard
