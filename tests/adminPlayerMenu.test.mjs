@@ -151,8 +151,8 @@ test('Admin restores scrolling and respects player permissions across workspace 
   await page.waitForSelector('.ap-denied');
   assert.deepEqual(await pages(), []);
   await page.click('.ap-denied button');
-  await page.waitForSelector('.pp-player-drawer[open]');
-  await page.click('[aria-label="Close Player profile"]');
+  await page.waitForSelector('.pp-player-drawer[open]', { visible: true });
+  await page.keyboard.press('Escape');
   await page.waitForSelector('dialog[open]', { hidden: true });
   await assertPageScrolls();
   assert.ok((await pages()).includes('team-access'));
