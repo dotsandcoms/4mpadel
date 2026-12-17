@@ -10,7 +10,7 @@ The rate applies to the selected event’s current entry funds held by 4M, inclu
 
 The database checks the active Super Admin session, rejects stale edits and records the old and new rates in event activity. The rate is stored in basis points in `event_organiser_fees`, with read access limited to the event’s finance scope.
 
-For an authorised rollout, apply `20261217053856_event_organiser_fees.sql` first, then deploy the generated `event-finance-summary` function and the Admin site in that order. The web client requires the summary to include the fee rate. Paystack subaccount payout rules are unchanged.
+For an authorised rollout, apply `20261217061202_event_organiser_fees.sql` first, then deploy the generated `event-finance-summary` function and the Admin site in that order. The web client requires the summary to include the fee rate. Paystack subaccount payout rules are unchanged.
 
 ## Interface and design decisions
 

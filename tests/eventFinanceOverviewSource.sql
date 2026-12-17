@@ -53,7 +53,7 @@ $$;
 CREATE TABLE activity(event_id bigint, actor text, details jsonb);
 CREATE FUNCTION public._insert_event_activity(bigint,text,text,text,text,text,jsonb) RETURNS void
 LANGUAGE sql AS $$ INSERT INTO public.activity VALUES ($1,$2,$7); $$;
-\ir ../supabase/migrations/20261217053856_event_organiser_fees.sql
+\ir ../supabase/migrations/20261217061202_event_organiser_fees.sql
 
 CREATE FUNCTION pg_temp.expect(condition boolean,label text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN IF condition IS DISTINCT FROM true THEN RAISE EXCEPTION 'FAIL: %', label; END IF; END $$;
