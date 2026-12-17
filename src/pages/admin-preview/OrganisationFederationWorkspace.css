@@ -226,6 +226,13 @@
 }
 .of-review-facts dt, .of-field-changes small { display: block; font-size: 13px; color: var(--ap-muted); }
 .of-decision-review .of-review-facts dd { font-weight: 600; margin: 2px 0 0; }
+.of-division-fees { width: 100%; margin: 16px 0; border-collapse: collapse; text-align: left; font-size: 14px; line-height: 1.45; }
+.of-division-fees :is(th, td) { padding: 8px 12px; text-align: left; font-weight: 600; }
+.of-division-fees thead { background: var(--ap-surface-2); color: var(--ap-muted); font-size: 13px; }
+.of-division-fees tbody th { font-weight: 500; }
+.of-division-fees tr + tr { border-top: 1px solid var(--ap-line); }
+.of-division-fees tr > :last-child { text-align: right; }
+.of-division-fees td { white-space: nowrap; }
 .of-saved-edits { border-bottom: 1px solid var(--ap-line); }
 .of-sanction-terms { border-top: 1px solid var(--ap-line); }
 .of-saved-edits h4 { margin-top: 16px; }
