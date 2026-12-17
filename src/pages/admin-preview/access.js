@@ -120,6 +120,13 @@ export function canReadPreviewEvents(permissions, scope) {
   return Boolean(resolveEventWorkspace(permissions, scope.id, 'event-mgmt'));
 }
 
+export function canReadHelpEvents(permissions, scope, platformAdmin = false) {
+  const assignments = permissions?.module_permissions?.['event-mgmt']?.allowedEvents;
+  if (!canReadPreviewEvents(permissions, scope) || (assignments != null && !Array.isArray(assignments))) return false;
+  // Account-wide Help requires explicit event assignments or a verified platform administrator.
+  return scope.id !== 'all' || (permissions.role === 'super_admin' ? platformAdmin : Boolean(assignments?.length));
+}
+
 export function canOpenPreviewEventRecord(permissions, scope, event) {
   if (!scope || !canOpenReviewPage(permissions, 'events') || !/^\d+$/.test(String(event?.id))) return false;
   const workspace = resolveEventWorkspace(permissions, scope.id, 'event-mgmt');

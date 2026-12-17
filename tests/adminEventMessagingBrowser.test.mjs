@@ -21,12 +21,19 @@ const snapshot = {
   } },
 };
 if (!crypto.randomUUID) crypto.randomUUID = () => '00000000-0000-4000-8000-000000000001';
+const ticket = {
+  id: '00000000-0000-4000-8000-000000000077', reference: 'HELP-77', eventId: 77, eventName: event.event_name,
+  requester: { name: 'Sam Hill', email: 'sam@example.test' }, canManage: true, team: 'organiser', recipient: 'Organiser',
+  status: 'open', topic: 'entry', createdAt: '2034-10-01T09:00:00Z', updatedAt: '2034-10-01T09:30:00Z',
+};
+const messages = [{ id: 'first', role: 'player', body: 'When does check-in open?', createdAt: ticket.createdAt }];
 window.calls = [];
 export const supabase = {
   auth: {
     getUser: async () => ({ data: session }),
-    getSession: async () => ({ data: { session: null } }),
+    getSession: async () => ({ data: { session } }),
     onAuthStateChange(callback) {
+      queueMicrotask(() => callback('INITIAL_SESSION', session));
       window.switchAccount = () => callback('SIGNED_IN', { user: { id: 'other' } });
       return { data: { subscription: { unsubscribe() { delete window.switchAccount; } } } };
     },
@@ -35,8 +42,9 @@ export const supabase = {
     return {
       select() { return this; }, order() { return this; }, eq() { return this; }, in() { return this; },
       range(start) { this.data = table === 'calendar' && !start ? [event] : []; return this; },
-      ilike() { return this; }, maybeSingle() { return this; },
-      abortSignal() { return Promise.resolve({ data: this.data }); },
+      ilike() { return this; }, maybeSingle() { this.data = table === 'calendar' ? event : null; return this; },
+      abortSignal() { return this; },
+      then(resolve, reject) { return Promise.resolve({ data: this.data }).then(resolve, reject); },
     };
   },
   rpc(name, args) {
@@ -44,6 +52,19 @@ export const supabase = {
     const action = args.p_action ?? name;
     const data = args.p_data ?? args;
     window.calls.push({ name, action, data });
+    if (name === 'admin_live_inbox') return { abortSignal: async () => ({ data: { items: [], counts: {} } }) };
+    if (name === 'help_api') {
+      if (action === 'list') return { data: { rows: [ticket,
+        { ...ticket, id: '00000000-0000-4000-8000-000000000078', eventId: 78, reference: 'HELP-78' },
+        { ...ticket, id: 'personal', canManage: false, reference: 'HELP-79' },
+      ] } };
+      if (data.id !== ticket.id) throw new Error('Unexpected ticket');
+      if (action === 'read') return { data: { request: ticket, messages } };
+      if (action === 'reply') messages.push({ id: 'second', role: 'organiser', mine: true, body: data.body, createdAt: ticket.updatedAt });
+      if (action === 'status') ticket.status = data.status;
+      if (action === 'escalate') { ticket.team = '4m'; ticket.recipient = '4M support'; }
+      return { data: {} };
+    }
     if (name === 'tm_snapshot') return { data: snapshot };
     if (name === 'tm_host_schedule') return { data: { ...snapshot, hostDrawPreparation: true,
       organisationId: 'north', hostSchedule: true, capabilities: ['draws', 'schedule'] } };
@@ -72,6 +93,8 @@ import AdminPreview from './src/pages/AdminPreview.jsx';
 import { session } from './src/supabaseClient.js';
 const root = createRoot(document.getElementById('root'));
 const permissions = {
+  admin: { role: 'super_admin' },
+  assigned: { role: 'custom', module_permissions: { 'event-mgmt': { allowedEvents: [77] } }, tournamentAssignments: [{ id: 77 }] },
   manager: { role: 'custom', allowed_tabs: ['event-mgmt'], tournamentAssignments: [{ id: 77 }] },
   organiser: { role: 'org_owner', orgs: [{ id: 'north', name: 'North', member_role: 'owner', status: 'approved' }] },
   scorer: { role: 'custom', allowed_tabs: [], tournamentAssignments: [{ id: 77 }] },
@@ -86,7 +109,7 @@ window.visit = (role, url) => root.render(<MemoryRouter key={role + url} initial
 </MemoryRouter>);
 `;
 
-test('Messaging stays on the authorised event in tournament and organiser workspaces', async t => {
+async function openAdmin(t) {
   const { outputFiles } = await build({
     stdin: { contents: fixture, loader: 'jsx', resolveDir: process.cwd() }, jsx: 'automatic',
     bundle: true, write: false, platform: 'browser', outdir: 'out',
@@ -110,6 +133,11 @@ test('Messaging stays on the authorised event in tournament and organiser worksp
   const waitForText = text => page.waitForFunction(text => document.body.innerText.includes(text), {}, text);
   const click = text => page.locator('button::-p-text(' + text + ')').click();
   const calls = action => page.evaluate(action => window.calls.filter(row => row.action === action).map(row => row.data), action);
+  return { page, visit, waitForText, click, calls, errors };
+}
+
+test('Messaging stays on the authorised event in tournament and organiser workspaces', async t => {
+  const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
   const active = '.tm-tabs [aria-current="page"][href*="workspace=messaging"]';
   const tournament = '/admin/tournaments?event=77&division=open&workspace=';
   await visit('manager', tournament + 'schedule');
@@ -206,5 +234,91 @@ test('Messaging stays on the authorised event in tournament and organiser worksp
   await page.waitForSelector('.ap-comms-event-picker');
   await page.waitForSelector('[aria-label="Messaging workspace"]');
   await page.waitForFunction(() => window.calls.some(row => row.name === 'messaging_event_directory'));
+  assert.deepEqual(errors, []);
+});
+
+test('Help requests stays beside Messaging and only manages tickets for the current event', async t => {
+  const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
+  const tournament = '/admin/tournaments?event=77&division=open&workspace=';
+  const ticket = '00000000-0000-4000-8000-000000000077';
+  const help = '.tm-tabs [href*="workspace=help"]';
+  const queue = '.ap-comms-table .ap-comms-row-button';
+  await visit('assigned', tournament + 'schedule');
+  await page.waitForSelector(help);
+  assert.equal(await page.$eval(help, el => el.previousElementSibling.textContent), 'Messaging');
+  assert.deepEqual(await calls('list'), []);
+  await page.click(help);
+  await page.waitForSelector(queue);
+  assert.equal(await page.evaluate(() => window.route), tournament + 'help');
+  assert.deepEqual(await page.$$eval(queue, els => els.map(el => el.textContent)), ['HELP-77']);
+  assert.equal(await page.$('.ap-communications h1, .ap-communications > .ap-comms-field'), null);
+  assert.ok(!await page.$eval('.ap-communications', el => el.textContent.includes('All events')));
+  await page.type('.ap-comms-filter input[type="search"]', 'Sam');
+  await page.waitForFunction(() => window.calls.some(row => row.action === 'list' && row.data.query === 'Sam'));
+  await page.waitForSelector(queue);
+  await page.click(queue);
+  await waitForText('When does check-in open?');
+  await page.type('#help-reply', 'At 8 am.');
+  await click('Send reply');
+  await waitForText('At 8 am.');
+  assert.equal((await calls('reply'))[0].body, 'At 8 am.');
+  await click('Mark resolved');
+  await waitForText('This request is resolved.');
+  assert.equal(await page.$('#help-reply'), null);
+  await click('Reopen request');
+  await page.waitForSelector('#help-reply');
+  await click('Send to 4M support');
+  await waitForText('4M support');
+  assert.equal((await calls('escalate'))[0].id, ticket);
+  await click('All requests');
+  await page.waitForSelector(queue);
+  assert.equal(await page.evaluate(() => window.route), tournament + 'help');
+
+  await visit('organiser', tournament + 'help&ticket=' + ticket);
+  await page.waitForSelector('.tm-back[href*="tab=draws"]');
+  await page.waitForSelector('#help-reply');
+  assert.equal(await page.$eval('.tm-tabs [aria-current="page"]', el => el.textContent), 'Help requests');
+  await click('All requests');
+  await page.waitForSelector(queue);
+  await page.waitForFunction(() => !window.route.includes('ticket='));
+  assert.equal(await page.evaluate(() => window.route), '/admin/event?event=77&action=host-draw&tab=draws&workspace=help&division=open');
+  await page.setViewport({ width: 320, height: 800 });
+  await page.waitForFunction(selector => {
+    const el = document.querySelector(selector);
+    const tab = el.getBoundingClientRect();
+    const row = el.parentElement.getBoundingClientRect();
+    return tab.left >= row.left && tab.right <= row.right;
+  }, {}, help);
+  assert.ok(await page.$eval('.ap-communications', el => el.scrollWidth <= el.clientWidth));
+  await page.setViewport({ width: 1512, height: 980 });
+  await visit('organiser', '/admin/event?event=77');
+  await page.waitForSelector('[aria-label="Event record sections"]');
+  await page.locator('[role="tab"]::-p-text(Help requests)').click();
+  await page.waitForSelector(queue);
+  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.previousElementSibling.textContent), 'Messaging');
+  await page.locator('[role="tab"]::-p-text(Overview)').click();
+  await page.waitForSelector(queue, { hidden: true });
+  await page.click('[aria-label="Event options"]');
+  await page.locator('[role="dialog"] button::-p-text(Help requests)').click();
+  await page.waitForSelector(queue);
+  assert.equal(await page.evaluate(() => window.route), '/admin/event?event=77');
+  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.textContent), 'Help requests');
+
+  await visit('organiser', '/admin/event?event=77&tab=help&ticket=00000000-0000-4000-8000-000000000078');
+  await waitForText('This help request is unavailable for this event.');
+  assert.equal(await page.$('#help-reply'), null);
+  await visit('admin', tournament + 'help');
+  await page.waitForSelector(queue);
+  assert.deepEqual(await page.$$eval(queue, els => els.map(el => el.textContent)), ['HELP-77']);
+  assert.deepEqual(await calls('inbox'), []);
+  assert.ok((await calls('list')).every(data => data.staff && data.eventId === '77'));
+  assert.ok((await calls('read')).every(data => data.id === ticket));
+  const checks = (await calls('list')).length;
+  for (const role of ['manager', 'scorer']) {
+    await visit(role, tournament + 'help');
+    await page.waitForSelector('.tm-tabs [aria-current="page"][href*="workspace=overview"]');
+    assert.equal(await page.$(help + ', .ap-communications'), null);
+  }
+  assert.equal((await calls('list')).length, checks);
   assert.deepEqual(errors, []);
 });

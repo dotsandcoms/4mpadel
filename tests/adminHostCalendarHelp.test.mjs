@@ -53,6 +53,21 @@ test('Help filters by host, club and explicit event limits, without falling back
   assert.deepEqual(await readHelpEvents(client, { role: 'custom', allowed_tabs: ['event-mgmt'] }, { id: 'all' }), []);
 });
 
+test('embedded Help verifies just the selected event even for platform staff', async () => {
+  const client = database(calendar);
+  const all = { id: 'all' };
+  const admin = { role: 'super_admin' };
+  const assigned = { role: 'custom', module_permissions: { 'event-mgmt': { allowedEvents: [21] } } };
+  const fixed = { fixedEventId: '21' };
+  const signal = new AbortController().signal;
+  assert.deepEqual(await readHelpEvents(client, admin, all, signal, fixed), []);
+  assert.deepEqual(await readHelpEvents(client, admin, all, signal, { ...fixed, platformAdmin: true }), [calendar[0]]);
+  assert.deepEqual(await readHelpEvents(client, admin, all, signal, { platformAdmin: true }), []);
+  assert.deepEqual(await readHelpEvents(client, assigned, all, signal, fixed), [calendar[0]]);
+  assert.deepEqual(await readHelpEvents(client, assigned, all, signal, { fixedEventId: '23' }), []);
+  assert.deepEqual(await readHelpEvents(client, permissions, clubScope, signal, fixed), []);
+});
+
 test('unlinked, other-event and revoked tickets cannot open, mark read or receive replies in event Help', async () => {
   const rows = [{ id: 'north', eventId: 21, canManage: true }, { id: 'other', eventId: 22, canManage: true },
     { id: 'general', eventId: null, canManage: true }, { id: 'personal', eventId: 21, canManage: false }];
