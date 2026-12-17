@@ -294,3 +294,45 @@ html:has(.tm-control-screen[open]), body:has(.tm-control-screen[open]) { overflo
     .tm-control-heading .tm-actions time { flex-basis: 100%; }
     .tm-control-heading .tm-actions button { flex-grow: 1; }
 }
+
+/* Match-day instructions stay inside the court control dialog on small screens. */
+.tm-results .tm-day-guide {
+    border-left: 4px solid var(--tm-accent);
+    scroll-margin-block: 14px;
+    grid-template-columns: minmax(0, 1fr);
+}
+.tm-day-guide:focus-visible { outline: 2px solid var(--tm-accent); outline-offset: 2px; }
+.tm-day-guide .tm-day-division {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--tm-accent);
+}
+.tm-day-guide .tm-between > [role=status] { flex: 1 1 290px; min-width: 0; }
+.tm-day-guide h2 { margin-block: 4px; }
+.tm-day-guide p { color: var(--tm-muted); }
+.tm-results .tm-day-guide:is(.is-ties, .is-blocked) { border-left-color: #b57700; }
+.tm-day-guide:is(.is-ties, .is-blocked) .tm-day-division { color: #805b00; }
+.tm-results .tm-day-guide:is(.is-review, .is-done, .is-finish) { border-left-color: var(--tm-positive); }
+.tm-day-guide:is(.is-review, .is-done, .is-finish) .tm-day-division { color: var(--tm-positive); }
+.tm-day-guide .tm-button { min-height: 42px; white-space: normal; }
+.tm-day-guide .tm-day-review { grid-template-columns: minmax(0, 1fr); }
+.tm-day-review :is(.tm-day-groups, .tm-day-pairs) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.tm-day-groups > div, .tm-day-pairs > div { padding: 12px; background: var(--tm-bg); border-radius: 8px; }
+.tm-day-groups ol { margin: 5px 0 0; padding-left: 22px; list-style: decimal; }
+.tm-day-groups li::marker, .tm-day-pairs strong { color: var(--tm-accent); font-weight: 700; }
+.tm-day-pairs span { display: block; margin-top: 4px; }
+.tm-day-pairs b { color: var(--tm-muted); }
+.tm-day-review details { min-width: 0; max-width: 100%; overflow: hidden; }
+.tm-day-review summary { cursor: pointer; color: var(--tm-accent); font-weight: 700; }
+@container results (max-width: 570px) {
+    .tm-results .tm-day-guide { padding: 12px; }
+    .tm-day-guide .tm-button { width: 100%; }
+    .tm-day-review :is(.tm-day-groups, .tm-day-pairs) { grid-template-columns: minmax(0, 1fr); }
+}

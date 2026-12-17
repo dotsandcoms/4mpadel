@@ -10,6 +10,7 @@ import { canOpenGroupQualification, generateElimination, needsReviewedGroupQuali
 import HostGroupQualification from './HostGroupQualification';
 import { GroupTieReview } from './GroupTieReview.jsx';
 import { GroupReopening } from './GroupReopening.jsx';
+import MatchDayGuide from './MatchDayGuide';
 import LiveCourts, { LiveCourtScore } from './LiveCourts';
 import HostRotationResults from './HostRotationResults';
 import TournamentPublishedPoints from './TournamentPublishedPoints.jsx';
@@ -78,7 +79,7 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
     </>;
 }
 
-export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, onSchedule, onPlayer, host = false }) {
+export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, onSchedule, onPlayer, host = false, daySteps = [], needsRefresh }) {
     const table = useTableSort([
       ['Position', 'position'], ['Player / team', row => row.name || data.entries.find(entry => entry.id === row.entry_id)?.team_name],
       ['Played', 'played'], ['Points', row => row.points ?? row.standings_points],
@@ -155,7 +156,12 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     };
     const drawById = new Map(publicDraws.map(draw => [draw.id, draw]));
     const groupQualificationStarted = new Set(data.matches.filter(match => match.stage === 'knockout').map(match => match.draw_id));
-    const fixtures = tournamentFixtures({ ...data, draws: publicDraws }).filter(f => !f.virtual && includesDivision(f.division_id));
+    const visibleFixtures = tournamentFixtures({ ...data, draws: publicDraws }).filter(f => includesDivision(f.division_id));
+    const fixtures = visibleFixtures.filter(f => !f.virtual);
+    const guidedDraws = new Set(daySteps.map(step => step.draw.id));
+    const completionDraws = divisionDraws.filter(draw => !guidedDraws.has(draw.id)
+        || daySteps.some(step => step.draw.id === draw.id && ['finish', 'done'].includes(step.kind)));
+    const awaitingBracket = daySteps.some(step => ['review', 'blocked', 'ties'].includes(step.kind));
     const teams = new Map(data.entries.map(entry => [entry.id, entry.team_name || [entry.player_one_name, entry.player_two_name].filter(Boolean).join(' / ')]));
     const completedMatches = fixtures.filter(f => RESOLVED.includes(f.status) && f.status !== 'cancelled')
         .sort((a, b) => Number(b.final === true) - Number(a.final === true));
@@ -199,7 +205,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             && (f.status === 'in_progress' || typeof f.is_featured === 'boolean');
         const hasResultTeams = Boolean(mode === 'results' && !f.americano_fixture_key && hasPlayers(f)
             && teams.get(f.entry_one_id) && teams.get(f.entry_two_id));
-        const caption = <>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.round_label}</>;
+        const caption = <>{data.divisions.find(d => d.id === f.division_id)?.name}{(host || mode === 'find') && ' · ' + drawLabel(draw)} · {f.groupName && f.groupName + ' · '}{f.round_label}</>;
         return <article key={f.id} className="tm-live-card" style={{ '--division-color': colours.get(f.division_id)?.color }}>
             {hasResultTeams ? <MatchOutcome match={f} teams={teams} sets={data.sets}
                 division={data.divisions.find(d => d.id === f.division_id)?.name} draw={draw} /> : <>
@@ -292,11 +298,14 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 </SearchableDropdown>
             </div>
         </div>
+        {!needsRefresh && daySteps.map(step => <MatchDayGuide key={step.draw.id}
+            {...{ step, data, client, act, busy, mode, changeMode, go }} dialogOpen={Boolean(selected || matchControls)}
+            future={visibleFixtures.filter(match => match.virtual && match.draw_id === step.draw.id)} />)}
         {host && !hostEditable && <p className="tm-notice" role="status">Make the event public to record results.</p>}
         {rotationDraw && <HostRotationResults key={rotationDraw.id} {...{ data, client, act, busy, saving, error }}
             draw={rotationDraw} panelId={rotationPanelId} headingRef={rotationHeading} onClose={closeRotation}
             title={data.divisions.find(division => division.id === rotationDraw.division_id)?.name + ' · ' + drawLabel(rotationDraw) + ' scores'} />}
-        {host && mode === 'results' && !canFinalise && <HostDrawCompletion data={data} draws={divisionDraws} editable={hostEditable} busy={busy}
+        {host && mode === 'results' && !canFinalise && <HostDrawCompletion data={data} draws={completionDraws} editable={hostEditable} busy={busy}
                 onComplete={draw => act(() => client.completeHostDraw(data, draw), 'Draw marked complete')} />}
         {mode === 'results' && canFinalise && <section className={'tm-panel tm-results-summary' + (finished ? ' is-finished' : '')}>
             {finished && canFinish ? <>
@@ -334,6 +343,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             selection={court} select={selectCourt} expanded={expanded} toggle={() => expand(value => !value)} onSchedule={onSchedule}>
             {current => {
                 const next = upcoming.filter(f => f !== current);
+                if (!upcoming.length && awaitingBracket) return null;
                 return <section className="tm-result-matches tm-control-queue">
                     <h3>Next up</h3>
                     <div className="tm-grid">{next.map(f => row(f))}</div>
@@ -356,11 +366,11 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 editable={hostEditable} busy={busy} saving={saving} error={error} go={go}
                 onConfirm={(draw, review) => act(() => client.saveHostPlate(data, draw, review),
                     review.type === 'enable-silver' ? 'Silver plate enabled' : drawLabel({ draw_kind: review.plate.kind }) + ' available')} />}
-            {canFinalise && divisionDraws.map(draw => <GroupTieReview key={draw.id} {...{ data, draw, client, act, busy }}
+            {canFinalise && divisionDraws.filter(draw => !guidedDraws.has(draw.id)).map(draw => <GroupTieReview key={draw.id} {...{ data, draw, client, act, busy }}
                 divisionName={data.divisions.find(division => division.id === draw.division_id)?.name} />)}
             {divisionDraws.map(draw => <GroupReopening key={draw.id} {...{ data, draw, client, act, busy }}
                 divisionName={data.divisions.find(division => division.id === draw.division_id)?.name} />)}
-            {divisionDraws.filter(draw => canOpenGroupQualification(data, draw, host)).map(draw => {
+            {divisionDraws.filter(draw => !guidedDraws.has(draw.id) && canOpenGroupQualification(data, draw, host)).map(draw => {
                 const divisionName = data.divisions.find(division => division.id === draw.division_id)?.name;
                 if (host || needsReviewedGroupQualification(draw) || data.groupPlacementReservations?.[draw.id]?.token) {
                     return <HostGroupQualification key={draw.id} {...{ data, draw, client, act, busy, divisionName }} />;

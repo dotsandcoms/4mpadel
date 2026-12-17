@@ -1,13 +1,12 @@
 import { useTableSort } from '../useTableSort.jsx';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { rankGroupQualifiers } from '../../../utils/drawQualification.admin.js';
 import DrawBracketPreview from './DrawBracketPreview';
 import { generateElimination, generateRankedElimination } from './utils/tournament/draws';
+import { localTime } from './utils/tournament/scheduling';
+import { groupStageReview } from './matchDay.js';
 
-const RESOLVED_GROUP = ['completed', 'walkover', 'retired'];
-const RANKED_MODES = ['all', 'best_placed'];
-
-export default function HostGroupQualification({ data, draw, client, act, busy, divisionName }) {
+export default function HostGroupQualification({ data, draw, client, act, busy, divisionName, opening, future }) {
     const table = useTableSort([
       ['Team', 'team'], ['Group', 'group'], ['Wins', 'won'], ['Set difference', 'set_difference'], ['Game difference', 'game_difference'],
       ['Outcome', row => selection ? selection.ids.includes(row.entry_id) : row.qualified],
@@ -16,32 +15,8 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
     const [override, setOverride] = useState(null);
     const [reviewed, setReviewed] = useState(false);
     const [error, setError] = useState('');
-    const matches = data.matches.filter(match => match.draw_id === draw.id && match.stage === 'group');
-    const entries = new Map(data.entries.filter(entry => entry.draw_id === draw.id).map(entry => [entry.id, entry]));
-    const standings = data.standings.filter(standing => standing.draw_id === draw.id);
-    const groupSizes = new Map();
-    for (const entry of entries.values()) groupSizes.set(entry.group_id, (groupSizes.get(entry.group_id) || 0) + 1);
-    const groupIds = [...groupSizes.keys()].filter(Boolean).sort();
-    const groupMatchIds = new Set(matches.map(match => match.id));
-    const matchSets = data.sets.filter(set => groupMatchIds.has(set.match_id));
-    const rules = draw.scoring_rules || {};
-    const mode = rules.qualification?.mode || 'fixed';
-    const rankedMode = RANKED_MODES.includes(mode);
-    const places = Number(draw.advancers_per_group);
-    const extras = Number(rules.qualification?.extras || 0);
-    const unsupportedQualification = mode !== 'fixed' && !rankedMode;
-    const hasPlacement = (Array.isArray(rules.plate_mode) ? rules.plate_mode.length > 0 : Boolean(rules.plate_mode && rules.plate_mode !== 'none'))
-        || Boolean(rules.playoff_mode && rules.playoff_mode !== 'none');
-    const bookingReview = data.groupPlacementReservations?.[draw.id];
-    const expectedPairings = [...groupSizes.values()].reduce((total, size) => total + size * (size - 1) / 2, 0);
-    const distinctPairings = new Set(matches.map(match => JSON.stringify([match.entry_one_id, match.entry_two_id].sort())));
-    const completeGroups = groupIds.length > 0 && groupIds.length === Number(draw.group_count) && groupIds.length === groupSizes.size
-        && [...groupSizes.values()].every(size => size >= (mode === 'all' ? 1 : 2))
-        && matches.length === expectedPairings && distinctPairings.size === matches.length && groupMatchIds.size === matches.length
-        && matches.every(match => Boolean(match.group_id) && match.entry_one_id !== match.entry_two_id
-            && entries.get(match.entry_one_id)?.group_id === match.group_id && entries.get(match.entry_two_id)?.group_id === match.group_id);
-    const resolved = completeGroups && matches.every(match => RESOLVED_GROUP.includes(match.status)
-        && [match.entry_one_id, match.entry_two_id].includes(match.winner_entry_id));
+    const { matches, entries, standings, groupIds, matchSets, rules, mode, rankedMode, places, extras,
+        unsupportedQualification, hasPlacement, bookingReview, completeGroups, resolved, qualifiers, validFixed } = groupStageReview(data, draw);
     const latestReview = JSON.stringify([
         draw.id, draw.updated_at,
         rules.qualification, rules.plate_mode, rules.playoff_mode, places, bookingReview?.token,
@@ -51,9 +26,8 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
         standings.map(standing => [standing.group_id, standing.entry_id, standing.position, standing.requires_manual_resolution]),
     ]);
     const planned = preview?.revision === latestReview ? preview : null;
-    const qualifiers = groupIds.map(groupId => standings
-        .filter(standing => standing.group_id === groupId && standing.position <= places)
-        .sort((first, second) => first.position - second.position));
+    const reviewHeading = useRef(null);
+    useEffect(() => { if (planned) reviewHeading.current?.focus(); }, [planned]);
     const rankingInput = {
         groups: groupIds.map((id, index) => ({ id, name: 'Group ' + (index + 1) })),
         entries: [...entries.values()], matches, matchSets, mode, places, extras,
@@ -69,9 +43,6 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
     const validRanking = automatic && automatic.advancing.length >= 2
         && (mode === 'all' || (Number.isInteger(places) && places > 0 && Number.isInteger(extras) && extras > 0
             && automatic.autoIds.length === extras));
-    const validFixed = Number.isInteger(places) && places > 0 && groupIds.length * places >= 2
-        && !standings.some(standing => standing.requires_manual_resolution)
-        && qualifiers.every(group => group.length === places);
     const ready = resolved && (rankedMode ? validRanking : validFixed);
     const changeOverride = next => {
         setOverride(next);
@@ -96,6 +67,58 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
             setError('');
         } catch (failure) { setError(failure.message); }
     };
+
+    const confirm = () => act(() => client.qualify(data, draw, planned.matches, planned.rankedQualifiers, planned.rankedOverride, planned.bookingToken),
+        opening ? 'Bracket confirmed. Open Live courts to start the next matches.' : 'Elimination matches created from group standings');
+    const confirmation = planned && <>
+        <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have checked the qualifiers and opening matchups.</label>
+        <div><button type="button" className="tm-button primary" disabled={busy || !reviewed}
+            onClick={confirm}>{opening ? 'Confirm ' + opening : 'Create elimination phase'}</button></div>
+    </>;
+    const previewMatches = planned?.matches.map(match => ({ ...match, ...bookingReview?.fixtures?.[match.key],
+        entry_one: entries.get(match.entry_one_id), entry_two: entries.get(match.entry_two_id),
+    }));
+    if (opening && ready && !rankedMode) {
+        const groups = (data.scheduleGroups || []).filter(group => group.draw_id === draw.id);
+        const display = groupIds.map((id, index) => ({ id, name: groups.find(g => g.id === id)?.name || 'Group ' + (index + 1),
+            order: groups.findIndex(g => g.id === id), rows: qualifiers[index] })).sort((a, b) => a.order - b.order);
+        const rounds = previewMatches?.filter(match => match.stage === 'knockout' && match.round_number === 1)
+            .map(match => {
+                const slot = future.find(item => item.key === match.key);
+                // Mirror the schedule's Group A first labels without changing the bracket.
+                if (slot?.displayOrder && match.entry_two?.group_id === display[0].id) {
+                    return { ...match, slot, entry_one: match.entry_two, entry_two: match.entry_one };
+                }
+                return { ...match, slot };
+            })
+            .sort((a, b) => (a.slot?.displayOrder ?? a.bracket_position) - (b.slot?.displayOrder ?? b.bracket_position));
+        return <div className="tm-day-review tm-stack">
+            {!planned ? <>
+                {preview && <p className="tm-notice" role="alert">The results or bookings changed. Check the latest bracket again.</p>}
+                <div><button type="button" className="tm-button primary" disabled={busy} onClick={makePreview}>Review {opening}</button></div>
+            </> : <>
+                <h3 ref={reviewHeading} tabIndex={-1}>Check the qualifying positions</h3>
+                <div className="tm-day-groups">{display.map(group => <div key={group.id}>
+                    <strong>{group.name}</strong>
+                    <ol>{group.rows.map(row => <li key={row.entry_id}>{entries.get(row.entry_id)?.team_name}</li>)}</ol>
+                </div>)}</div>
+                <h3>Check the opening matches</h3>
+                <div className="tm-day-pairs">{rounds.map(match => <div key={match.id}>
+                    <strong>{match.slot?.displayOrder ? 'QF' + match.slot.displayOrder : 'Match ' + match.bracket_position}
+                        {match.scheduled_start && <> · {localTime(match.scheduled_start)} SAST</>}
+                        {match.court_name && <> · {match.court_name}</>}
+                        {match.published === false && ' · Private booking'}</strong>
+                    <span>{match.entry_one?.team_name || 'Bye'} <b>vs</b> {match.entry_two?.team_name || 'Bye'}</span>
+                </div>)}</div>
+                <details><summary>View the full bracket</summary>
+                    <DrawBracketPreview title="Elimination preview" matches={previewMatches} />
+                </details>
+                <p className="tm-notice">Confirming creates the knockout matches and locks the group scores. Correct any scores before you confirm.</p>
+                {confirmation}
+            </>}
+            {error && <p role="alert" className="tm-notice">{error}</p>}
+        </div>;
+    }
 
     return <section className="tm-panel tm-stack" aria-label="Elimination phase">
         <h3>{divisionName ? `${divisionName} · Elimination phase` : 'Elimination phase'}</h3>
@@ -140,13 +163,9 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
                         <div><button className="tm-button" disabled={busy || !validSelection || (hasPlacement && !bookingReview?.token)}
                             onClick={makePreview}>Review elimination bracket</button></div>
                         {planned && <>
-                            <DrawBracketPreview title="Elimination preview" matches={planned.matches.map(match => ({ ...match, ...bookingReview?.fixtures?.[match.key],
-                                entry_one: entries.get(match.entry_one_id), entry_two: entries.get(match.entry_two_id),
-                            }))} />
+                            <DrawBracketPreview title="Elimination preview" matches={previewMatches} />
                             {planned.rankedOverride && <p><strong>Override reason</strong> {planned.rankedOverride.reason}</p>}
-                            <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={event => setReviewed(event.target.checked)} />I have checked the qualifiers and opening matchups.</label>
-                            <div><button className="tm-button primary" disabled={busy || !reviewed}
-                                onClick={() => act(() => client.qualify(data, draw, planned.matches, planned.rankedQualifiers, planned.rankedOverride, planned.bookingToken), 'Elimination matches created from group standings')}>Create elimination phase</button></div>
+                            {confirmation}
                         </>}
                     </>}
         {error && <p role="alert" className="tm-notice">{error}</p>}

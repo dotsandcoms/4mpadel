@@ -12,6 +12,7 @@ import { tournamentDivisionColors as divisionColorMap } from './utils/tournament
 import Preparation from './Preparation';
 import Schedule from './Schedule';
 import Results from './Results';
+import { matchDaySteps } from './matchDay.js';
 import TournamentScoringStaff from './TournamentScoringStaff.jsx';
 import TournamentRankingQueue from './TournamentRankingQueue.jsx';
 import TournamentRankingSetup from './TournamentRankingSetup.jsx';
@@ -198,7 +199,9 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
     const finishStatus = discoveredFinish?.snapshot === data && discoveredFinish.client === client ? discoveredFinish.status : null;
     const resultData = useMemo(() => finishStatus ? { ...data, tournamentFinish: finishStatus } : data, [data, finishStatus]);
     const workflow = resultData ? tournamentWorkflow(resultData) : null;
-    const hostNext = hostEvent && resultData ? organiserNextAction(resultData, workflow, new Set(tabs.map(([id]) => id)), returnHref) : null;
+    const daySteps = matchDaySteps(resultData, workflow, hostResults);
+    const visibleSteps = daySteps.filter(step => selectedDivision == null || String(selectedDivision) === String(step.division.id));
+    const hostNext = hostEvent && resultData ? organiserNextAction(resultData, workflow, new Set(tabs.map(([id]) => id)), returnHref, daySteps) : null;
     const phaseStep = hostNext?.phase
         || (['Finalise divisions', 'Review finish'].includes(workflow?.phase) ? 'Results' : workflow?.phase);
     const tournamentPhase = hostNext?.phase || workflow?.phase;
@@ -270,7 +273,9 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                 {hostEvent && !data.hostSchedule && ['schedule', 'details'].includes(requested) && <p className="tm-notice" role="status">Court scheduling for this organisation requires the tournament scheduling update.</p>}
                 {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
-                    {hostNext && !['messaging', 'help'].includes(workspace) && !needsRefresh && !(hostNext.phase === 'Complete' && ['schedule', 'results'].includes(workspace)) && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
+                    {hostNext && !['messaging', 'help'].includes(workspace) && !needsRefresh
+                        && !(workspace === 'results' && visibleSteps.length && hostNext.workspace === 'results')
+                        && !(hostNext.phase === 'Complete' && ['schedule', 'results'].includes(workspace)) && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
                     {['overview', 'details', 'divisions', 'draws'].includes(workspace) && (caps.includes('seeds') || caps.includes('draws') || caps.includes('settings'))
                         && <RankingSetupNotice event={data.event} rows={workflow.rows} disabled={busy || needsRefresh}
                             onEdit={canBuildEvents && onEditEvent ? divisionId => onEditEvent(data.event, { section: 'Divisions', divisionId }) : undefined} />}
@@ -284,7 +289,7 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                     {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={canMessage ? () => go('messaging') : undefined} />}
                     {workspace === 'messaging' && renderEventMessages(data.event)}
                     {workspace === 'help' && eventHelp}
-                    {workspace === 'results' && <Results key={hostResultsView} onPlayer={onPlayer}
+                    {workspace === 'results' && <Results key={hostResultsView} onPlayer={onPlayer} daySteps={visibleSteps} needsRefresh={needsRefresh}
                         onSchedule={tabs.some(([id]) => id === 'schedule') ? () => go('schedule') : undefined} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent
                         ? <TournamentScoringStaff eventName={data.event.event_name} client={client.scoringStaff} disabled={busy || needsRefresh} />
@@ -296,7 +301,7 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
         </>}
     </div>;
 }
-function organiserNextAction(data, workflow, available, returnHref) {
+function organiserNextAction(data, workflow, available, returnHref, daySteps) {
     const results = available.has('results');
     const schedule = available.has('schedule');
     const divisionAction = (row, workspace, title, action, message) => ({
@@ -358,6 +363,14 @@ function organiserNextAction(data, workflow, available, returnHref) {
     if (schedule && workflow.ready && data.schedule?.status !== 'published') return {
         phase: 'Schedule', workspace: 'schedule', action: 'Open schedule', title: 'Publish the court schedule',
         message: 'Review court bookings and publish the timetable for players.',
+    };
+    const urgent = daySteps.find(step => ['ties', 'review', 'blocked'].includes(step.kind));
+    if (results && urgent) return {
+        phase: 'Live', workspace: 'results', divisionId: urgent.division.id, divisionName: urgent.division.name,
+        title: urgent.title, message: urgent.message, action: 'Open results',
+    };
+    if (results && daySteps.length === workflow.rows.length && daySteps.every(step => step.kind === 'done')) return {
+        phase: 'Complete', workspace: 'results', title: 'Draws complete', message: 'All match results are saved.', action: 'Review results',
     };
     if (results) return {
         phase: workflow.phase === 'Results' ? 'Results' : 'Live', workspace: 'results', action: 'Open results',
