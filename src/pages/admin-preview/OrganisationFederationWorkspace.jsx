@@ -1,5 +1,5 @@
 import PendingTabCount from './PendingTabCount.jsx';
-import { pendingProfiles } from './adminReviewData.js';
+import { decisionCount, pendingProfiles } from './adminReviewData.js';
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
 import { CalendarDays, ExternalLink, Landmark, Settings2, SquarePen, Users } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -34,7 +34,7 @@ export default function OrganisationFederationWorkspace({kind,client,session,sco
   if(identity.kind!==kind||identity.client!==client||identity.userId!==userId||identity.scopeId!==scopeId||identity.refreshRevision!==refreshRevision||identity.reload!==reload){setIdentity({kind,client,userId,scopeId,refreshRevision,reload,key:identity.key+1});return null;}
   return <Directory key={identity.key} {...{kind,client,session,scopeId,setReload,onOpenPayouts,queue,onReviewed}}/>;
 }
-function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue,onReviewed}){
+function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:liveQueue,onReviewed}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[selected,setSelected]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [newFederation,setNewFederation]=useState(null);
   useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{controller.abort();setError('Loading timed out. Reload records to try again.');},30000);loadEntities(client,kind,{userId:session?.user?.id,scopeId,signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setData(value);}).catch(err=>{if(!controller.signal.aborted)setError(err.message);}).finally(()=>clearTimeout(timer));return()=>{clearTimeout(timer);controller.abort();};},[client,kind,session?.user?.id,scopeId]);
@@ -55,23 +55,29 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue,on
       .catch(()=>{if(!controller.signal.aborted)setCanManageRecords(false);});
     return ()=>controller.abort();
   },[client,platformOrganisations,scopeId,userId]);
+  // Inbox polling must not unmount a review while someone is entering feedback.
+  const [heldQueue, setHeldQueue] = useState(null);
+  const queue = heldQueue ?? liveQueue;
   const canReview = (platformOrganisations || platformFederations) && Boolean(queue);
+  const [requestRevision, setRequestRevision] = useState(0);
+  const noticeRef = useRef(null);
   const [pendingOnly, setPendingOnly] = useState(false);
   const [snapshot, setSnapshot] = useState(null);
-  const reviewKey = canReview && queue.total > 0 ? queue.revision : null;
+  const reviewKey = canReview && queue.total > 0 ? `${queue.revision}:${requestRevision}` : null;
   useEffect(() => {
     if (!reviewKey) return;
     const controller = new AbortController();
-    pendingProfiles(client, kind, controller.signal).then(counts => {
-      if (!controller.signal.aborted) setSnapshot({ key: reviewKey, counts });
+    pendingProfiles(client, kind, controller.signal).then(profiles => {
+      if (!controller.signal.aborted) setSnapshot({ key: reviewKey, profiles });
     }).catch(() => {
       if (!controller.signal.aborted) setSnapshot({ key: reviewKey, error: true });
     });
     return () => controller.abort();
   }, [client, kind, reviewKey]);
   const current = reviewKey && snapshot?.key === reviewKey ? snapshot : null;
-  const pending = current?.counts;
+  const pending = current?.profiles;
   const reviewing = canReview && pendingOnly;
+  const federationQueue = platformFederations && reviewing;
   const openRecordAction=(mode,organisation)=>{setSelected(null);setRecordDialog({mode,organisation});};
   const canOpenHost = organisation => kind === 'organisations' && canOpenOrganisationHostEvents(organisation, {
     scopeId, userId, superAdmin:data?.superAdmin, editableIds:data?.editableIds,
@@ -88,7 +94,19 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue,on
   </Suspense>;
   const title=kind==='organisations'?'Organisations':'Federations';
   const rows=(data?.rows||[]).filter(row=>(!reviewing||pending?.has(String(row.id)))&&(!status||row.status===status)&&[row.name,row.short_name,row.contact_email].some(value=>String(value||'').toLowerCase().includes(query.toLowerCase())));
-  return <div className="of-workspace"><header className="ap-page-heading"><div><p className="ap-kicker">Administration</p><h1>{title}</h1><p className="ap-lede">Profiles and contact details from the existing {title.toLowerCase()} register.</p></div><div className="ap-heading-actions">
+  const decisionSaved = result => {
+    setHeldQueue(null);
+    onReviewed?.();
+    setNotice(result.message);
+    if (federationQueue && !selected) requestAnimationFrame(() => noticeRef.current?.focus());
+    if (kind === 'organisations' && result.action === 'application') {
+      setData(current => ({...current, rows: current.rows.map(row => String(row.id) === String(result.targetId)
+        ? {...row, status: result.status} : row)}));
+    }
+  };
+  return <div className="of-workspace"><header className="ap-page-heading"><div><p className="ap-kicker">Administration</p><h1>{title}</h1>
+    <p className="ap-lede">{federationQueue ? 'Review event sanctions and amendments by federation.'
+      : `Profiles and contact details from the existing ${title.toLowerCase()} register.`}</p></div><div className="ap-heading-actions">
     {platformFederations&&<><button ref={federationCreateTrigger} type="button" className="ap-primary" disabled={busy} onClick={()=>setNewFederation({id:crypto.randomUUID(),status:'draft',brand_color:'#1B5E3B'})}>Create federation</button>
       <button ref={rankingTrigger} type="button" className="ap-secondary" disabled={busy} onClick={()=>setRankingsOpen(true)}>Ranking editions</button></>}
     {platformOrganisations&&canManageRecords&&<button type="button" className="ap-primary" disabled={busy} onClick={()=>openRecordAction('create',null)}>Create organisation</button>}
@@ -100,18 +118,61 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue,on
         setQuery(''); setStatus(''); setPendingOnly(true);
       }}>Pending decisions<PendingTabCount count={queue.total} description="" /></button>
     </nav>}
-    {reviewing && reviewKey && !current && <p role="status" className="of-notice">Finding profiles with pending decisions…</p>}
-    {reviewing && (current?.error || (pending && data.rows.reduce((sum, row) => sum + (pending.get(String(row.id)) || 0), 0) !== queue.total)) &&
+    {reviewing && reviewKey && !current && <p role="status" className="of-notice">Loading pending decisions…</p>}
+    {reviewing && (current?.error || (pending && data.rows.reduce((sum, row) => sum + decisionCount(pending.get(String(row.id))), 0) !== queue.total)) &&
       <p role="alert" className="of-notice">Some pending decisions could not be matched. Reload records to try again.</p>}
-    {notice&&<p role="status" className="of-notice">{notice}</p>}
-    {!data&&!error?<RecordLoading label={`Loading ${title.toLowerCase()}…`}/>:error?<p role="alert" className="of-notice">{error}</p>:<><div className="ap-filter-bar"><label className="of-search">Search {title.toLowerCase()}<input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} placeholder="Name or contact email…"/></label><label>Status<SearchableDropdown value={status} disabled={busy} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{[...new Set(data.rows.map(row=>row.status).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}</SearchableDropdown></label></div>
-    <section className="ap-section of-table"><table><thead><tr><th>Name</th><th>Contact</th><th>Status</th><th>Profile</th></tr></thead><tbody>{rows.map(row=><tr key={row.id}><td><div className="of-name">{row.logo_url&&<img src={safeMedia(row.logo_url)} referrerPolicy="no-referrer" width="44" height="44" alt="" loading="lazy"/>}<span><strong>{row.name}</strong><small>{row.short_name||row.slug||'No short name recorded'}</small></span></div></td><td>{row.contact_email||'No contact email'}<small>{row.contact_phone}</small></td><td><ProfileStatus value={row.status} fallback="Not recorded" /></td><td><button className="ap-secondary" disabled={busy} onClick={()=>setSelected(row)}>View profile<PendingTabCount count={pending?.get(String(row.id))} /></button></td></tr>)}</tbody></table>{!rows.length&&(!reviewing||!reviewKey||pending?.size>0)&&<p className="of-notice">{reviewing && !reviewKey ? 'No decisions are waiting for review.' : 'No records match these filters.'}</p>}</section><p className="of-result-count">{rows.length} of {data.rows.length} {data.rows.length === 1 ? 'record' : 'records'}</p></>}
+    {notice && <p ref={noticeRef} tabIndex={-1} role="status" className="of-notice">{notice}</p>}
+    {federationQueue ? <>
+      {!reviewKey && <p role="status" className="of-notice">No decisions are waiting for review.</p>}
+      {rows.map(row => <section className="ap-section of-federation-queue" key={row.id} aria-label={row.name}>
+        <header className="ap-section-heading">
+          <h2>{row.name}</h2>
+          <button className="ap-secondary" type="button" disabled={busy} onClick={() => setSelected(row)}>View profile</button>
+        </header>
+        <EntityDecisionPanel {...{kind,client,session,scopeId}} entity={row} queued={pending.get(String(row.id))}
+          onOpenReview={() => setHeldQueue(queue)} onCloseReview={refresh => {
+            setHeldQueue(null);
+            if (refresh) {
+              setRequestRevision(value => value + 1);
+              onReviewed?.();
+            }
+          }}
+          profileBusy={busy} onBusyChange={setBusy} onSaved={decisionSaved} />
+      </section>)}
+    </> : !data && !error ? <RecordLoading label={`Loading ${title.toLowerCase()}…`} />
+      : error ? <p role="alert" className="of-notice">{error}</p> : <>
+      <div className="ap-filter-bar">
+        <label className="of-search">Search {title.toLowerCase()}
+          <input type="search" value={query} disabled={busy} onChange={e=>setQuery(e.target.value)} placeholder="Name or contact email…"/>
+        </label>
+        <label>Status<SearchableDropdown value={status} disabled={busy} onChange={e=>setStatus(e.target.value)}>
+          <option value="">All statuses</option>
+          {[...new Set(data.rows.map(row=>row.status).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}
+        </SearchableDropdown></label>
+      </div>
+      <section className="ap-section of-table" data-kind={kind}>
+        <table>
+          <thead><tr><th>Name</th><th>Contact</th><th>Status</th><th>Profile</th></tr></thead>
+          <tbody>{rows.map(row => <tr key={row.id}>
+            <td><div className="of-name">
+              {row.logo_url && <img src={safeMedia(row.logo_url)} referrerPolicy="no-referrer" width="44" height="44" alt="" loading="lazy"/>}
+              <span><strong>{row.name}</strong><small>{row.short_name || row.slug || 'No short name recorded'}</small></span>
+            </div></td>
+            <td>{row.contact_email || 'No contact email'}<small>{row.contact_phone}</small></td>
+            <td><ProfileStatus value={row.status} fallback="Not recorded" /></td>
+            <td><button className="ap-secondary" disabled={busy} onClick={() => setSelected(row)}>View profile
+              <PendingTabCount count={decisionCount(pending?.get(String(row.id)))} />
+            </button></td>
+          </tr>)}</tbody>
+        </table>
+        {!rows.length && (!reviewing || !reviewKey || pending?.size > 0) && <p className="of-notice">
+          {reviewing && !reviewKey ? 'No decisions are waiting for review.' : 'No records match these filters.'}
+        </p>}
+      </section>
+      <p className="of-result-count">{rows.length} of {data.rows.length} {data.rows.length === 1 ? 'record' : 'records'}</p>
+    </>}
 
-    {selected&&<ProfileDialog key={selected.id} {...{kind,client,session,scopeId}} row={selected} canManageLinks={platformOrganisations} canManageFederationLinks={platformFederations} canManageFederationMembers={platformFederations||data.federationOwnerIds.includes(selected.id)} canSearchDirectory={platformFederations} onRecordAction={platformOrganisations&&canManageRecords ? mode=>openRecordAction(mode,selected) : undefined} onOpenPayouts={onOpenPayouts} onOpenHost={canOpenHost(selected) ? openHost : undefined} readOnly={!data.superAdmin&&(!data.editableIds.includes(String(selected.id))||selected.status!=='approved')} onBusyChange={setBusy} onClose={({refresh})=>{setSelected(null);if(refresh)setReload(value=>value+1);}} onSaved={saved=>{setData(current=>({...current,rows:current.rows.map(row=>row.id===saved.id?saved:row)}));setNotice('Profile saved.');}} onDecisionSaved={result=>{
-      onReviewed?.();
-      setNotice(result.message);
-      if(kind==='organisations'&&result.action==='application')setData(current=>({...current,rows:current.rows.map(row=>String(row.id)===String(result.targetId)?{...row,status:result.status}:row)}));
-    }}/>}
+    {selected&&<ProfileDialog key={selected.id} {...{kind,client,session,scopeId}} row={selected} canManageLinks={platformOrganisations} canManageFederationLinks={platformFederations} canManageFederationMembers={platformFederations||data.federationOwnerIds.includes(selected.id)} canSearchDirectory={platformFederations} onRecordAction={platformOrganisations&&canManageRecords ? mode=>openRecordAction(mode,selected) : undefined} onOpenPayouts={onOpenPayouts} onOpenHost={canOpenHost(selected) ? openHost : undefined} readOnly={!data.superAdmin&&(!data.editableIds.includes(String(selected.id))||selected.status!=='approved')} onBusyChange={setBusy} onClose={({refresh})=>{setSelected(null);if(refresh)setReload(value=>value+1);}} onSaved={saved=>{setData(current=>({...current,rows:current.rows.map(row=>row.id===saved.id?saved:row)}));setNotice('Profile saved.');}} onDecisionSaved={decisionSaved}/>}
     {platformFederations&&newFederation&&<ProfileDialog key={`new-federation:${newFederation.id}`} {...{kind,client,session,scopeId}} row={newFederation} creating
       onBusyChange={setBusy} onClose={({refresh})=>{
         setNewFederation(null);
@@ -178,6 +239,7 @@ function FederationFields({draft,change,firstField,files,onFile,onValidation}) {
 function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,onOpenCreated,onOpenPayouts,onOpenHost,onRecordAction,canManageLinks,canManageFederationLinks,canManageFederationMembers,canSearchDirectory,onClose,onSaved,onBusyChange,onDecisionSaved}){
   const [related,setRelated]=useState(null),[relatedError,setRelatedError]=useState('');
   const [linkedRecordsOpened, setLinkedRecordsOpened] = useState(false);
+  const [linkedRevision, setLinkedRevision] = useState(0);
   const [relationshipRevision, setRelationshipRevision] = useState(0);
   const [federationMembersOpen,setFederationMembersOpen]=useState(false);
   const memberTrigger=useRef(null);
@@ -194,7 +256,7 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
       .catch(error => { if (!controller.signal.aborted) setRelatedError(error.message); })
       .finally(() => clearTimeout(timer));
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [canManageFederationLinks, client, creating, kind, row, session?.user?.id, scopeId]);
+  }, [canManageFederationLinks, client, creating, kind, row, session?.user?.id, scopeId, linkedRevision]);
   const [draft,setDraft]=useState({...row}),[files,setFiles]=useState({}),[review,setReview]=useState(false),[validation,setValidation]=useState('');
   const [editing, setEditing] = useState(creating);
   const {bindDialog,busy,error,result,close,run}=useEventOperation({client,event:{id:row.id},session,scopeId,onClose,onSaved,onBusyChange});
@@ -249,6 +311,17 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
   const displayed = result || row;
   const organisation = kind === 'organisations';
   const publicProfile = displayed.slug && displayed.status === (organisation ? 'approved' : 'published');
+  const decisions = !result && !decisionDone && <EntityDecisionPanel key={relationshipRevision}
+    {...{kind,client,session,scopeId}} entity={row} profileBusy={busy} onBusyChange={changeDecisionBusy}
+    onSaved={outcome => {
+      onDecisionSaved?.(outcome);
+      if (!organisation) {
+        setRelated(null);
+        setRelatedError('');
+        setLinkedRevision(value => value + 1);
+      }
+      if (organisation && outcome.action === 'application') setDecisionDone(true);
+    }} />;
   const actions = <div className="of-profile-shortcuts">
     {onOpenHost && <button type="button" disabled={decisionBusy} onClick={onOpenHost}>
       <CalendarDays size={18} aria-hidden="true" />Open host events</button>}
@@ -266,6 +339,7 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
       <div className="of-profile-body" ref={profileBody}>
         {result && <p className="of-profile-notice" role="status">{creating ? 'Federation created.' : 'Profile changes saved.'}</p>}
         {overview && <>
+          {!organisation && decisions}
           <EntityProfileOverview kind={kind} row={displayed} media={safeMedia} actions={actions} readOnly={readOnly} />
           {organisation && canManageLinks && row.status === 'rejected' && <OrganisationRejectionFeedback
             client={client} userId={session?.user?.id} scopeId={scopeId} organisationId={row.id} />}
@@ -279,10 +353,7 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
             {relatedError ? <p role="alert">{relatedError}</p> : !related ? <p role="status">Loading linked records…</p> :
               <LinkedRecords events={related.events} organisations={!organisation && !canManageFederationLinks ? related.organisations : null} />}
           </details>
-          {!result && !decisionDone && <EntityDecisionPanel key={relationshipRevision} kind={kind} client={client} session={session} scopeId={scopeId} entity={row}
-            profileBusy={busy} onBusyChange={changeDecisionBusy} onSaved={outcome => {
-              onDecisionSaved?.(outcome); if (organisation && outcome.action === 'application') setDecisionDone(true);
-            }} />}
+          {organisation && decisions}
           {organisation && canManageLinks && !result && !decisionDone && <OrganisationRelationships client={client} organisation={row} session={session}
             scopeId={scopeId} onBusyChange={changeDecisionBusy} />}
           {organisation && onRecordAction && !decisionDone && <details className="of-related">

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
-import { clubReviewSplit, reviewQueue, pendingProfiles } from '../src/pages/admin-preview/adminReviewData.js';
+import { clubReviewSplit, decisionCount, reviewQueue, pendingProfiles } from '../src/pages/admin-preview/adminReviewData.js';
 import { weeklyEventDraftRequest } from '../src/utils/weeklyEventDrafts.js';
 
 test('review tabs split queued items without counting read state or an incomplete notification feed', () => {
@@ -39,8 +39,14 @@ test('review tabs assign decisions to the same profiles as the inbox, excluding 
     };
   } };
   const { signal } = new AbortController();
-  assert.deepEqual([...await pendingProfiles(client, 'organisations', signal)], [['org', 2]]);
-  assert.deepEqual([...await pendingProfiles(client, 'federations', signal)], [['fed', 2]]);
+  const organisations = await pendingProfiles(client, 'organisations', signal);
+  const federations = await pendingProfiles(client, 'federations', signal);
+  assert.deepEqual([...organisations.keys()], ['org']);
+  assert.equal(decisionCount(organisations.get('org')), 2);
+  assert.deepEqual(organisations.get('org').amendments, [rows[0]]);
+  assert.deepEqual([...federations.keys()], ['fed']);
+  assert.equal(decisionCount(federations.get('fed')), 2);
+  assert.deepEqual(federations.get('fed'), { applications: [], sanctions: [rows[0]], amendments: [rows[1]] });
 });
 
 test('weekly drafts report an unavailable backend separately from an empty draft list', async () => {
