@@ -489,6 +489,7 @@ function TournamentFinishDialog({ selection, client, busy, saving, error, onClos
             {!check && <p role="status">Checking the finalised divisions…</p>}
             {review && <>
                 <p role="status">{finishStateMessage[review.state]}</p>
+                {review.state === 'ready' && <p>Confirming queues a thank-you email and a results notification for eligible players.</p>}
                 {review.divisions.length > 0 && <ul className="tm-finish-divisions">
                     {review.divisions.map(division => <li className="tm-list-item" key={division.divisionId}>
                         <span>{division.name}</span><span className={'tm-status ' + (division.finalised ? 'done' : '')}>

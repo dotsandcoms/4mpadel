@@ -4,7 +4,13 @@ reset role;
 \ir ../../supabase/migrations/20261217113902_private_tournament_scheduling.sql
 \ir ../../supabase/migrations/20261217160619_timed_round_robin_games.sql
 \ir ../../supabase/migrations/20261217160619_timed_round_robin_games.sql
+alter table public.calendar add column if not exists points integer, add column if not exists organiser_badge_text text,
+  add column if not exists pending_changes jsonb, add column if not exists pending_changes_status text;
+\ir ../../supabase/migrations/20261217191511_revised_sapa_ranking_points.sql
+\ir ../../supabase/migrations/20261217192951_round_robin_ranking_awards.sql
+\ir ../../supabase/migrations/20261217193840_tournament_results_email.sql
 \ir timed-round-robin.sql
+\ir round-robin-rankings.sql
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_quick_event)
 values (948140,'Match day fixture',current_date+1,current_date+1,'Local','test-match-day',true,test_fixture.draw_object(101),true);
 insert into public.tournament_divisions(id,event_id,name,format)
