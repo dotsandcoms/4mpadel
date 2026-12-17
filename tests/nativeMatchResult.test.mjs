@@ -69,7 +69,7 @@ test('all 14 finishing positions derive from main, Silver and Bronze regardless 
     const reversed = deriveKnockoutPlacementProposals({ entries, matches: [...matches].reverse(), tierCode: 'major' });
     assert.deepEqual(proposals, reversed);
     assert.deepEqual(proposals.map(p => p.placement), ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th', '9th', '10th', '11th–12th', '11th–12th', '13th', '14th']);
-    assert.equal(proposals[8].roundCode, 'r16_9');
-    assert.equal(proposals[10].roundCode, 'r16_11_12');
-    assert.equal(proposals[13].roundCode, 'r16_13_16');
+    assert.equal(proposals[8].roundCode, 'playoff_9');
+    assert.equal(proposals[10].roundCode, 'r16');
+    assert.equal(proposals[13].roundCode, 'playoff_14');
 });

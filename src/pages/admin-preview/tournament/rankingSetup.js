@@ -1,3 +1,4 @@
+import { sapaRuleApplies } from '../../../utils/sapaSchedule.js';
 import { dayKey, localToday } from '../calendarData.js';
 import { verifyPlayerAccountAccess } from '../playerProfileAccess.js';
 import { readAll } from '../playersData.js';
@@ -117,17 +118,18 @@ export async function loadUpcomingRankingSetup({ client, session, scopeId, signa
     const tierIds = [...new Set(candidates.flatMap(({ eligibleDivisions }) => eligibleDivisions
         .filter(division => division.ranking_tier_id && division.ranking_category != null)
         .map(division => division.ranking_tier_id)))];
-    const rules = await readByIds(tierIds, ids => client.from('ranking_points_table').select('tier_id,category,round_code')
-        .in('tier_id', ids).order('tier_id').order('category').order('round_code'), signal);
-    const availableRules = new Map();
-    for (const rule of rules) {
-        const key = rulesKey(rule.tier_id, rule.category);
-        if (!availableRules.has(key)) availableRules.set(key, new Set());
-        availableRules.get(key).add(rule.round_code);
-    }
+    const rules = await readByIds(tierIds, ids => client.from('ranking_points_table').select('tier_id,category,round_code,schedule_version,ranking_tiers(revised_from)')
+        .in('tier_id', ids).order('tier_id').order('category').order('round_code').order('schedule_version'), signal);
     await verifyAccess();
 
     return candidates.flatMap(({ event, eligibleDivisions, needsDivisions }) => {
+        const availableRules = new Map();
+        for (const rule of rules) {
+            if (!sapaRuleApplies(rule, event.start_date)) continue;
+            const key = rulesKey(rule.tier_id, rule.category);
+            if (!availableRules.has(key)) availableRules.set(key, new Set());
+            availableRules.get(key).add(rule.round_code);
+        }
         const issues = needsDivisions
             ? [{ divisionId: null, divisionName: null, message: 'Add at least one division to configure ranking points.' }]
             : eligibleDivisions.flatMap(division => {

@@ -286,6 +286,9 @@ const QuickEventBuilder = ({ isOpen, onClose, onSaved, organisation = null, edit
         setForm((prev) => ({
             ...prev,
             start_date: value,
+            // A date change can cross the SAPA schedule boundary.
+            ranking: prev.ranking?.revisedFrom && (value < prev.ranking.revisedFrom) !== (prev.start_date < prev.ranking.revisedFrom)
+                ? { name: prev.ranking.name, tierId: prev.ranking.tierId } : prev.ranking,
             end_date: endDateTouchedRef.current ? prev.end_date : value,
         }));
         clearFieldError('start_date');
@@ -845,7 +848,7 @@ const QuickEventBuilder = ({ isOpen, onClose, onSaved, organisation = null, edit
                                 <div><label htmlFor="quick-event-format" className={labelClass}>Format *</label><select id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</select>{renderFieldError('format')}</div>
                             </div>
                             {organisation && <div>
-                                <QuickEventSapa event={editingEvent} selection={form.ranking} onChange={value => update('ranking', value)}
+                                <QuickEventSapa event={editingEvent} divisionName={form.division_name} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
                                     labelClass={labelClass} inputClass={fieldClass('ranking')} fieldProps={fieldA11y('ranking')} />
                                 <OrganiserApprovalHint needsReview={needs4MReview} />
                                 {renderFieldError('ranking')}

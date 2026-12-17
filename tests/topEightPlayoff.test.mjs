@@ -57,7 +57,7 @@ for (const count of [8, 14, 32]) for (const plateMode of ['none', 'double', 'tri
         const proposals = deriveKnockoutPlacementProposals({ entries: draw.entries, matches, tierCode: 'major' });
         assert.deepEqual(proposals.slice(0, 8).map(row => row.placement), ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th', '8th']);
         assert.equal(new Set(proposals.slice(0, 8).map(row => row.entry_id)).size, 8);
-        assert.ok(proposals.slice(4, 8).every(row => row.roundCode === 'quarterfinal_5_8'));
+        assert.deepEqual(proposals.slice(2, 8).map(row => row.roundCode), ['playoff_3', 'playoff_4', 'playoff_5', 'playoff_6', 'playoff_7', 'playoff_8']);
     });
 }
 
@@ -83,4 +83,20 @@ test('group qualifiers retain the Top 8 playoff setting when elimination is crea
     const standings = qualified.map((entry, i) => ({ draw_id: 'draw', group_id: entry.group_id, position: Math.floor(i / 2) + 1, entry_id: entry.id }));
     const matches = generateElimination({ entries: qualified, standings }, { id: 'draw', advancers_per_group: 4, scoring_rules: { playoff_mode: 'top8' } });
     assert.deepEqual(ranges({ matches }), ['3_4', 'places_5_8', 'places_7_8']);
+});
+
+test('full placement resolves every playoff from 3rd through 16th, independently of match order', () => {
+    const draw = generateKnockoutDraft(entries(16), { plateMode: 'all' });
+    const matches = finish(draw).reverse();
+    const codes = ['winner', 'finalist', ...Array.from({ length: 14 }, (_, i) => `playoff_${i + 3}`)];
+    for (const tierCode of ['major', 'super_gold', 'gold', 'silver', 'bronze']) {
+        const rows = deriveKnockoutPlacementProposals({ entries: draw.entries, matches, tierCode });
+        assert.deepEqual(rows.map(row => row.roundCode), codes);
+        const legacy = deriveKnockoutPlacementProposals({ entries: draw.entries, matches, tierCode, legacy: true });
+        assert.deepEqual(rows.map(row => row.placement), legacy.map(row => row.placement));
+        assert.deepEqual(legacy.slice(2, 4).map(row => row.roundCode), ['semifinal', 'semifinal']);
+        assert.equal(legacy[4].roundCode, tierCode === 'major' ? 'quarterfinal_5_8' : 'quarterfinal');
+        assert.equal(legacy[8].roundCode, tierCode === 'major' ? 'r16_9' : 'r16');
+        assert.equal(legacy[11].roundCode, tierCode === 'major' ? 'r16_11_12' : 'r16');
+    }
 });

@@ -12,6 +12,7 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/player-participation-archive.ts',
   'mobile/src/lib/player-upcoming-fixtures.ts',
   'mobile/src/lib/tournament-handovers.ts',
+  'mobile/src/lib/website/ranking-tiers.ts',
 ]);
 
 export function isWorkflowPath(path) {

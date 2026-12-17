@@ -26,6 +26,7 @@ test('shared frontend helpers and assets are included and trigger web and app ch
   for (const file of ['mobile/src/lib/telemetry-privacy.js', 'mobile/src/lib/entry-analytics.js', 'mobile/src/lib/federation-branding.ts', 'mobile/src/lib/event-publication.ts', 'mobile/src/lib/quick-event-points.ts',
     'mobile/src/lib/player-completed-matches.ts', 'mobile/src/lib/player-match-archive.ts', 'mobile/src/lib/player-participation-archive.ts',
     'mobile/src/lib/player-upcoming-fixtures.ts', 'mobile/src/lib/tournament-handovers.ts',
+    'mobile/src/lib/website/ranking-tiers.ts',
     'mobile/assets/images/events/sapa-pro-tour.svg']) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: false, workflow: true });
     assert.equal(skipWebBuild([file]), false);
