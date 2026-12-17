@@ -1,3 +1,4 @@
+import DivisionLatePayments from './DivisionLatePayments.jsx';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
 import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
@@ -477,6 +478,7 @@ const emptyDivision = (licenseRequired = false, scoringPoint = 'golden') => ({
     entry_fee: '',
     format: 'Knockout',
     entries_close_at: '',
+    allow_payments_after_close: null,
     license_required: !!licenseRequired,
     scoring_point: scoringPoint || 'golden',
     age_category: '',
@@ -695,7 +697,7 @@ const blankForm = {
     // settings
     registration_opens_at: '',
     registration_closes_at: '',
-    allow_payments_after_close: true,
+    allow_payments_after_close: false,
     require_access_code: false,
     access_code: '',
     early_bird_ends_at: '',
@@ -1232,6 +1234,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         entry_fee: d.entry_fee != null ? String(d.entry_fee) : '',
         format: d.format || 'Knockout',
         entries_close_at: toLocalInput(d.entries_close_at),
+        allow_payments_after_close: d.allow_payments_after_close ?? null,
         license_required: !!d.license_required,
         scoring_point: resolveScoringPoint(d),
         age_category: d.age_category || '',
@@ -2235,7 +2238,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                 .map((r) => ({ label: r.label, amount: r.amount })),
             registration_opens_at: safeISOString(form.registration_opens_at),
             registration_closes_at: safeISOString(form.registration_closes_at),
-            allow_payments_after_close: form.allow_payments_after_close !== false,
+            allow_payments_after_close: form.allow_payments_after_close === true,
             early_bird_ends_at: safeISOString(form.early_bird_ends_at),
             early_bird_fee: form.early_bird_fee === '' || form.early_bird_fee == null
                 ? null
@@ -2356,6 +2359,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         entry_fee: d.entry_fee === '' ? 0 : Number(d.entry_fee),
         format: d.format || null,
         entries_close_at: safeISOString(d.entries_close_at),
+        allow_payments_after_close: d.allow_payments_after_close ?? null,
         license_required: !!d.license_required,
         scoring_point: d.scoring_point || form.scoring_point || 'golden',
         age_category: d.age_category || null,
@@ -3749,8 +3753,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                     <p id="late-payment-label" className="text-sm font-medium text-gray-200">Allow payments after registration closes</p>
                                                     <p id="late-payment-help" className="text-[11px] text-gray-500 mt-1 leading-relaxed">
                                                         {form.allow_payments_after_close
-                                                            ? 'Registered players can still pay outstanding entry fees after their division closes. New entries stay closed.'
-                                                            : 'Entry payments close with registration. Players must pay before their division’s closing date.'}
+                                                            ? 'Registered players can still pay after closing. New entries stay closed.'
+                                                            : 'Entry payments close with registration.'}
+                                                        {!form.is_weekly && ' To make exceptions, edit a division in the Divisions step.'}
                                                     </p>
                                                 </div>
                                                 <button
@@ -4335,6 +4340,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                                             scoringPointLabel(d.scoring_point || form.scoring_point),
                                                                             d.entry_limit ? `Maximum ${d.entry_limit} teams` : null,
                                                                             `Closes ${closeLabel}`,
+                                                                            d.allow_payments_after_close != null ? `Late payments ${d.allow_payments_after_close ? 'allowed' : 'off'}` : null,
                                                                         ].filter(Boolean).join(' · ')}
                                                                     </p>
                                                                 )}
@@ -4445,6 +4451,11 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                                             </div>
                                                                         )}
                                                                     </div>
+                                                                    <DivisionLatePayments
+                                                                        division={d} eventDefault={form.allow_payments_after_close}
+                                                                        onChange={value => updateDivision(d._key, { allow_payments_after_close: value })}
+                                                                        labelClass={labelClass} inputClass={inputClass}
+                                                                    />
                                                                     <div>
                                                                         <label className={labelClass}>Deciding point</label>
                                                                         <SelectMenu
@@ -5118,7 +5129,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                 <p><span className="text-gray-500">Venue:</span> {venuesDisplayLabel(form.venues, form.city) || '—'}</p>
                                                 <p><span className="text-gray-500">Reg opens:</span> {formatDateTimeLabel(form.registration_opens_at)}</p>
                                                 <p><span className="text-gray-500">Reg closes:</span> {formatDateTimeLabel(form.registration_closes_at)}</p>
-                                                <p><span className="text-gray-500">Payments after closing:</span> {form.allow_payments_after_close ? 'Allowed for existing entries' : 'Off'}</p>
+                                                <p><span className="text-gray-500">Default for late payments</span> · {form.allow_payments_after_close ? 'Allowed for existing entries' : 'Off'}</p>
                                                 <p><span className="text-gray-500">Early bird:</span> {form.early_bird_ends_at ? `${formatDateTimeLabel(form.early_bird_ends_at)} · R${form.early_bird_fee || '—'}` : '—'}</p>
                                                 <p><span className="text-gray-500">Rankings updated:</span> {formatDateTimeLabel(form.rankings_updated_at) || '—'}</p>
                                             </div>
@@ -5154,6 +5165,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                 <th className="py-2 pr-3 font-bold">Fee</th>
                                                 <th className="py-2 pr-3 font-bold">Format</th>
                                                 <th className="py-2 pr-3 font-bold">Entries close</th>
+                                                <th className="py-2 pr-3 font-bold">Late payments</th>
                                                 <th className="py-2 pr-3 font-bold">License</th>
                                                 <th className="py-2 font-bold">Maximum teams</th>
                                             </tr>
@@ -5171,13 +5183,14 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                         <td className="py-2.5 pr-3">R{d.entry_fee || 0}</td>
                                                         <td className="py-2.5 pr-3">{d.format || '—'}</td>
                                                         <td className="py-2.5 pr-3 whitespace-nowrap">{closeLabel}</td>
+                                                        <td className="py-2.5 pr-3">{(d.allow_payments_after_close ?? form.allow_payments_after_close) ? 'Yes' : 'No'}</td>
                                                         <td className="py-2.5 pr-3">{d.license_required ? 'Required' : 'No'}</td>
                                                         <td className="py-2.5">{d.entry_limit || '—'}</td>
                                                     </tr>
                                                 );
                                             })}
                                             {namedDivisions.length === 0 && (
-                                                <tr><td colSpan={6} className="py-3 text-gray-500 italic">No divisions yet</td></tr>
+                                                <tr><td colSpan={7} className="py-3 text-gray-500 italic">No divisions yet</td></tr>
                                             )}
                                         </tbody>
                                     </table>

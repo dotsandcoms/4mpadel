@@ -554,6 +554,7 @@ const QuickEventBuilder = ({ isOpen, onClose, onSaved, organisation = null, edit
                 event_dates: dateLabel(form.start_date, form.end_date),
                 registration_opens_at: editingEvent?.registration_opens_at || new Date().toISOString(),
                 registration_closes_at: new Date(form.registration_closes_at).toISOString(),
+                ...(!isEditing && { allow_payments_after_close: false }),
                 venue: form.venue.trim(), venues: [form.venue.trim()], address: form.address.trim() || null,
                 city: form.city.trim() || null, indoor_outdoor: form.indoor_outdoor,
                 courts: form.indoor_outdoor, courts_count: Number(form.courts_count || 0) || null,
