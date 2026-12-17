@@ -1,3 +1,4 @@
+import { formatEventFee } from '../../utils/registrationFinance';
 import { addSubaccountPayoutSheet } from '../../utils/eventFinanceExport';
 import { calculateEventSettlement, loadEventCashVerification, summarizeEventSettlements } from '../../utils/eventSettlement';
 import { hydrateEventLicenses } from '../../utils/licenses';
@@ -1958,7 +1959,7 @@ const EventFinance = ({ allowedEvents = EMPTY_ALLOWED_EVENTS, isEventManagementM
                                 <span className="font-black text-white">{fmtR(financialSummary.entryFeeBalance)}</span>
                             </div>
                             <div className="flex items-center justify-between gap-4 text-sm">
-                                <span className="text-red-400">Platform fees @ 5% of entry fees received by 4M</span>
+                                <span className="text-red-400">Platform fees @ {formatEventFee(financialSummary.commissionBps)} of entry fees received by 4M</span>
                                 <span className="font-bold text-red-400">−{fmtR(financialSummary.commission)}</span>
                             </div>
                             <div className="flex items-center justify-between gap-4 text-sm"><span className="text-gray-300">Organiser entitlement</span><span className="text-white font-bold">{fmtR(financialSummary.organiserEntitlement)}</span></div>
@@ -1991,7 +1992,7 @@ const EventFinance = ({ allowedEvents = EMPTY_ALLOWED_EVENTS, isEventManagementM
                                 <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">Amount due to organiser</p>
                                 <span className="text-3xl font-black text-padel-green">{fmtR(financialSummary.dueToOrg)}</span>
                                 <p className="text-[9px] text-gray-500 mt-1">
-                                    Net entry income − 5% of 4M collections − organiser receipts
+                                    Net entry income − {formatEventFee(financialSummary.commissionBps)} of 4M collections − organiser receipts
                                     {financialSummary.interimPaid > 0 ? ` − interim paid (${fmtR(financialSummary.interimPaid)})` : ''}
                                     {' · '}licenses stay with 4M
                                 </p>

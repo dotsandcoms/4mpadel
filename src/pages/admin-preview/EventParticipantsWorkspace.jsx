@@ -11,6 +11,8 @@ import { loadManagedEventCompletions } from './eventManagementCompletion.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import { verifyImportedParticipantWrite } from './importedParticipantActions.js';
 import { importedParticipantSettlement, loadImportedFinance, prepareImportedParticipantExport } from './importedParticipantFinance.js';
+import EventFeeEditor from './EventFeeEditor.jsx';
+import { formatEventFee } from '../../utils/registrationFinance.js';
 import RecordLoading from './RecordLoading.jsx';
 import { filterEventParticipants, linkedParticipant, participantLicence, participantName, participantSnapshot, PARTICIPANT_LICENCES, publicParticipantTournament, readEventParticipants } from './eventParticipants.js';
 import './PlayersWorkspace.css';
@@ -20,7 +22,7 @@ const EMPTY_FILTERS = { query: '', division: '', profile: '', licence: '', payme
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 
 export default function EventParticipantsWorkspace({ event, go, client = supabase, session, scopeId = 'all',
-  onRefresh, initialView = 'table', onOpenEventMessages, onOpenEventHelp }) {
+  onRefresh, canEditFee = false, initialView = 'table', onOpenEventMessages, onOpenEventHelp }) {
   const [retry, setRetry] = useState(0);
   const userId = session?.user?.id;
   const [identity, setIdentity] = useState({ client, eventId: event.id, userId, scopeId, retry, initialView, generation: 0 });
@@ -30,16 +32,17 @@ export default function EventParticipantsWorkspace({ event, go, client = supabas
     return null;
   }
   return <EventParticipantsContent key={identity.generation}
-    {...{ event, go, client, session, scopeId, onRefresh, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }} />;
+    {...{ event, go, client, session, scopeId, onRefresh, canEditFee, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }} />;
 }
 
-function EventParticipantsContent({ event, go, client, session, scopeId, onRefresh, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }) {
+function EventParticipantsContent({ event, go, client, session, scopeId, onRefresh, canEditFee, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }) {
   const [state, setState] = useState({ loading: true, rows: [], error: '' });
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
   const [writeAccess, setWriteAccess] = useState(false);
   const [completion, setCompletion] = useState({ loading: true });
   const [finance, setFinance] = useState({ loading: true });
+  const [financeRevision, setFinanceRevision] = useState(0);
   const [view, setView] = useState(initialView === 'dashboard' ? 'dashboard' : 'table');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [exporting, setExporting] = useState(false);
@@ -66,7 +69,7 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
     }
     load().catch(error => { if (!controller.signal.aborted) setState({ loading: false, rows: [], error: error.message }); });
     return () => { controller.abort(); pendingExport.current?.abort(); };
-  }, [client, event.id, expectedUserId, scopeId]);
+  }, [client, event.id, expectedUserId, scopeId, financeRevision]);
 
   const snapshot = useMemo(() => participantSnapshot(event, state.rows), [event, state.rows]);
   const settlement = useMemo(() => finance.data ? importedParticipantSettlement(event, state.rows, finance.data) : null, [event, state.rows, finance.data]);
@@ -138,7 +141,13 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
           <div><strong>{snapshot.paid}</strong><span>Recorded paid</span></div>
           <div><strong>{divisions.length}</strong><span>Divisions</span></div>
         </div></section>
-        {view === 'dashboard' ? <ParticipantDashboard snapshot={snapshot} finance={finance} settlement={settlement} /> : <>
+        {view === 'dashboard' ? <ParticipantDashboard snapshot={snapshot} finance={finance} settlement={settlement}>
+          {canEditFee && writeAccess && settlement && <EventFeeEditor client={client} session={session} scopeId={scopeId}
+            event={event} settlement={settlement} disabled={locked} onRefresh={() => {
+              setFinance({ loading: true });
+              setFinanceRevision(value => value + 1);
+            }} />}
+        </ParticipantDashboard> : <>
           <div className="ap-imported-filter-tools">
             <label className="ap-filter-search"><Search size={17} aria-hidden="true" /><span className="ap-visually-hidden">Search participants</span>
               <input disabled={locked} value={filters.query} onChange={event => changeFilter('query', event.target.value)} placeholder="Search participant, email or division" />
@@ -194,11 +203,11 @@ function ParticipantFilter({ label, name, filters, disabled, change, options }) 
   </SearchableDropdown>;
 }
 
-function ParticipantDashboard({ snapshot, finance, settlement }) {
+function ParticipantDashboard({ snapshot, finance, settlement, children }) {
   const breakdown = [
     ['Entry fees received by 4M', settlement?.collected4M], ['Entry fees received directly', settlement?.organiserRetained],
     ['Entry refunds', settlement?.entryFeesRefunded], ['Net entry income', settlement?.entryFeeBalance],
-    ['Platform fees', settlement?.commission], ['Interim payments', settlement?.interimPaid],
+    [settlement && `4M fee (${formatEventFee(settlement.commissionBps)} of payments to 4M)`, settlement?.commission], ['Interim payments', settlement?.interimPaid],
     ['Unconfirmed payment recipient', settlement?.unconfirmedCollected], ['Balance due to organiser', settlement?.dueToOrg],
   ];
   return <div className="ap-imported-dashboard">
@@ -210,7 +219,7 @@ function ParticipantDashboard({ snapshot, finance, settlement }) {
     {finance.loading && <section className="ap-section"><RecordLoading label="Checking event finance access…" /></section>}
     {finance.error && <section className="ap-section ap-live-loading" role="alert"><h2>Finance summary unavailable</h2><p>{finance.error}</p></section>}
     {settlement && <section className="ap-section ap-settlement">
-      <div className="ap-section-heading"><h2>Financial summary</h2></div>
+      <div className="ap-section-heading"><h2>Financial summary</h2>{children}</div>
       <dl className="ap-finance-breakdown">{breakdown.map(([label, value]) => <div key={label} className={label === 'Balance due to organiser' ? 'is-total' : undefined}><dt>{label}</dt><dd>{money.format(value)}</dd></div>)}</dl>
       {settlement.issues.length > 0 && <ul role="status">{settlement.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}
     </section>}

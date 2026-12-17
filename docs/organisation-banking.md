@@ -2,6 +2,16 @@
 
 Banking details support **manual payments only**. No bank transfer or Paystack recipient is created. Amounts requested still need manual reconciliation against event finances before payment.
 
+## Event organiser fee
+
+In the all-workspaces view, a Super Admin can choose **Edit 4M fee** under **Income statement → Payout calculation**. Imported events have the same control under **Financial summary**. The default is 5%. Enter a percentage from 0 to 100 with up to two decimal places, review the balance and choose **Save fee**. A rate of 0% waives the fee.
+
+The rate applies to the selected event’s current entry funds held by 4M, including previous collections. The fee is rounded once to cents. Direct organiser payments are excluded. Refund funding adjustments and completed payouts still apply. Changing the rate leaves existing requests and recorded transfers intact. Check any pending request against the updated balance before paying it.
+
+The database checks the active Super Admin session, rejects stale edits and records the old and new rates in event activity. The rate is stored in basis points in `event_organiser_fees`, with read access limited to the event’s finance scope.
+
+For an authorised rollout, apply `20261217061202_event_organiser_fees.sql` first, then deploy the generated `event-finance-summary` function and the Admin site in that order. The web client requires the summary to include the fee rate. Paystack subaccount payout rules are unchanged.
+
 ## Interface and design decisions
 
 The supplied Club Settings and payout screenshots are the visual reference: existing dark panels, lime primary actions, the same typography, and responsive form spacing. Banking lives in its own private panel after the public profile. Refero's form guidance supplies explicit labels, inline errors, visible keyboard focus and clear submitting states. The payout modal confirms a masked destination; the event finance panel lets 4M super admins reveal the request snapshot for 60 seconds after authenticator verification.

@@ -7,7 +7,7 @@ import {
     paymentMatchesRegistration, registrationCountsAsPaid, registrationHasPaystackEntryPayment, registrationIsCompedEntry,
     resolveRegistrationPayer, resolveRegistrationPaymentMethod,
 } from '../../utils/paymentRegistrationMatch.admin.js';
-import { ENTRY_COMMISSION_RATE, registrationFinanceAmounts } from '../../utils/registrationFinance.js';
+import { formatEventFee, registrationFinanceAmounts } from '../../utils/registrationFinance.js';
 
 const successPaymentsOnly = payments => payments.filter(payment => payment.status === 'success');
 const ACTIVE_CHECKOUT_WINDOW_MS = 60 * 60 * 1000;
@@ -220,7 +220,7 @@ export function buildEventIncomeLines({ event, registrations, payments, refunds,
         rows.push({
             id: 'platform-fee',
             date: null,
-            description: `Platform Fee (${Math.round(ENTRY_COMMISSION_RATE * 100)}% of entry fees received by 4M)`,
+            description: `Platform Fee (${formatEventFee(reportStats.commissionBps)} of entry fees received by 4M)`,
             category: 'Platform / commission fee',
             bucket: '4M retained',
             type: 'fee',
@@ -231,7 +231,7 @@ export function buildEventIncomeLines({ event, registrations, payments, refunds,
             status: 'processed',
             method: '—',
             reference: '',
-            note: '5% of current-entry funds allocated to 4M. Direct club / organiser payments earn no commission.',
+            note: `${formatEventFee(reportStats.commissionBps)} of current-entry funds allocated to 4M. Direct club / organiser payments earn no commission.`,
         });
     }
 
@@ -374,6 +374,7 @@ export function buildEventIncomeWorkbookPayload({
         eventName: event?.event_name || 'Event',
         eventDate,
         summary,
+        commissionBps: reportStats.commissionBps,
         interimPaid: reportStats.interimPaid,
         refundFundingAdjustment: reportStats.refundFundingAdjustment,
         lineItems: buildEventIncomeLines({ event, registrations, payments, refunds, reportStats }),

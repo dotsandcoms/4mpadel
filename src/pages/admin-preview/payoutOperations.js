@@ -58,8 +58,9 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
   const verification = await loadEventCashVerification(client, id);
   signal?.throwIfAborted();
   if (!verification.complete) throw new Error('Paystack verification is incomplete. Refresh before requesting a payout.');
-  const settlement = calculateEventSettlement({ ...recorded, event, verification });
-  return { event, settlement, rules: eventPayoutRequestLimit(event, settlement) };
+  const snapshot = { ...event, ...recorded.events[0] };
+  const settlement = calculateEventSettlement({ ...recorded, event: snapshot, verification });
+  return { event: snapshot, settlement, rules: eventPayoutRequestLimit(snapshot, settlement) };
 }
 
 export const canRemoveRecordedPayout = row => Boolean(row?.id)

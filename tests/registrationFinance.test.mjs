@@ -2,9 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ExcelJS from 'exceljs';
 import { calculateEventSettlement, eventPayoutRequestLimit } from '../src/utils/eventSettlement.js';
-import { registrationFinanceAmounts } from '../src/utils/registrationFinance.js';
+import { organiserPayout, registrationFinanceAmounts } from '../src/utils/registrationFinance.js';
 import { buildEventFinanceWorkbook } from '../src/utils/eventFinanceExport.js';
 import { buildFinanceOverviewSummaries } from '../src/utils/eventFinanceSummary.js';
+import { calculateEventSettlement as adminSettlement } from '../src/utils/eventSettlement.admin.js';
+import { buildEventFinanceWorkbook as adminWorkbook } from '../src/utils/eventFinanceExport.admin.js';
+import { buildFinanceOverviewSummaries as workerSummaries } from '../supabase/functions/event-finance-summary/summary.mjs';
 
 const registration = id => ({ id, event_id: 479, full_name: id, email: `${id}@example.com`, division: 'Open', status: 'registered', payment_status: 'paid' });
 const payment = (id, recipient = '4m') => ({ id, event_id: 479, reference: `receipt-${id}`, amount: 600,
@@ -16,6 +19,35 @@ const metric = (sheet, label) => {
     assert.ok(result, `Missing ${label}`);
     return result;
 };
+
+test('each event fee applies once to payments held by 4M across settlements, payout limits, summaries and exports', () => {
+    const registrations = [registration('paid'), registration('direct')];
+    const payments = [payment('paid'), payment('direct', 'organiser')];
+    const event = { id: 479, is_manual: true, entry_fee: 600, end_date: '2026-10-18',
+        organiser_interim_payments: [{ id: 'payout', amount: 100 }] };
+    for (const [rate, fee, due] of [[500, 30, 470], [325, 19.5, 480.5], [0, 0, 500], [10000, 600, -100]]) {
+        const snapshot = { ...event, organiser_fee_bps: rate };
+        const admin = adminSettlement({ event: snapshot, registrations, payments });
+        const embedded = calculateEventSettlement({ event: { ...event, event_organiser_fees: { rate_bps: rate } }, registrations, payments });
+        const summary = workerSummaries({ events: [snapshot], registrations, payments })[0].settlement;
+        for (const result of [admin, embedded, summary]) {
+            assert.deepEqual([result.commissionBps, result.commission, result.dueToOrg], [rate, fee, due]);
+        }
+        assert.equal(eventPayoutRequestLimit(event, admin, Date.parse('2026-10-22')).maxRequestable, Math.max(0, due));
+        for (const build of [adminWorkbook, buildEventFinanceWorkbook]) {
+            for (const reportType of ['full', 'organiser']) {
+                const sheet = build({ reportType, registrations: admin.allocations.map(registrationFinanceAmounts),
+                    commissionBps: admin.commissionBps, interimPaid: admin.interimPaid }).getWorksheet('Summary');
+                const cell = metric(sheet, '4M fee');
+                assert.equal(sheet.getRow(cell.row).getCell(2).value, rate / 10000);
+                assert.equal(cell.value.result ?? 0, fee ? -fee : 0);
+                assert.equal(metric(sheet, 'Amount due to organiser').result, due);
+            }
+        }
+    }
+    assert.equal(organiserPayout({ collected4M: 0.1 }, 500).commission, 0.01);
+    for (const rate of [-1, 10001, 300.5, NaN]) assert.throws(() => organiserPayout({ collected4M: 600 }, rate));
+});
 
 test('200 current entries reconcile to the supplied R111,720 across payouts, overview and both Excel reports', async () => {
     const registrations = Array.from({ length: 200 }, (_, i) => registration(String(i)));

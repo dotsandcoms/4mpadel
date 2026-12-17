@@ -2,6 +2,8 @@ export const CRUD = ['delete', 'insert', 'select', 'update'];
 // Reviewed against browser/native callers, server workers and RLS intent.
 // A new public table needs a deliberate contract here and grants beside CREATE.
 export const contracts = new Map();
+// Only authorised finance readers can see overrides. Changes go through the Super Admin RPC.
+contracts.set('public.event_organiser_fees', { anon: [], authenticated: ['select'], service_role: [] });
 // Help threads are RPC-only for players, organisers and platform staff.
 for (const table of ['help_requests', 'help_replies', 'help_request_reads', 'help_support_alerts', 'authenticator_recovery_audit']) contracts.set(`public.${table}`, { anon: [], authenticated: [], service_role: [] });
 function group(tables, anon = [], authenticated = []) {
