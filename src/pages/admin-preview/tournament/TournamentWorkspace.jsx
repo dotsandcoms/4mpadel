@@ -17,11 +17,11 @@ import TournamentScoringStaff from './TournamentScoringStaff.jsx';
 import TournamentRankingQueue from './TournamentRankingQueue.jsx';
 import TournamentRankingSetup from './TournamentRankingSetup.jsx';
 import { canScoreNativeDraw } from '../nativeDrawOperations.js';
+import { isRankingDrawFormat } from '../nativeDrawRanking.js';
 import './TournamentWorkspace.css';
 
 const PHASES = ['Setup', 'Prepare', 'Schedule', 'Live', 'Results', 'Complete'];
 const rankedEventTiers = new Set(['bronze', 'silver', 'gold', 'super gold', 'major']);
-const pointsDrawFormats = new Set(['knockout', 'group_knockout']);
 let contextGeneration = 0;
 const missingClient = { list: async () => { throw new Error('Tournament connection is unavailable.'); }, load: async () => { throw new Error('Tournament connection is unavailable.'); } };
 
@@ -407,7 +407,7 @@ function RankingSetupNotice({ event, rows, onEdit, disabled }) {
 
     const incomplete = rows.flatMap(({ division, main, confirmation, format }) => {
         const drawFormat = main?.format ?? (format ? confirmation?.configuration?.format : undefined);
-        if (division.cancelled_at || (drawFormat && !pointsDrawFormats.has(drawFormat))
+        if (division.cancelled_at || (drawFormat && !isRankingDrawFormat(drawFormat))
             || !Object.hasOwn(division, 'ranking_tier_id') || !Object.hasOwn(division, 'ranking_category')) return [];
 
         const missing = [

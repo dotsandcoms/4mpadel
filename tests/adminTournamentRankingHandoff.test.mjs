@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readEventRankingHandoff, readRankingHandoffPage } from '../src/pages/admin-preview/tournament/rankingHandoff.js';
+import { canReviewNativeRanking } from '../src/pages/admin-preview/nativeDrawRanking.js';
 
 const row = {
     eventId: '41', eventName: 'Fictional tournament',
@@ -15,6 +16,19 @@ const snapshot = {
 };
 const cursor = { finishedAt: row.finishedAt, divisionId: row.divisionId };
 const responses = (data, check = () => {}) => ({ rpc(name, args) { check(name, args); return Promise.resolve(data); } });
+
+test('completed round robins can be reviewed in the queue and the exact event', async () => {
+    const draw = { ...snapshot.draws[0], format: 'group_only', status: 'completed' };
+    const rows = [{ ...row, format: draw.format }];
+    assert.equal(canReviewNativeRanking(draw), true);
+    for (const invalid of [{ draw_kind: 'silver' }, { status: 'published' }, { format: 'americano' }]) {
+        assert.equal(canReviewNativeRanking({ ...draw, ...invalid }), false);
+    }
+    const page = { rows: [row, { ...rows[0], divisionId: '20000000-0000-4000-8000-000000000006' }], nextCursor: null };
+    assert.deepEqual(await readRankingHandoffPage(responses({ data: page })), page);
+    assert.deepEqual(await readEventRankingHandoff(responses({ data: { eventId: row.eventId, rows } }),
+        { p_event: 41 }, { ...snapshot, draws: [draw] }), rows);
+});
 
 test('organiser status must match the verified exact finish, division and current main draw', async () => {
     const scope = { p_event: 41, p_organisation: '20000000-0000-4000-8000-000000000003' };

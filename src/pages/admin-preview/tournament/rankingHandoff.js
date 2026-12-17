@@ -1,3 +1,5 @@
+import { isRankingDrawFormat } from '../nativeDrawRanking.js';
+
 export const rankingHandoffStates = {
     awaiting_review: { label: 'Awaiting ranking review', tone: '' },
     needs_review: { label: 'Needs attention', tone: 'warn' },
@@ -20,7 +22,7 @@ function verifiedRows(value) {
     for (const row of value) {
         if (!hasCursor(row) || divisionIds.has(row.divisionId) || !exactEventId(row.eventId) || !uuid(row.drawId)
             || !hasName(row.eventName) || !hasName(row.divisionName)
-            || !['knockout', 'group_knockout'].includes(row.format) || !Object.hasOwn(rankingHandoffStates, row.state)) return false;
+            || !isRankingDrawFormat(row.format) || !Object.hasOwn(rankingHandoffStates, row.state)) return false;
         divisionIds.add(row.divisionId);
     }
     return true;

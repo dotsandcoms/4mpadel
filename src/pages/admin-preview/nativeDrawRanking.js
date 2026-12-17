@@ -1,4 +1,5 @@
-export const canReviewNativeRanking = draw => draw?.draw_kind === 'main' && draw.status === 'completed' && ['knockout', 'group_knockout'].includes(draw.format);
+export const isRankingDrawFormat = format => ['knockout', 'group_knockout', 'group_only'].includes(format);
+export const canReviewNativeRanking = draw => draw?.draw_kind === 'main' && draw.status === 'completed' && isRankingDrawFormat(draw.format);
 
 const reviewToken = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const hasText = value => typeof value === 'string' && Boolean(value.trim());

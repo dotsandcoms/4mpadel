@@ -118,7 +118,7 @@ test('lists public 4M ranking setup issues in date and division order', async ()
     });
     const result = await load(client);
     assert.deepEqual(result.map(row => [row.event.id, row.issues.map(issue => issue.divisionId)]), [
-        [1, ['1-1', '1-2', '1-3', '1-4', '1-8']], [2, [null]], [3, ['3-2']], [6, ['6-1']], [8, [null]],
+        [1, ['1-1', '1-2', '1-3', '1-4', '1-5', '1-8', '1-9']], [2, [null]], [3, ['3-2']], [6, ['6-1']], [8, [null]],
     ]);
     assert.deepEqual(result[0].event, {
         id: 1, event_name: 'Competition 1', venue: 'Test courts', start_date: '2026-12-10',
