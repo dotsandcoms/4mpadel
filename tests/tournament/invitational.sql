@@ -10,6 +10,8 @@ do $$ begin
   assert (select count(*)=6 from invitational_installed i join pg_proc p on p.oid=i.oid
           where p.ctid=i.row_version and p.prosrc=i.prosrc), 'Re-running changed an installed function';
 end $$;
+-- Install the extension and verify that previously saved presets still work.
+\ir round-match-formats.sql
 savepoint invitational;
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id)
 values (941101,'Invitational fixture',current_date,current_date,'Local','test-invitational',true,test_fixture.draw_object(101));

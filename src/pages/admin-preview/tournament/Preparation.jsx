@@ -16,7 +16,8 @@ import AdminPlayerProfileModal from './PlayerProfile';
 import RegistrationLicenseBadge from './RegistrationLicenseBadge';
 import { formatRegistrationLicenseLabel } from './utils/registrationLicense';
 import { firstRoundDrawSlots } from '../../../utils/drawPreviewEditing.js';
-import { INVITATIONAL, invitationalRounds, selectMatchFormat } from '../../../utils/matchFormat.js';
+import { changeCompetitionFormat, matchFormatLabel } from '../../../utils/matchFormat.js';
+import { MatchFormatField, RoundFormatFields } from '../../../components/admin/MatchFormatFields.jsx';
 import { nextPowerOfTwo } from '../../../utils/nativeDrawGenerator.admin.js';
 import { qualificationRuleLabels, qualificationRules, qualificationSize } from '../../../utils/drawQualification.admin.js';
 import { placementRangeOptions, backDrawExplanation } from '../../../utils/drawBackplates.admin.js';
@@ -70,26 +71,18 @@ export default function Preparation({ data, workspace, selectedDivision, client,
                 const saved = data.confirmations.find(c => c.division_id === d.id)?.configuration;
                 const existing = data.draws.find(draw => draw.division_id === d.id && draw.draw_kind === 'main');
                 const rules = saved || existing?.scoring_rules;
-                const matchFormat = rules?.match_format === INVITATIONAL ? 'Invitational'
-                    : Number(rules?.sets_to_win) === 1 ? 'One set' : 'Best of 3 sets';
+                const format = saved?.format || existing?.format;
+                const matchFormat = rules && matchFormatLabel({ ...rules, format });
                 return <article className={'tm-division-card ' + (editingDivision && divisionId === d.id ? 'selected' : '')} style={{ '--division-color': colours.get(d.id)?.color }} key={d.id}>
                     <Users size={21} /><div className="tm-division-name"><h3>{d.name}</h3><small>{data.registrations.filter(r => r.division_id === d.id && r.status !== 'withdrawn').length} entries</small>{data.capabilities.includes('settings') && <DivisionColourPicker key={d.id + colours.get(d.id)?.color} name={d.name} color={colours.get(d.id)?.color} busy={busy} onSave={color => act(async () => {
                         if ([...colours.values()].some(other => other.id !== d.id && other.color.toLowerCase() === color.toLowerCase())) throw new Error('Another division already uses that colour. Choose a different shade.');
                         await client.saveSettings(data, { ...data.settings, divisionColors: { ...data.settings.divisionColors, [d.id]: color } }, []);
                     }, 'Division colour saved')} />}</div>
-                    <div><small>Format</small><p>{FORMATS[saved?.format || existing?.format] || 'To be configured'}</p></div><div><small>Match format</small><p>{rules ? matchFormat : 'To be configured'}</p></div>
+                    <div><small>Format</small><p>{FORMATS[format] || 'To be configured'}</p></div><div><small>Match format</small><p>{format?.includes('americano') ? 'Rally points' : matchFormat || 'To be configured'}</p></div>
                     <button className="tm-button quiet" aria-expanded={editingDivision && divisionId === d.id} onClick={() => { if (selectedDivision === d.id) setEditingDivision(open => !open); else selectDivision(d.id); }}>{editingDivision && divisionId === d.id ? 'Close' : 'Edit'}<ChevronRight size={13} /></button>
                 </article>;
             })}</div>{editingDivision && panel}<div className="tm-notice info">{data.hostDrawPreparation ? 'Confirm the format and seeds for each division.' : 'Each division has its own format and seeds. The schedule combines all divisions once their draws are published.'}</div>
         </> : workspace === 'draws' ? <div className="tm-draw-layout"><aside className="tm-division-rail" aria-label="Select draw division"><p className="eyebrow">Select division</p>{data.divisions.map(d => <button key={d.id} className={'tm-division-choice ' + (divisionId === d.id ? 'selected' : '')} style={{ '--division-color': colours.get(d.id)?.color }} aria-pressed={divisionId === d.id} onClick={() => selectDivision(d.id)}><strong>{d.name}</strong><small>{data.registrations.filter(r => r.division_id === d.id && r.status !== 'withdrawn').length} entries</small></button>)}</aside>{panel}</div> : panel}
-    </div>;
-}
-
-function InvitationalRules() {
-    return <div className="tm-field-row tm-notice info" aria-live="polite">
-        <div><strong>Group stage</strong><p>{invitationalRounds.group.label}</p></div>
-        <div><strong>Quarterfinals</strong><p>{invitationalRounds.quarterfinal.label}</p></div>
-        <div><strong>Semifinals and final</strong><p>{invitationalRounds.fullSet.label}</p></div>
     </div>;
 }
 
@@ -110,7 +103,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     const [review, setReview] = useState(confirmation?.review || { excluded: [], exceptions: {}, seeds: [] });
     const savedSource = confirmation?.configuration?.ranking_source || draw?.scoring_rules?.ranking_source || division.seeding_ranking_source || 'active';
     const [config, setConfig] = useState({ format: 'knockout', groups: 1, group_seeding: 'snake', advancers: 2, points: 24, sets_to_win: 2, courts: 1, plate_mode: 'none', playoff_mode: 'none', ...(draw ? { ...draw.scoring_rules, format: draw.scoring_rules?.americano?.variant === 'team' ? 'team_americano' : draw.format, groups: draw.group_count || 1, advancers: draw.advancers_per_group || 2 } : {}), ...confirmation?.configuration,
-        // A newer confirmation may have removed the saved draft's preset.
+        // A new confirmation may have switched a custom draft back to standard scoring.
         match_format: (confirmation?.configuration ?? draw?.scoring_rules)?.match_format, ranking_source: savedSource });
     const [editing, setEditing] = useState(null);
     const [profile, setProfile] = useState(null);
@@ -161,13 +154,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     };
     const setField = (key, value) => {
         if (key === 'ranking_source' || key === 'format' && (category || review.native_seeding)) clearEdition();
-        setConfig(current => {
-            const next = { ...current, [key]: value };
-            if (key === 'format' && value !== 'group_knockout' && current.match_format === INVITATIONAL) {
-                return selectMatchFormat(next, 1);
-            }
-            return next;
-        });
+        setConfig(current => key === 'format' ? changeCompetitionFormat(current, value) : { ...current, [key]: value });
     };
     const loadEdition = async () => {
         if (editionRequest.current || !playersConfirmed || !nativeControlsAvailable || locked) return;
@@ -300,19 +287,11 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
         {workspace === 'divisions' && <>
             <section className="tm-panel tm-stack"><h3>Format & match rules</h3><div className="tm-field-row">
                 <label className="tm-field">Competition format<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.format} onChange={e => setField('format', e.target.value)}>{Object.entries(FORMATS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</SearchableDropdown></label>
-                <label className="tm-field">Match format
-                    <SearchableDropdown className="tm-input" disabled={locked || busy}
-                        value={config.match_format || config.sets_to_win}
-                        onChange={event => setConfig(selectMatchFormat(config, event.target.value))}>
-                        <option value={2}>Best of 3 sets</option>
-                        <option value={1}>One set</option>
-                        {config.format === 'group_knockout' && <option value={INVITATIONAL}>Invitational · by round</option>}
-                    </SearchableDropdown>
-                </label>
+                <MatchFormatField config={config} onChange={setConfig} disabled={locked || busy} />
                 {config.format.startsWith('group') && <><label className="tm-field">Groups<input type="number" min={1} className="tm-input" value={config.groups} disabled={locked || busy} onChange={e => setField('groups', Number(e.target.value))} /></label><label className="tm-field">Group seeding<SearchableDropdown className="tm-input" disabled={locked || busy} value={config.group_seeding} onChange={e => setField('group_seeding', e.target.value)}><option value="snake">Seeded snake</option><option value="random_pots">Random within seed pots</option></SearchableDropdown></label></>}
                 {rotationFormat && <>{config.format === 'americano' && <label className="tm-field">Rounds<input type="number" min={1} max={63} className="tm-input" placeholder="Full rotation" value={config.rounds ?? ''} disabled={locked || busy} onChange={e => setField('rounds', e.target.value === '' ? null : Number(e.target.value))} /></label>}<label className="tm-field">Combined rally points<input className="tm-input" type="number" min={1} value={config.points} disabled={locked || busy} onChange={e => setField('points', Number(e.target.value))} /></label><label className="tm-field">Rotation courts<input className="tm-input" type="number" min={1} value={config.courts || 1} disabled={locked || busy} onChange={e => setField('courts', Number(e.target.value))} /></label></>}
             </div>
-            {config.match_format === INVITATIONAL && <InvitationalRules />}
+            <RoundFormatFields config={config} bracketSize={eliminationSize} onChange={setConfig} disabled={locked || busy} />
             {config.format === 'group_knockout' && <GroupQualificationFields
                 mode={groupMode} places={places} extras={extras} result={groupSize} groupSizes={groupSizes}
                 rules={qualificationRules(qualification?.rules)} disabled={locked || busy}
@@ -416,7 +395,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
             ].map(([label, value, status], index) => <div className="tm-draw-setting" key={label}><span aria-hidden="true">{index + 1}</span><div><small>{label}</small><h3>{value}</h3><small className={status === 'Confirmed' ? 'tm-confirmed' : ''}>{status}</small></div></div>)}</section>
             <UnstartedDrawReopening {...{ data, draw, client, act, busy }} onReopened={onDrawReopened} />
             <section className="tm-panel tm-stack"><div className="tm-between"><div><h3>{FORMATS[config.format] || FORMATS[draw?.format]}</h3><p className="muted">{draw ? 'Saved draw: ' + draw.status : 'Generate a preview when preparation is confirmed.'}</p></div><div className="tm-actions">{!locked && <button className="tm-button primary" disabled={busy || !ready} onClick={generate}>{draw ? 'Regenerate draw preview' : 'Generate draw preview'}</button>}{preview && <button className="tm-button" disabled={busy} onClick={() => act(() => client.saveDraw(data, division.id, preview), 'Private draw saved')}>Save draft</button>}</div></div>
-                {config.match_format === INVITATIONAL && <InvitationalRules />}
+                <RoundFormatFields config={config} bracketSize={eliminationSize} />
                 {!ready && !locked && <div className="tm-notice tm-stack"><p>{!playersConfirmed ? 'Start by confirming who will play in this division.' : !formatConfirmed ? 'Confirm the competition format and match rules.' : 'Confirm the seed order to generate the draw.'}</p>
                     <div className="tm-actions">{!playersConfirmed && canReviewPlayers && <button className="tm-button quiet" onClick={() => go('players', division.id)}>Review player list <ArrowRight size={12} /></button>}{(!formatConfirmed || (!rotationFormat && !seedsConfirmed)) && data.capabilities.includes('seeds') && <button className={playersConfirmed ? 'tm-button primary' : 'tm-button quiet'} onClick={() => go('divisions', division.id)}>Review format and seeds <ArrowRight size={12} /></button>}</div></div>}
                 {replacesPlannedMatches && <p className="tm-notice">This preview replaces scheduled fixtures. Rebuild the private court plan after saving the draw.</p>}
