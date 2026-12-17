@@ -78,7 +78,7 @@ begin
   for target in select * from (values
     ('tm_rankings_handoff_candidates(bigint,timestamptz,uuid,integer)','e7aec38265a0ed9fb5268b8340c2d61a'),
     ('admin_native_ranking_award_snapshot(bigint,uuid,uuid,jsonb)','894a30d368116c4a1216567e6a61b277'),
-    ('plan_admin_native_ranking_awards(uuid,jsonb)','5c7f7d7d8c6eb5e7899477de87a74006'),
+    ('plan_admin_native_ranking_awards(uuid,jsonb)','6d3d1024ecc835126af656d2a2141754'),
     ('native_sapa_awards_event(bigint,uuid,date)','0a6990ee0e4d5684ca0f382404393ca8'),
     ('native_sapa_award_division(text,date,uuid)','dc382d0a5c851b4323af941106b07caf')
   ) as f(signature,hash) loop

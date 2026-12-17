@@ -28,21 +28,27 @@ begin
   assert not has_function_privilege('authenticated','private.native_award_placements(uuid,integer)','execute');
   assert not has_function_privilege('authenticated','public.tournament_result_email_jobs(text,jsonb)','execute');
   assert not has_table_privilege('service_role','private.tournament_result_emails','select');
-  for category in 2..3 loop
-    event:=960100+category;
+  -- Cover the prior Advanced schedule, revised Bronze 3, and a revised-date
+  -- tournament with explicit per-place points agreed before the cutoff.
+  for scenario in 1..3 loop
+    event:=960100+scenario;
+    update public.ranking_tiers set revised_from=current_date+case when scenario=1 then 1 else 0 end where code='bronze';
     division:=gen_random_uuid();
     draw:=gen_random_uuid();
     pool:=gen_random_uuid();
     teams:=array[gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid()];
-    expected:=case category when 2 then array[120,72,43,43] else array[48,29,17,17] end;
+    expected:=case scenario when 1 then array[120,72,43,43] when 2 then array[11,6,5,4] else array[48,29,17,17] end;
     perform test_fixture.claims(6,6);
     insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,sapa_status)
-      values(event,'Test Bronze',current_date,current_date,'Test club','bronze-'||category,true,org,'Bronze');
+      values(event,'Test Bronze',current_date,current_date,'Test club','bronze-'||scenario,true,org,'Bronze');
     insert into public.tournament_divisions(id,event_id,name,format,gender,ranking_tier_id,ranking_category)
-      select division,event,'Men''s Advanced','doubles','Men',id,category from public.ranking_tiers where code='bronze';
+      select division,event,'Men''s Advanced','doubles','Men',id,case when scenario=1 then 2 else 3 end
+        from public.ranking_tiers where code='bronze';
     insert into public.draws(id,event_id,division_id,format,status,group_count,scoring_rules)
       values(draw,event,division,'group_only','published',1,
-        case when category=3 then '{"match_format":{"group":"timed_games_30"}}'::jsonb else '{}'::jsonb end);
+        case when scenario>1 then '{"match_format":{"group":"timed_games_30"}}'::jsonb else '{}'::jsonb end
+        ||case when scenario=3 then '{"ranking_points":{"placements":{"1st":48,"2nd":29,"3rd":17,"4th":17},"basis":"Bronze 3"}}'::jsonb
+          else '{}'::jsonb end);
     insert into public.draw_groups(id,draw_id,name) values(pool,draw,'A');
     insert into public.event_registrations(event_id,division_id,division,full_name,email,partner_name,partner_email,status,payment_status)
       select event,division,'Men''s Advanced','A'||i,'fixture-'||(959999+2*i)||'@example.invalid',
