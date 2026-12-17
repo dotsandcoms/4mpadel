@@ -27,9 +27,9 @@ test('quick event cards display saved SAPA points without using unranked default
   }
 });
 
-test('Calendar and Home cards show SAPA points and independent Pro Tour badges', () => {
+function cardModules() {
   const jsx = (type, props) => ({ type, props });
-  const modules = {
+  return {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { StyleSheet: { create: styles => styles }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@/theme/tokens': { lightBrand: {} },
@@ -48,6 +48,45 @@ test('Calendar and Home cards show SAPA points and independent Pro Tour badges',
       resolveScheduleEntryCta: () => ({ action: 'manage' }),
     },
   };
+}
+
+test('Calendar cards show the full poster before the cover and tier artwork', () => {
+  const modules = cardModules();
+  let state, artwork;
+  modules.react = { useState(initial) {
+    if (state === undefined) state = initial;
+    return [state, next => { state = typeof next === 'function' ? next(state) : next; }];
+  } };
+  modules['@/lib/home'].featuredBackgroundSource = () => 'tier';
+  const { EventArtwork } = load('src/components/event-artwork.tsx', modules);
+  modules['@/components/event-artwork'] = { EventArtwork };
+  const { jsx } = modules['react/jsx-runtime'];
+  modules['react/jsx-runtime'].jsx = (type, props) => {
+    if (type === EventArtwork) artwork = props;
+    return jsx(type, props);
+  };
+  const { CalendarEventCard } = load('src/components/events/calendar-event-card.tsx', modules);
+  function render(media) {
+    CalendarEventCard({ event: { ...base, ...media }, saved: false });
+    return EventArtwork(artwork).props.children.props;
+  }
+  const both = { custom_image_url: 'cover.jpg', poster_image_url: 'poster.jpg' };
+  assert.equal(render({ ...both, image: 'legacy.jpg' }).source.uri, 'poster.jpg');
+  assert.equal(render({ ...both, poster_image_url: '  ' }).source.uri, 'cover.jpg');
+  const poster = render(both);
+  assert.equal(poster.source.uri, 'poster.jpg');
+  assert.equal(poster.contentFit, 'contain');
+  poster.onError();
+  const cover = render(both);
+  assert.equal(cover.source.uri, 'cover.jpg');
+  assert.equal(cover.contentFit, 'cover');
+  cover.onError();
+  assert.equal(render(both).source, 'tier');
+  assert.equal(render({ ...both, poster_image_url: 'replacement.jpg' }).source.uri, 'replacement.jpg');
+});
+
+test('Calendar and Home cards show SAPA points and independent Pro Tour badges', () => {
+  const modules = cardModules();
   const { CalendarEventCard } = load('src/components/events/calendar-event-card.tsx', modules);
   const { SpotlightRail, UpcomingEntries, LocalNowRail, LocalResults } = load('src/components/home-feed.tsx', modules);
   const event = { ...base, event_name: 'The Invitational', is_quick_event: true, sapa_status: 'Bronze', points: 300 };
