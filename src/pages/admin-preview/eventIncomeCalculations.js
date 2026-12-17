@@ -109,6 +109,15 @@ export function getEventIncomePaymentDetails(reg, { registrations, payments, ref
     };
 }
 
+// Current entry shares already exclude reserves, completed refunds and unused cash.
+// Add back only completed refunds to show sales before refunds, as in the ledger.
+export function reconcileEventReceipts({ cashHistory, grossEntryFees, unallocatedCash4M }) {
+    const totalSales = Math.round((grossEntryFees + cashHistory.entryFeesRefunded) * 100) / 100;
+    const allocationAdjustment = Math.round((totalSales + cashHistory.refundReserve - cashHistory.grossEntryFees) * 100) / 100;
+    const otherAdjustment = Math.round((allocationAdjustment + unallocatedCash4M) * 100) / 100;
+    return { totalSales, allocationAdjustment, otherAdjustment };
+}
+
 export function buildEventIncomeLines({ event, registrations, payments, refunds, reportStats }) {
     const rows = [];
     const usedPaymentIds = new Set();
@@ -203,10 +212,9 @@ export function buildEventIncomeLines({ event, registrations, payments, refunds,
         });
     });
 
-    const currentEntryAdjustment = Math.round((reportStats.grossEntryFees - reportStats.cashHistory.grossEntryFees
-        + reportStats.cashHistory.entryFeesRefunded + reportStats.cashHistory.refundReserve) * 100) / 100;
+    const { allocationAdjustment } = reconcileEventReceipts(reportStats);
     for (const [id, category, amount, note] of [
-        ['current-entry-adjustment', 'Current entry allocation adjustment', currentEntryAdjustment, 'Exclude cash not allocated to current registrations.'],
+        ['current-entry-adjustment', 'Current entry allocation adjustment', allocationAdjustment, 'Exclude cash not allocated to current registrations.'],
         ['unconfirmed-recipient', 'Recipient unconfirmed held', -reportStats.unconfirmedCollected, 'Excluded from the transfer until the recipient is confirmed.'],
         ['refund-funding', 'Refund funding adjustment', reportStats.refundFundingAdjustment, 'Refund paid by a different funds holder.'],
     ]) {

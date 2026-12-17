@@ -10,7 +10,7 @@
 .ap-payment-dialog label { display:grid; gap:8px; font-size:14px; font-weight:600; }
 .ap-payment-dialog :is(select, .ap-select-trigger),.ap-payment-dialog textarea { width:100%; box-sizing:border-box; border:1px solid var(--ap-line-strong); border-radius:8px; background:transparent; color:inherit; padding:12px; font:inherit; }
 .ap-payment-dialog textarea { min-height:110px; resize:vertical; }
-:is(.ap-interim-payment-dialog,.ap-fee-dialog) input { min-width:0; width:100%; box-sizing:border-box; border:1px solid var(--ap-line-strong); border-radius:8px; background:transparent; color:inherit; padding:12px; font:inherit; }
+.ap-fee-dialog input { min-width:0; width:100%; box-sizing:border-box; border:1px solid var(--ap-line-strong); border-radius:8px; background:transparent; color:inherit; padding:12px; font:inherit; }
 .ap-fee-field { display:flex; align-items:end; flex-wrap:wrap; gap:8px 16px; }
 .ap-fee-field label { width:9rem; }
 .ap-fee-field button { min-height:44px; font-size:13px; }

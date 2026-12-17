@@ -1,4 +1,5 @@
 import { calculateEventSettlement, eventPayoutRequestLimit, loadEventCashVerification } from '../../utils/eventSettlement.admin.js';
+import { clearOverviewCache } from '../../utils/eventFinanceOverviewCache.js';
 import { fetchAllRows } from '../../utils/fetchAllRows.js';
 import { organisationBanking } from './reviewOrganisationBanking.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
@@ -66,20 +67,26 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
 export const canRemoveRecordedPayout = row => Boolean(row?.id)
   && !row.request_id && !String(row.note || '').startsWith('Manual payout request ');
 
-export async function saveUnlinkedEventInterimPayout({ client, session, scopeId, event, action, isCurrent, onAttempt }) {
+export function canRecordEventPayout(event) {
+  return event.is_manual === true && Number.isSafeInteger(Number(event.id)) && Number(event.id) > 0
+    && typeof event.event_name === 'string'
+    && (event.organisation_id === null || Boolean(event.organisation_id))
+    && (event.organiser_interim_payments === null || Array.isArray(event.organiser_interim_payments));
+}
+
+export async function saveEventInterimPayout({ client, session, scopeId, event, action, isCurrent, onAttempt }) {
   const eventId = Number(event.id);
-  if (event.is_manual !== true || event.organisation_id !== null || !Number.isSafeInteger(eventId) || eventId < 1
-    || typeof event.event_name !== 'string' || !['record_interim', 'remove_interim'].includes(action.kind)) {
-    throw new Error('Choose a manual event without an organisation link.');
+  if (!canRecordEventPayout(event) || !['record_interim', 'remove_interim'].includes(action.kind)) {
+    throw new Error('Choose a manual event with a verified payout history.');
   }
   const authority = { client, scopeId, expectedUserId: session?.user?.id, isCurrent };
   const verifyActor = () => verifyCalendarPlatformActor(authority);
   await verifyActor();
   const { event: current } = await verifyEventOperationAccess({ ...authority, eventId });
-  if (!isCurrent() || current.is_manual !== true || current.organisation_id !== null) {
+  if (!isCurrent() || current.is_manual !== true || current.organisation_id !== event.organisation_id) {
     throw new Error('This event changed. Reopen the statement before saving.');
   }
-  return updateRecordedPayout({ client, session, organisationId: null,
+  return updateRecordedPayout({ client, session, organisationId: event.organisation_id,
     action: { ...action, input: { ...action.input, eventId } }, review: { event, verifyActor, onAttempt } });
 }
 
@@ -96,9 +103,11 @@ async function updateRecordedPayout({ client, session, organisationId, action, s
   }
 
   const { eventId } = action.input;
-  const scope = query => review
-    ? query.is('organisation_id', null).eq('is_manual', true).eq('event_name', review.event.event_name).eq('id', eventId)
-    : query.eq('organisation_id', organisationId).eq('id', eventId);
+  const scope = query => {
+    const scoped = organisationId === null ? query.is('organisation_id', null) : query.eq('organisation_id', organisationId);
+    const selected = scoped.eq('id', eventId);
+    return review ? selected.eq('is_manual', true).eq('event_name', review.event.event_name) : selected;
+  };
   const { data: event, error } = await scope(client.from('calendar').select('organiser_interim_payments')).maybeSingle();
   signal?.throwIfAborted();
   if (error || !event) throw new Error('The selected event payout history is unavailable.');
@@ -141,6 +150,7 @@ async function updateRecordedPayout({ client, session, organisationId, action, s
       : !savedRow;
     if (Number(saved.data.id) !== eventId || !Array.isArray(history) || !matches) throw new Error('The payout change could not be confirmed.');
   }
+  clearOverviewCache();
   if (!signal?.aborted) {
     try {
       await client.rpc('log_event_activity', {
