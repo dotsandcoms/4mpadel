@@ -34,7 +34,7 @@ grant select,insert,update,delete on public.push_outbox to service_role;
 -- Include unscoped legacy admins from the start, so cached SQL plans use the
 -- same legacy permission model throughout every tenant-isolation assertion.
 create function public.can_manage_event(bigint) returns boolean language sql stable as $$
-  select (auth.email()='staff@test.test' and $1=100) or auth.email() in ('org-a@test.test','org-b@test.test','broad-tab@test.test','assigned@test.test','co-admin@test.test')
+  select (auth.email()='staff@test.test' and $1=100) or auth.email() in ('org-a@test.test','org-b@test.test','broad-tab@test.test','assigned@test.test','co-admin@test.test','event-host@test.test')
 $$;
 create table public.admin_sidebar_permissions(email text,allowed_tabs text[],role text,module_permissions jsonb default '{}');
 insert into public.admin_sidebar_permissions(email,allowed_tabs,role) values('staff@test.test','{}','super_admin');
@@ -93,8 +93,10 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../../supabase/migrations/20261204120000_event_messaging_without_authenticator.sql
 \ir ../../supabase/migrations/20261204133000_player_messaging_and_event_preview_scope.sql
 \ir ../../supabase/migrations/20261204144500_messaging_and_help_without_authenticator.sql
+\ir ../../supabase/migrations/20261208061444_profileless_event_staff_messaging.sql
 \ir ../../supabase/migrations/20261217080850_event_communication_counts.sql
 \ir ../../supabase/migrations/20261217085043_registered_event_player_messages.sql
+\ir ../../supabase/migrations/20261217091705_event_staff_private_player_messages.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -218,6 +220,7 @@ select pg_temp.expect(jsonb_typeof(public.messaging_api('reports',jsonb_build_ob
 select public.messaging_api('send',jsonb_build_object('conversationId',:'announcements','body','Check-in at 08:00','clientId',gen_random_uuid())) as announcement \gset
 select pg_temp.expect(:'announcement'::jsonb->'sender'->>'role'='admin','platform admin posting role is server assigned');
 \ir ../../tests/event-communication-counts.sql
+\ir ../../tests/event-staff-inbox.sql
 reset role;
 update public.admin_sidebar_permissions set role='admin' where email='staff@test.test';
 select pg_temp.expect((select sender_role='admin' from messaging.messages where id=(:'announcement'::jsonb->>'id')::uuid),'sent role remains after permission changes');

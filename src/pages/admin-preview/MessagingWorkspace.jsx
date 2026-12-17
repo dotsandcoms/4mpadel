@@ -67,15 +67,16 @@ function EventPlayerSearch({ eventId, rpc, player, onSelect }) {
 
 function Audience({ view, canSend }) {
   const { audience, targetDivisions: selected, onTargetDivisions: onChange, audienceLoading: loading, busy,
-    playerAccess, individual, player, onTargetPlayer, rpc } = view;
+    playerAccess, playerNotice, individual, player, onTargetPlayer, rpc } = view;
   const segmented = Array.isArray(selected);
   return <fieldset className="ap-comms-fields" disabled={busy}>
     <legend>Send to</legend>
     <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={!segmented && !individual} onChange={() => onChange(null)} /><span>All registered players</span></label>
     <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={segmented} onChange={() => onChange([])} /><span>Selected divisions</span></label>
-    {playerAccess && <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={individual}
-      disabled={!canSend} onChange={() => onTargetPlayer(null)} /><span>Individual player</span></label>}
-    {individual && playerAccess && canSend && <EventPlayerSearch key={view.selected.id} eventId={view.selected.id}
+    <label className="ap-comms-check"><input type="radio" name="event-message-audience" checked={individual}
+      disabled={!playerAccess || !canSend || Boolean(playerNotice)} onChange={() => onTargetPlayer(null)} /><span>Individual player</span></label>
+    {view.analytics && playerNotice && <p className="ap-comms-subtext">{playerNotice}</p>}
+    {individual && playerAccess && !playerNotice && canSend && <EventPlayerSearch key={view.selected.id} eventId={view.selected.id}
       rpc={rpc} player={player} onSelect={onTargetPlayer} />}
     {segmented && <div className="ap-comms-fields">
       {audience?.divisions?.map(division => <label key={division.id} className="ap-comms-check"><input type="checkbox" checked={selected.includes(division.id)}
@@ -133,7 +134,7 @@ function EventComposer({ view, conversation, announcement }) {
   const recipientCount = chosen === null ? audience?.allCount : audience?.selectedCount;
   const limit = 4000;
   const valid = !busy && body.trim() && body.length <= limit && conversation?.canSend
-    && (!announcement || (individual ? playerAccess && player : !audienceLoading && audience && targetDivisions?.length !== 0));
+    && (!announcement || (individual ? playerAccess && !view.playerNotice && player : !audienceLoading && audience && targetDivisions?.length !== 0));
   useEffect(() => { if (reply) composer.current?.focus(); }, [reply]);
   return <section className="ap-section ap-comms-panel" aria-label="Compose event message">
     <h3>{individual ? 'Private message' : announcement ? 'New announcement' : reply ? 'Reply to a message' : 'Join the discussion'}</h3>

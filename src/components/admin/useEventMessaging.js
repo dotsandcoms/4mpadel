@@ -22,7 +22,14 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
     const directoryEpoch = useRef(0), audienceEpoch = useRef(0), authEpoch = useRef(0);
     const [targetDivisions, setTargetDivisions] = useState(null), [audience, setAudience] = useState(null), [audienceLoading, setAudienceLoading] = useState(false);
     const [individual, setIndividual] = useState(false), [player, setPlayer] = useState(null);
-    const playerAccess = Boolean(status?.groupsEnabled && !status.eventStaffOnly && !status.needsBirthDate && status.interactive !== false);
+    // Staff without a player profile have no personal inbox. Use the permission
+    // returned for the current event, independently of personal chat access.
+    const playerAccess = String(analytics?.event?.id) === eventId && (analytics.privateMessaging ??
+        Boolean(status?.groupsEnabled && !status.eventStaffOnly && !status.needsBirthDate && status.interactive !== false));
+    const playerNotice = analytics?.event?.postingOpen === false ? 'Private messaging is closed for this event.'
+        : playerAccess ? '' : status?.needsBirthDate ? 'Add your date of birth to your player profile to use private messaging.'
+        : !status?.rulesAccepted ? 'Accept the messaging rules above to message a player.'
+        : 'Private messaging is unavailable for this event.';
     const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
     const eventReady = Boolean(status?.enabled);
     const canUsePlayerMessages = Boolean(!eventOnly && status?.enabled && status.groupsEnabled && !status.eventStaffOnly);
@@ -151,7 +158,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
     const publish = async () => {
         if (!conversation?.canSend || sending.current || !body.trim()) return;
         if (individual) {
-            if (!playerAccess || !player || kind !== 'event_announcements' || body.length > 4000
+            if (!playerAccess || playerNotice || !player || kind !== 'event_announcements' || body.length > 4000
                 || !Number.isSafeInteger(Number(player.id)) || Number(player.id) < 1 || String(analytics?.event?.id) !== eventId) return;
         } else if (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0)) return;
         const payload = individual
@@ -198,9 +205,9 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
             setChosenEvent(event);
             setEventId(id);
         },
-        individual, player, playerAccess, rpc, owner: owner.current,
+        individual, player, playerAccess, playerNotice, rpc, owner: owner.current,
         onTargetPlayer: value => {
-            if (busy || !playerAccess) return;
+            if (busy || !playerAccess || playerNotice) return;
             if (!individual) setBody('');
             setIndividual(true); setPlayer(value); setTargetDivisions(null);
             setReview(false); setError(''); setFeedback(''); retry.current = null;
