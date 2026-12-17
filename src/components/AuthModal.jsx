@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { X, Mail, Lock, User, Phone, CheckCircle, AlertCircle, Eye, EyeOff, Info, Camera, Upload, ChevronRight, Building, GraduationCap, Landmark, ChevronLeft } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { useNavigate, useLocation } from 'react-router-dom';
+import { isAdminPath } from '../utils/routeAccess';
 import { useClubs } from '../hooks/useClubs';
 import SearchableSelect from './SearchableSelect';
 import { Trophy } from 'lucide-react';
@@ -154,7 +155,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
                 onClose();
 
                 // Determine redirect path based on where the user logged in from
-                const isAdminContext = location.pathname.startsWith('/admin') || location.pathname.startsWith('/reports');
+                const isAdminContext = isAdminPath(location.pathname);
                 if (isAdminContext) {
                     navigate('/admin');
                 } else if (location.pathname === '/' || location.pathname === '/login') {

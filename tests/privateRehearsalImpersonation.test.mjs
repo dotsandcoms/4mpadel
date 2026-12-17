@@ -77,7 +77,7 @@ for (const mode of ['impersonated', 'direct', 'outsider', 'rehearsal-only', 'org
         const hasLiveAssignment = !['rehearsal-only', 'org-only'].includes(mode);
         const canRehearse = !['outsider', 'unavailable'].includes(mode);
         const route = enterThroughOrg ? 'tab=organisations&view=host' : 'tab=event-mgmt';
-        await page.goto(`http://127.0.0.1:${server.address().port}/admin?${route}&mode=${mode}`);
+        await page.goto(`http://127.0.0.1:${server.address().port}/legacy-admin?${route}&mode=${mode}`);
         if (enterThroughOrg) {
             await page.waitForFunction(() => document.body.innerText.includes('10by20 Events / owner / host'));
             const eventManager = await page.waitForFunction(() =>

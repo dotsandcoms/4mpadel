@@ -3,7 +3,8 @@
 The public site, new Admin and legacy Admin ship from the same commit. The new Admin uses its own Vite entry and CSS. Its 21 reviewed module variants use the .admin suffix so legacy Event Manager, finance and draw imports still resolve to their original implementations. The source for the Admin entry and fixed-pair tournament release is 2129c079327075452d10b51c213b6e9d192d04de, integrated onto 2117430eac2992eb9a3f595dec6b533640d6d70e.
 
 - Open [/admin](https://4mpadel.co.za/admin) for the new workspace. Super admins can open legacy Admin and RankedIn from the live banner.
-- Open [/admin-legacy](https://4mpadel.co.za/admin-legacy) for the existing dashboard. Bookmarks such as /admin?tab=event-mgmt keep their parameters and open legacy Admin. The sidebar links back to the new workspace.
+- Use [/legacy-admin](https://4mpadel.co.za/legacy-admin) only when you need the legacy dashboard. Its sidebar links back to the new workspace.
+- The former `/admin-legacy` address now redirects to `/admin`. Old tab links such as `/admin?tab=event-mgmt&event=42` open the corresponding new workspace, in this case `/admin/event?event=42`.
 - Both versions read and save the same live records. Opening the fallback does not undo edits. Do not edit a draw or registration in both versions at once. A restored web deployment also does not undo database writes.
 - RankedIn feed settings, existing public event and ranking pages, and installed phone builds remain in place.
 

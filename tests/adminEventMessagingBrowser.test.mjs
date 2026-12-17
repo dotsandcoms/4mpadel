@@ -117,6 +117,10 @@ const permissions = {
   assigned: { role: 'custom', module_permissions: { 'event-mgmt': { allowedEvents: [77] } }, tournamentAssignments: [{ id: 77 }] },
   manager: { role: 'custom', allowed_tabs: ['event-mgmt'], tournamentAssignments: [{ id: 77 }] },
   organiser: { role: 'org_owner', orgs: [{ id: 'north', name: 'North', member_role: 'owner', status: 'approved' }] },
+  clubManager: { role: 'club_admin', clubs: [
+    { id: 'east', name: 'East Club', member_role: 'admin' },
+    { id: 'west', name: 'West Club', member_role: 'admin' },
+  ] },
   scorer: { role: 'custom', allowed_tabs: [], tournamentAssignments: [{ id: 77 }] },
 };
 function Workspace({ role }) {
@@ -155,6 +159,22 @@ async function openAdmin(t) {
   const calls = action => page.evaluate(action => window.calls.filter(row => row.action === action).map(row => row.data), action);
   return { page, visit, waitForText, click, calls, errors };
 }
+
+test('a club dashboard link keeps Event Manager on the selected club and rejects stale links', async t => {
+  const { page, visit, errors } = await openAdmin(t);
+  await visit('clubManager', '/admin/clubs?club=west');
+  await page.waitForSelector('.ap-scope-trigger b');
+  assert.equal(await page.$eval('.ap-scope-trigger b', el => el.textContent), 'West Club');
+  assert.equal(await page.$('a[href="/legacy-admin"]'), null);
+  await page.click('[data-tour-page="events"]');
+  await page.waitForFunction(() => window.route === '/admin/events');
+  assert.equal(await page.$eval('.ap-scope-trigger b', el => el.textContent), 'West Club');
+
+  await visit('clubManager', '/admin/clubs?club=expired');
+  await page.waitForSelector('.ap-recovery');
+  assert.equal(await page.$('main table'), null);
+  assert.deepEqual(errors, []);
+});
 
 test('Messaging stays on the authorised event in tournament and organiser workspaces', async t => {
   const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);

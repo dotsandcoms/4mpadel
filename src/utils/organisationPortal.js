@@ -1,3 +1,5 @@
+import { legacyAdminTab } from './adminRoutes.js';
+
 export { eventPublicationLabel as organisationPortalEventStatus } from '../../mobile/src/lib/event-publication.ts';
 
 export function readOrganisationPortalTarget(search) {
@@ -35,8 +37,7 @@ export function pendingOrganisationEvents(client, fields) {
 }
 
 export function organisationReviewPath(eventId) {
-    const portal = '/admin?tab=organisations';
-    return eventId == null ? portal : portal + '&reviewEvent=' + encodeURIComponent(eventId);
+    return legacyAdminTab('organisations', eventId == null ? {} : { reviewEvent: eventId });
 }
 
 export function organisationReviewNotification(event) {

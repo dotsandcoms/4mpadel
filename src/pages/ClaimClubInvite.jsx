@@ -75,7 +75,7 @@ const ClaimClubInvite = () => {
             sendEmail(email, 'club_claim_approved', { clubName: club.name });
 
             setResult('accepted');
-            setTimeout(() => navigate('/admin?tab=clubs'), 2500);
+            setTimeout(() => navigate(`/admin/clubs?club=${encodeURIComponent(club.id)}`), 2500);
         } catch (err) {
             console.error(err);
             setError(err.message || 'Failed to accept invite.');

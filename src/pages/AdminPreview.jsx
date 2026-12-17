@@ -73,6 +73,7 @@ import { supabase, isSupabaseConfigured } from '../supabaseClient';
 import { useAdminPermissions } from '../hooks/useAdminPermissions';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { adminPublicEventUrl } from '../utils/adminPublicLinks.js';
+import { LEGACY_ADMIN_PATH } from '../utils/adminRoutes.js';
 import { helpTicketFromSearch } from '../utils/helpLinks.js';
 import { EventInbox, EventTabCount } from './admin-preview/EventInbox.jsx';
 import { eventContext } from './admin-preview/communicationEvent.js';
@@ -1506,7 +1507,7 @@ function WorkspaceRecovery({ title, destination = eventManagerDestination, child
   </section>;
 }
 
-export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-legacy', session: verifiedSession, permissions: verifiedPermissions, onRefreshPermissions }) {
+export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_ADMIN_PATH, session: verifiedSession, permissions: verifiedPermissions, onRefreshPermissions }) {
   const location = useLocation(); const navigate = useNavigate(); const reduceMotion = useReducedMotion();
   const requestedPage = location.pathname.split('/').filter(Boolean)[1];
   const page = requestedPage || 'home';
@@ -1560,14 +1561,18 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     setSidebarOpen(false);
   };
   const leavePlayerWorkspace = resume => { resetWorkspace(); playerWorkspace.leave(resume); };
-  const [scopeSelection, setScopeSelection] = useState(null);
   const scopes = useMemo(() => previewScopes(fixturePermissions, page), [fixturePermissions, page]);
   const userId = session?.user?.id;
   const storedScopeId = useMemo(() => readWorkspacePreference(userId), [userId]);
+  // Keep the linked membership when moving on to Event Manager, without changing the saved preference.
+  const scopeKey = page === 'organisations' ? 'org' : page === 'clubs' ? 'club' : null;
+  const hasScopeLink = !acting && scopeKey && queryParams.has(scopeKey);
+  const linkedScope = hasScopeLink && scopes.find(item => item.id === scopeKey + ':' + queryParams.get(scopeKey));
+  const [scopeSelection, setScopeSelection] = useState(() => linkedScope ? { id: linkedScope.id, identity: userId } : null);
   const selectedScopeId = acting ? (playerScope?.view === acting ? playerScope.id : null)
     : scopeSelection?.identity === userId ? scopeSelection?.id : storedScopeId;
-  // A stored preference must still match a currently permitted workspace for this page.
-  const scope = scopes.find(item => item.id === selectedScopeId) || scopes[0];
+  // An expired dashboard link must never silently open another club or organisation.
+  const scope = hasScopeLink ? linkedScope : scopes.find(item => item.id === selectedScopeId) || scopes[0];
   const superAdmin = Boolean(userId) && !localFixture && !acting && operator?.role === 'super_admin';
   const platformAdmin = superAdmin && scope?.id === 'all';
   const inbox = useAdminFeedNotifications(superAdmin ? userId : null,
@@ -1590,7 +1595,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
       } catch { /* Switching still works when the browser blocks storage. */ }
     }
     const query = new URLSearchParams(location.search);
-    for (const key of ['event', 'calendarEvent', 'create', 'action', 'registration', 'detail', 'player', 'ticket', 'division', 'organisation']) query.delete(key);
+    for (const key of ['event', 'calendarEvent', 'create', 'action', 'registration', 'detail', 'player', 'ticket', 'division', 'organisation', 'org', 'club']) query.delete(key);
     navigate({ pathname: location.pathname, search: query.toString() }, { replace: true });
   };
   const mayLoadEvents = ['home', 'events', 'event', 'registrations', 'payment'].includes(page)
@@ -1611,6 +1616,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     if (target !== page) {
       nextQuery.delete('event');
       nextQuery.delete('tab');
+      nextQuery.delete('org');
+      nextQuery.delete('club');
     }
     nextQuery.delete('create');
     nextQuery.delete('ticket');
@@ -1713,7 +1720,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     const requested = WORKSPACES.flatMap(group => group.items).find(item => item.page === page);
     const destination = canOpen('events') ? eventManagerDestination : workspaces[0].items[0];
     content = <WorkspaceRecovery title="Workspace unavailable" destination={destination}>
-      {requested ? 'Your account does not have access to ' + requested.label + '.' : 'This link does not match an available workspace.'}
+      {hasScopeLink && !linkedScope ? 'This link does not match a club or organisation you can access.'
+        : requested ? 'Your account does not have access to ' + requested.label + '.' : 'This link does not match an available workspace.'}
       {' '}Ask your 4M administrator if you need access.
     </WorkspaceRecovery>;
   }

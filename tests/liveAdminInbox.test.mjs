@@ -23,7 +23,8 @@ test('live shell shows role-specific notices, refreshes unread activity, and sea
       import { useAdminFeedNotifications } from './src/hooks/useAdminFeedNotifications.admin.js';
       import { ReviewNotifications, CreateEventMenu } from './src/pages/admin-preview/ReviewNavigationDialogs.jsx';
       import { findDirectoryPlayers } from './src/pages/admin-preview/commandSearch.js';
-      const rehearsal = false, CURRENT_ADMIN = '/admin-legacy', supabase = window.client;
+      import { LEGACY_ADMIN_PATH } from './src/utils/adminRoutes.js';
+      const rehearsal = false, supabase = window.client;
       const PreviewTag = () => null, ScopeSwitcher = () => null;
       ${hosted.slice(hosted.indexOf('function ReviewNotice'), hosted.indexOf('function StartReview'))}
       ${shell.slice(shell.indexOf('function CommandPalette'), shell.indexOf('const PageHeading'))}
@@ -75,7 +76,7 @@ test('live shell shows role-specific notices, refreshes unread activity, and sea
   assert.equal(await page.$('.hosted-review-notice'), null);
   assert.equal(await page.$('.ap-notification-count'), null);
   await page.click('#role');
-  await page.waitForSelector('.hosted-review-notice a[href="/admin-legacy"]');
+  await page.waitForSelector('.hosted-review-notice a[href="/legacy-admin"]');
   await page.waitForFunction(() => document.querySelector('.ap-notification-count')?.textContent === '1');
   await page.evaluate(() => {
     window.items.push({ id: '2', kind: 'player', page: 'players', pending: false, detail: 'Test entry', read: false });
