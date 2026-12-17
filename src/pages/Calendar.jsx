@@ -4,6 +4,7 @@ import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } fro
 import { motion, AnimatePresence } from 'framer-motion';
 import { Calendar as CalendarIcon, MapPin, Filter, Search, ChevronRight, X, ChevronDown, Award, ArrowRight, Users, ChevronLeft, LayoutGrid, List, Loader, AlertCircle, Trophy, Layers, User, PlayCircle, Video, Shield, Check, Star, Globe, Plus, Bookmark, LockKeyhole } from 'lucide-react';
 import Navbar from '../components/Navbar';
+import SapaProTourBadge from '../components/SapaProTourBadge';
 import { supabase } from '../supabaseClient';
 import { getEventImage } from '../utils/imageUtils';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -91,10 +92,13 @@ const FeaturedTournamentSpotlight = ({ event }) => {
                 <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20" />
 
                 <div className="relative z-10 flex flex-col h-full p-5 sm:p-6 md:p-8 justify-center max-w-[58%] sm:max-w-md">
-                    {event.sapa_status && (
-                        <span className={`inline-flex w-fit px-2 py-0.5 rounded-full border ${statusColors.border} ${statusColors.text} bg-transparent text-[8px] font-black uppercase tracking-widest mb-4`}>
-                            {event.sapa_status}
-                        </span>
+                    {(event.sapa_status || event.is_sapa_pro_tour) && (
+                        <div className="flex items-center flex-wrap gap-2 mb-4">
+                            {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                            {event.sapa_status && <span className={`inline-flex w-fit px-2 py-0.5 rounded-full border ${statusColors.border} ${statusColors.text} bg-transparent text-[8px] font-black uppercase tracking-widest`}>
+                                {event.sapa_status}
+                            </span>}
+                        </div>
                     )}
                     <h3 className="text-base sm:text-lg md:text-2xl font-bold text-white mb-3 uppercase tracking-tight leading-tight line-clamp-2">
                         {event.event_name}
@@ -191,7 +195,8 @@ const FeaturedEventCard = ({ event, index }) => {
 
                 {/* Left Content */}
                 <div className="flex flex-col justify-center flex-1 p-4 sm:p-6 z-20 overflow-hidden">
-                    <div className="mb-2 sm:mb-3">
+                    <div className="flex flex-wrap items-center gap-2 mb-2 sm:mb-3">
+                        {event.is_sapa_pro_tour && <SapaProTourBadge />}
                         <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${badgeColor}`}>
                             {event.sapa_status}
                         </span>
@@ -459,6 +464,7 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
                     <div className="flex-1 min-w-0 flex flex-col justify-center gap-1 sm:gap-1.5 py-1 pr-6">
                         {/* Status Row */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-0.5">
+                            {event.is_sapa_pro_tour && <SapaProTourBadge />}
                             <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
                                 {event.sapa_status}
                             </span>
@@ -756,6 +762,7 @@ const Calendar = () => {
                     posterUrl: getEventImage(localEvent),
                     venue: localEvent.venue || localEvent.clubName,
                     sapa_status: localEvent.sapa_status || pe.sapa_status,
+                    is_sapa_pro_tour: localEvent.is_sapa_pro_tour,
                     is_league: localEvent.is_league ?? pe.is_league,
                     live_youtube_url: localEvent.live_youtube_url,
                     featured_live: localEvent.featured_live,
@@ -929,6 +936,7 @@ const Calendar = () => {
                                     className={`text-[10px] md:text-xs truncate block px-1.5 py-1 rounded bg-black/40 border border-white/10 ${glowClass} transition-all flex items-center gap-1.5`}
                                     title={ev.event_name}
                                 >
+                                    {ev.is_sapa_pro_tour && <SapaProTourBadge className="w-7 h-auto" />}
                                     <span className={`w-2 h-2 rounded-full ${bgGradient} shadow-[0_0_8px_rgba(255,255,255,0.3)] flex-shrink-0`}></span>
                                     <span className="truncate">{ev.event_name}</span>
                                 </Link>

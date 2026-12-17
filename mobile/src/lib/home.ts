@@ -11,7 +11,7 @@ import { formatMoney } from '@/lib/event-rules';
 import { resultHighlights, resultPortraits, type ResultHighlight } from './home-results';
 
 const CALENDAR_FIELDS =
-  'id, event_name, start_date, end_date, city, venue, sapa_status, slug, registered_players, featured_event, is_spotlight, is_manual, is_quick_event, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
+  'id, event_name, start_date, end_date, city, venue, sapa_status, is_sapa_pro_tour, slug, registered_players, featured_event, is_spotlight, is_manual, is_quick_event, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
 
 const SPOTLIGHT_FIELDS = `${CALENDAR_FIELDS},tournament_tag,tournament_divisions(age_category,is_active)` as const;
 
@@ -26,6 +26,7 @@ export type CalendarEvent = {
   city: string | null;
   venue: string | null;
   sapa_status: string | null;
+  is_sapa_pro_tour?: boolean;
   slug: string | null;
   registered_players: number | null;
   featured_event: boolean | null;
@@ -483,11 +484,15 @@ export function selectSpotlightEvents(featured: CalendarEvent[], cutoff = eventP
 }
 
 export function eventCardTags(event: Pick<CalendarEvent, 'tournament_tag' | 'tournament_divisions' | 'sapa_status'>) {
+  // Open or unspecified divisions mean the age restriction isn't event-wide.
   const ages = event.tournament_divisions?.filter(division => division.is_active !== false)
-    .map(division => division.age_category?.trim())
-    .filter((category): category is string => !!category && !/^(none|open)$/i.test(category)) ?? [];
+    .map(division => division.age_category?.trim()) ?? [];
+  const age = ages[0];
+  const tags: string[] = [];
+  if (age && !/^(none|open)$/i.test(age) && ages.every(value => value?.toLowerCase() === age.toLowerCase())) {
+    tags.push(age);
+  }
   const series = event.tournament_tag?.trim();
-  const tags = [...ages];
   if (series && !/^(none|internal)$/i.test(series) && !(series.toLowerCase() === 'sapa' && event.sapa_status)) {
     tags.push(series);
   }

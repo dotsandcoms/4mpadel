@@ -1,6 +1,7 @@
 export const defaultBranch = 'main';
 
 const sharedFrontendFiles = new Set([
+  'mobile/assets/images/events/sapa-pro-tour.svg',
   'mobile/src/lib/telemetry-privacy.js',
   'mobile/src/lib/entry-analytics.js',
   'mobile/src/lib/federation-branding.ts',

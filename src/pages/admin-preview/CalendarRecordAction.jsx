@@ -13,7 +13,9 @@ export default function CalendarRecordAction({ client, event, action, session, s
   const deleting = action === 'delete';
   const visibility = action === 'visibility';
   const syncing = action === 'sync-source';
+  const tour = action === 'sapa-pro-tour';
   const label = deleting ? 'Delete event' : visibility ? (event.is_visible === false ? 'Show on website' : 'Hide from website')
+    : tour ? (event.is_sapa_pro_tour ? 'Remove from SAPA Pro Tour' : 'Add to SAPA Pro Tour')
     : syncing ? 'Refresh RankedIn cache' : event.finance_managed ? 'Remove from Event Manager' : 'Add to Event Manager';
   const confirmed = !deleting || confirmation === event.event_name;
   return <dialog ref={bindDialog} className="ap-payment-dialog" aria-labelledby={title} onCancel={event => { event.preventDefault(); close(); }}>
@@ -22,6 +24,7 @@ export default function CalendarRecordAction({ client, event, action, session, s
     <form onSubmit={formEvent => { formEvent.preventDefault(); if (confirmed) run(checks => save({ client, event, action, gateway, expectedUserId: session?.user?.id, scopeId, ...checks })); }}>
       {result ? <p role="status">{result.message}</p> : <>
         <p>{deleting ? 'Deleting the event also permanently deletes its payout requests and saved banking details.'
+          : tour ? 'This changes the SPT badge and the app’s SAPA Pro Tour filter for this event only. The tier and ranking points stay the same.'
           : syncing ? 'Refresh draws, published results and upcoming matches from the event’s existing RankedIn link.'
             : visibility ? event.is_weekly && event.series_id ? 'This changes website visibility for every event in the weekly series.' : 'This changes where the event appears on the website.'
             : 'The event and its records stay on the calendar. This changes whether it is managed through the Event Manager.'}</p>

@@ -10,6 +10,7 @@ import { formatEventRange } from '@/lib/home';
 import { lightSapaTone, sapaLabel } from '@/theme/sapa';
 import { lightBrand as b } from '@/theme/tokens';
 import { EventNotificationBell } from './follow-tournament';
+import { SapaProTourBadge } from './sapa-pro-tour-badge';
 
 /** The poster opens the event; alerts and the personal schedule remain separate actions. */
 export function CalendarEventCard({ event, saved, saving = false, onPress, onSave, tour = false, onTourReveal }: {
@@ -23,12 +24,14 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
   const today = localDay(new Date());
   const onNow = event.event_status !== 'cancelled' && !!event.start_date && event.start_date.slice(0, 10) <= today && (event.end_date || event.start_date).slice(0, 10) >= today;
   return <View style={s.card}>
-    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${event.event_name}, ${date}`, pointsLabel && `SAPA ${tier}, ${pointsLabel}`, 'View event and entry options.'].filter(Boolean).join('. ')}
+    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${event.event_name}, ${date}`, event.is_sapa_pro_tour && 'SAPA Pro Tour', tier && `SAPA ${tier}`, pointsLabel, 'View event and entry options.'].filter(Boolean).join('. ')}
       android_ripple={{ color: b.surface }} style={s.main}>
       <EventArtwork uri={event.image || event.custom_image_url || event.poster_image_url || event.image_url} event={event} style={s.poster} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <View style={s.metadata}>
-          {!!tier && <><Text style={[s.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier === 'FIP event' ? 'FIP' : tier}</Text><Text style={s.meta}>SAPA</Text></>}
+          {event.is_sapa_pro_tour && <SapaProTourBadge />}
+          {!!tier && <Text style={[s.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier === 'FIP event' ? 'FIP' : tier}</Text>}
+          {!!tier && !event.is_sapa_pro_tour && <Text style={s.meta}>SAPA</Text>}
           {!!pointsLabel && <Text style={s.meta}>{pointsLabel}</Text>}
           {onNow && <Text style={s.live}>On now</Text>}
           {event.event_status === 'cancelled' && <Text style={[s.meta, { color: b.danger }]}>Cancelled</Text>}

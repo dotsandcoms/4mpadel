@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View, useWindowDimensio
 import { HomeAction } from './home-action';
 import { EventArtwork } from './event-artwork';
 import { EventNotificationBell } from './events/follow-tournament';
+import { SapaProTourBadge } from './events/sapa-pro-tour-badge';
 import { SwipeCards } from './swipe-cards';
 import { SpotlightCountdown } from './spotlight-countdown';
 import { eventCardTags, eventDayParts, eventLocation, firstNameOf, formatEventRange, greetingForNow, resolveFeaturedCta, resolveScheduleEntryCta, type CalendarEvent, type HomePlayer } from '@/lib/home';
@@ -120,7 +121,15 @@ export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEv
     const tags = eventCardTags(event);
     const pointsLabel = points == null ? null : `${points.toLocaleString('en-ZA')} points`;
     return <View style={[s.spotlight, { padding: 12 }]}>
-      <View style={[s.tagRow, { gap: 6 }]}><SourceTag label="4M" />{event.sapa_status && <Text style={s.meta}>{event.sapa_status} · SAPA</Text>}<View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View><EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} /></View>
+      <View style={[s.tagRow, { gap: 6 }]}>
+        <View style={[s.tagRow, { flex: 1, flexWrap: 'wrap', gap: 6 }]}>
+          {event.is_sapa_pro_tour && <SapaProTourBadge />}
+          <SourceTag label="4M" />
+          {!!event.sapa_status && event.sapa_status !== 'None' && <Text style={s.meta}>{event.sapa_status}{!event.is_sapa_pro_tour && ' · SAPA'}</Text>}
+        </View>
+        <View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View>
+        <EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} />
+      </View>
       <Pressable accessibilityRole="button" accessibilityLabel={[`View ${event.event_name}`, pointsLabel, ...tags].filter(Boolean).join(', ')} onPress={() => onOpen(event)} style={[s.spotlightBody, { paddingTop: 4, paddingBottom: 12, gap: 12 }]}>
         <EventArtwork uri={artwork(event)} event={event} style={{ width: 64, height: 96, borderRadius: 8 }} />
         <View style={{ flex: 1, gap: 4 }}>
@@ -143,11 +152,19 @@ export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEv
 }
 
 export function LocalNowRail({ events, onOpen }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void }) {
-  return <SwipeCards items={events.slice(0, 6)} itemKey={event => String(event.id)} renderCard={event => <Pressable accessibilityRole="button" accessibilityLabel={`On now, ${event.event_name}`} onPress={() => onOpen(event)} style={s.nowCard}>
+  return <SwipeCards items={events.slice(0, 6)} itemKey={event => String(event.id)} renderCard={event => <Pressable accessibilityRole="button" accessibilityLabel={`On now, ${event.event_name}${event.is_sapa_pro_tour ? ', SAPA Pro Tour' : ''}`} onPress={() => onOpen(event)} style={s.nowCard}>
     {artwork(event) && <Image source={{ uri: artwork(event)! }} style={StyleSheet.absoluteFill} contentFit="cover" cachePolicy="memory-disk" />}
     <View style={[StyleSheet.absoluteFill, { backgroundColor: '#08251DEB' }]} />
     <EventArtwork uri={artwork(event)} event={event} style={{ width: 72, height: 96, borderRadius: 8 }} />
-    <View style={{ flex: 1, gap: 8 }}><View style={s.tagRow}><View style={{ borderRadius: 5, backgroundColor: '#D12F3B', paddingHorizontal: 8, paddingVertical: 4 }}><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '600' }}>● On now</Text></View><Text style={{ color: '#D8E8DD', fontSize: 11 }}>4M</Text></View><Text numberOfLines={3} style={[s.rowTitle, { color: '#FFFFFF', fontSize: 16, lineHeight: 21 }]}>{event.event_name}</Text><Text numberOfLines={1} style={{ color: '#D8E8DD', fontSize: 12 }}>{event.city || event.venue || 'View event'}</Text></View>
+    <View style={{ flex: 1, gap: 8 }}>
+      <View style={[s.tagRow, { flexWrap: 'wrap' }]}>
+        {event.is_sapa_pro_tour && <SapaProTourBadge />}
+        <View style={{ borderRadius: 5, backgroundColor: '#D12F3B', paddingHorizontal: 8, paddingVertical: 4 }}><Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '600' }}>● On now</Text></View>
+        <Text style={{ color: '#D8E8DD', fontSize: 11 }}>4M</Text>
+      </View>
+      <Text numberOfLines={3} style={[s.rowTitle, { color: '#FFFFFF', fontSize: 16, lineHeight: 21 }]}>{event.event_name}</Text>
+      <Text numberOfLines={1} style={{ color: '#D8E8DD', fontSize: 12 }}>{event.city || event.venue || 'View event'}</Text>
+    </View>
     <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={14} tintColor="#FFFFFF" style={{ alignSelf: 'center' }} />
   </Pressable>} />;
 }
@@ -181,12 +198,15 @@ export function UpcomingEntries({ events, onOpen, onAction }: { events: Calendar
     const points = quickEventSapaPoints(event);
     const pointsLabel = points == null ? null : `${points.toLocaleString('en-ZA')} points`;
     return <View key={event.id} style={s.entryRow}>
-      <Pressable accessibilityRole="button" accessibilityLabel={[`View ${event.event_name}`, pointsLabel].filter(Boolean).join(', ')} onPress={() => onOpen(event)} style={{ flexDirection: 'row', gap: 12, flex: 1, alignItems: 'center' }}>
+      <Pressable accessibilityRole="button" accessibilityLabel={[`View ${event.event_name}`, event.is_sapa_pro_tour && 'SAPA Pro Tour', pointsLabel].filter(Boolean).join(', ')} onPress={() => onOpen(event)} style={{ flexDirection: 'row', gap: 12, flex: 1, alignItems: 'center' }}>
         <View style={s.dateTile}><Text style={s.day}>{date.day}</Text><Text style={s.small}>{date.month}</Text></View>
         <View style={{ flex: 1, gap: 4 }}>
           <Text numberOfLines={2} style={s.rowTitle}>{event.event_name}</Text>
           <Text numberOfLines={1} style={s.meta}>{event.city || event.venue || '4M event'}</Text>
-          {!!pointsLabel && <Text style={s.meta}>{pointsLabel}</Text>}
+          {(event.is_sapa_pro_tour || !!pointsLabel) && <View style={s.spotlightDateRow}>
+            {event.is_sapa_pro_tour && <SapaProTourBadge />}
+            {!!pointsLabel && <Text style={s.meta}>{pointsLabel}</Text>}
+          </View>}
         </View>
       </Pressable>
       <HomeAction label={cta.action === 'pay' ? 'Pay' : cta.action === 'register' ? 'Details' : 'My entry'} compact
@@ -200,9 +220,15 @@ function LocalResult({ event, onOpen, onWinners }: { event: CalendarEvent; onOpe
   const results = event.resultDivisions ?? (event.resultHighlight ? [event.resultHighlight] : []);
   const count = new Set(results.map(result => result.division.trim().toLowerCase())).size;
   return <View style={s.resultCard}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`${event.event_name}. View event results.`} onPress={() => onOpen(event)} style={s.personRow}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`${event.event_name}. ${event.is_sapa_pro_tour ? 'SAPA Pro Tour. ' : ''}View event results.`} onPress={() => onOpen(event)} style={s.personRow}>
       <EventArtwork uri={artwork(event)} event={event} style={{ width: 44, height: 60, borderRadius: 6 }} />
-      <View style={{ flex: 1, gap: 4 }}><Text numberOfLines={2} style={s.rowTitle}>{event.event_name}</Text><Text style={s.small}>{formatEventRange(event.start_date, event.end_date)} · 4M</Text></View>
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text numberOfLines={2} style={s.rowTitle}>{event.event_name}</Text>
+        <View style={s.spotlightDateRow}>
+          {event.is_sapa_pro_tour && <SapaProTourBadge />}
+          <Text style={s.small}>{formatEventRange(event.start_date, event.end_date)} · 4M</Text>
+        </View>
+      </View>
     </Pressable>
     <View style={s.resultFooter}>
       <View style={s.resultSummary}>
