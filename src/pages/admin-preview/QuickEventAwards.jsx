@@ -1,3 +1,4 @@
+import { rankingDivisions } from '../../../mobile/src/lib/website/ranking-tiers';
 import { useTableSort } from './useTableSort.jsx';
 import React, { useRef, useState } from 'react';
 import { CheckCircle2, Trophy } from 'lucide-react';
@@ -62,7 +63,7 @@ export default function QuickEventAwards({ client, event }) {
 
   return <section className="ap-section ap-quick-award" aria-label="SAPA ranking points" aria-busy={busy}>
     <div className="ap-section-heading">
-      <div><p className="ap-kicker">SAPA · {event.sapa_status}{result?.category && ' · Category ' + result.category}</p>
+      <div><p className="ap-kicker">SAPA · {event.sapa_status}{result?.category && ' · ' + (result.scheduleVersion === 2 ? rankingDivisions[result.category - 1] : 'Category ' + result.category)}</p>
         <h2>{awarded ? 'Points awarded' : review ? 'Review points by player' : 'Final standings'}</h2>
       </div>
       {!result && <button type="button" className="ap-secondary" disabled={busy} onClick={() => request()}>
@@ -73,7 +74,7 @@ export default function QuickEventAwards({ client, event }) {
     </div>
     {editing && <>
       <p><strong>{result.format} · {result.divisionName}</strong> has no saved draw. Enter the official place for every entry.
-        For two players tied in third, enter 3 for both and 5 for the next player. Resolve ties that carry different points.</p>
+        For two players tied in third, enter 3 for both and 5 for the next player. {result.scheduleVersion === 2 ? 'Shared places earn the points for the round reached. Resolve ties that span different rounds.' : 'Resolve ties that carry different points.'}</p>
       <div className="ap-enter-places">
         {result.entries.map(row => <label key={row.id}>
           <input aria-label={'Place for ' + row.members.map(p => p.name).join(' / ')}

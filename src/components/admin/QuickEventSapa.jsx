@@ -1,7 +1,9 @@
+import { sapaRuleApplies } from '../../utils/sapaSchedule.js';
+import { rankingDivisions } from '../../../mobile/src/lib/website/ranking-tiers';
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 
-export default function QuickEventSapa({ event, selection, onChange, labelClass, inputClass, fieldProps }) {
+export default function QuickEventSapa({ event, startDate, divisionName, selection, onChange, labelClass, inputClass, fieldProps }) {
     const [rules, setRules] = useState(null);
     const [failed, setFailed] = useState(false);
     const [attempt, retry] = useState(0);
@@ -10,7 +12,7 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
         async function readRules() {
             try {
                 const { data, error } = await supabase.from('ranking_points_table')
-                    .select('tier_id,category,round_code,round_label,display_order,points,ranking_tiers!inner(name,is_active,display_order)')
+                    .select('tier_id,category,round_code,round_label,display_order,points,schedule_version,ranking_tiers!inner(name,is_active,display_order,revised_from)')
                     .eq('ranking_tiers.is_active', true).order('category').order('display_order');
                 if (!active) return;
                 const valid = data?.filter(r => r.ranking_tiers?.is_active && r.points >= 0);
@@ -24,7 +26,9 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
         return () => { active = false; };
     }, [attempt]);
 
-    const winners = rules?.filter(r => r.round_code === 'winner' && r.points > 0);
+    const applicable = rules?.filter(rule => sapaRuleApplies(rule, startDate));
+    const labelFor = rule => rule.schedule_version === 2 ? rankingDivisions[rule.category - 1] : `Category ${rule.category}`;
+    const winners = applicable?.filter(r => r.round_code === 'winner' && r.points > 0);
     const tiers = new Map(winners?.map(rule => [rule.ranking_tiers.name, rule.tier_id]));
     const name = selection?.name || event?.sapa_status || 'None';
     const category = selection ? selection.category : event?._quickDivision?.ranking_category;
@@ -32,7 +36,10 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
     const current = choices.find(rule => rule.category === category);
     const ranked = name !== 'None';
     const changedRule = !selection && current && (event?._quickDivision?.ranking_tier_id !== current.tier_id || event?.points !== current.points);
-    const choose = rule => onChange({ name, tierId: tiers.get(name), category: rule?.category, points: rule?.points });
+    const namedDivision = rankingDivisions.find(label => label.toLowerCase() === divisionName?.trim().toLowerCase());
+    const matchingRule = namedDivision && choices.find(rule => rule.schedule_version === 2 && labelFor(rule) === namedDivision);
+    const mismatch = current && matchingRule && current !== matchingRule;
+    const choose = rule => onChange({ name, tierId: tiers.get(name), category: rule?.category, categoryLabel: rule && labelFor(rule), points: rule?.points, revisedFrom: rule?.ranking_tiers.revised_from });
 
     return <div className="space-y-2">
         <div className="grid gap-4 sm:grid-cols-2">
@@ -51,16 +58,21 @@ export default function QuickEventSapa({ event, selection, onChange, labelClass,
                     disabled={!choices.length} {...fieldProps}
                     onChange={e => choose(choices.find(rule => String(rule.category) === e.target.value))}>
                     <option value="">Choose a category</option>
-                    {choices.map(rule => <option key={rule.category} value={rule.category}>Category {rule.category} · {rule.points} for first</option>)}
+                    {choices.map(rule => <option key={rule.category} value={rule.category}>{labelFor(rule)} · {rule.points} for first</option>)}
                 </select>
             </div>}
         </div>
+        {mismatch && <p role="alert">The division is named {namedDivision}. The selected rule awards {labelFor(current)} points.{' '}
+            <button type="button" className="underline" onClick={() => choose(matchingRule)}>
+                Use {namedDivision} · {matchingRule.points} points for first
+            </button>
+        </p>}
         {failed ? <p role="alert">Couldn’t load SAPA rules. Existing settings will be kept. <button type="button"
             className="underline" onClick={() => { setFailed(false); retry(n => n + 1); }}>Retry</button></p>
             : ranked && rules && <div className="text-sm">
-                {changedRule ? <button className="underline" type="button" onClick={() => choose(current)}>Apply current rule · {current.points} points for first</button>
-                    : current ? <><p>Points per player by final place</p>
-                        <div className="mt-2 flex flex-wrap gap-2">{rules.filter(r => r.tier_id === current.tier_id && r.category === category).map(r =>
+                {changedRule && !mismatch ? <button className="underline" type="button" onClick={() => choose(current)}>Apply current rule · {current.points} points for first</button>
+                    : current ? <><p>Points per player by round or exact playoff place</p>
+                        <div className="mt-2 flex flex-wrap gap-2">{applicable.filter(r => r.tier_id === current.tier_id && r.category === category).map(r =>
                             <span key={r.round_code} className="rounded-md bg-blue-50 px-2 py-1 text-xs text-blue-900">{r.round_label} · <strong>{r.points} points</strong></span>
                         )}</div>
                         <p className="mt-2">Confirm final standings in Event Manager to award points.</p></>
