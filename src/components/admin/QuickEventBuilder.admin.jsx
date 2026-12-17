@@ -299,6 +299,9 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
         setForm((prev) => ({
             ...prev,
             start_date: value,
+            // A date change can cross the SAPA schedule boundary.
+            ranking: prev.ranking?.revisedFrom && (value < prev.ranking.revisedFrom) !== (prev.start_date < prev.ranking.revisedFrom)
+                ? { name: prev.ranking.name, tierId: prev.ranking.tierId } : prev.ranking,
             end_date: endDateTouchedRef.current ? prev.end_date : value,
         }));
         clearFieldError('start_date');
@@ -905,7 +908,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                                 <div><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
                             </div>
                             {previewTheme && <div>
-                                <QuickEventSapa event={editingEvent} selection={form.ranking} onChange={value => update('ranking', value)}
+                                <QuickEventSapa event={editingEvent} divisionName={form.division_name} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
                                     labelClass={labelClass} inputClass={fieldClass('ranking')} fieldProps={fieldA11y('ranking')} />
                                 {organisationBound && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                 {renderFieldError('ranking')}
@@ -953,7 +956,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                                             <div className="min-w-0 flex-1 space-y-2 text-sm">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <p className="text-lg font-bold leading-tight text-white">{form.event_name || 'Untitled event'}</p>
-                                                    {form.ranking?.points && <p className="text-sm">{form.ranking.name} · Category {form.ranking.category} · {form.ranking.points} points for first · Full placement table</p>}
+                                                    {form.ranking?.points && <p className="text-sm">{form.ranking.name} · {form.ranking.categoryLabel} · {form.ranking.points} points for first · Full placement table</p>}
                                                     <span className="rounded-full border border-white/10 bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-300">Quick event</span>
                                                     {form.require_access_code && <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">Code required</span>}
                                                 </div>

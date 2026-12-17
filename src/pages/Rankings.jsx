@@ -6,6 +6,7 @@ import { supabase } from '../supabaseClient';
 import RankingDetailsModal from '../components/RankingDetailsModal';
 import sapaLogo from '../assets/sapa-logo.svg';
 import brollLogo from '../assets/BrollLogo.png';
+import { rankingDivisions, rankingTiers } from '../../mobile/src/lib/website/ranking-tiers';
 import rankingsHero from '../assets/rankings-hero.png';
 
 const ORG_LABELS = {
@@ -55,12 +56,12 @@ const RankingExplanation = () => (
       {
         icon: <Trophy className="w-7 h-7 text-padel-green" />,
         title: 'Earn Points',
-        desc: 'Your performance dictates your points. Higher tier events offer significantly larger rewards.',
+        desc: 'Your event tier, division and finish determine how many points you earn.',
       },
       {
         icon: <TrendingUp className="w-7 h-7 text-padel-green" />,
         title: 'Climb the Ranks',
-        desc: 'Only your Best 8 tournaments count towards your official national ranking. (Cat 3 & 4 proportionate where applicable)',
+        desc: 'Your best eight tournaments count towards your national ranking.',
       }
     ].map((step, idx) => (
       <motion.div
@@ -203,9 +204,46 @@ const RankingSlider = ({ title, playersData, onPlayerClick }) => {
   );
 };
 
+const tierColors = {
+  Major: ['bg-red-500', 'bg-red-500/20', 'text-red-500'],
+  'Super Gold': ['bg-amber-600', 'bg-amber-600/20', 'text-amber-500'],
+  Gold: ['bg-yellow-500', 'bg-yellow-500/20', 'text-yellow-400'],
+  Silver: ['bg-gray-400', 'bg-gray-400/20', 'text-gray-300'],
+  Bronze: ['bg-orange-800', 'bg-orange-800/20', 'text-orange-500'],
+};
+
+function PointsTable({ title, rows }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-right text-xs sm:text-sm tabular-nums">
+        <caption className="text-left font-bold text-white pb-2">{title}</caption>
+        <thead>
+          <tr className="text-gray-300 border-b border-white/15">
+            {['Finish', ...rankingDivisions].map(label => (
+              <th key={label} scope="col" className="py-2 px-1 first:text-left">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(row => (
+            <tr key={row.label} className="border-b border-white/5 last:border-0 hover:bg-white/5">
+              <th scope="row" className="text-left text-gray-300 font-medium py-2 px-1">{row.label}</th>
+              {row.points.map((value, i) => (
+                <td key={rankingDivisions[i]} className="py-2 px-1 text-gray-200 first-of-type:text-padel-green font-semibold">
+                  {value.toLocaleString('en-US')}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 const TierCard = ({ tier }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const headers = tier.headers || ['Winner', 'Finals', 'Semis', 'Quarters', 'R16', 'R32'];
+  const [bgGradient, bgIcon, iconColor] = tierColors[tier.name];
 
   return (
     <motion.div
@@ -216,7 +254,7 @@ const TierCard = ({ tier }) => {
             ${isOpen ? 'bg-white/10 shadow-2xl shadow-black/50 border-white/20' : 'bg-white/5 hover:bg-white/[0.08]'}`}
     >
       {/* Glowing background gradient based on tier color */}
-      <div className={`absolute top-0 right-0 w-64 h-64 ${tier.bgGradient} opacity-10 blur-[100px] rounded-full pointer-events-none group-hover:opacity-20 transition-opacity`} />
+      <div className={`absolute top-0 right-0 w-64 h-64 ${bgGradient} opacity-10 blur-[100px] rounded-full pointer-events-none group-hover:opacity-20 transition-opacity`} />
 
       {/* Header / Clickable area */}
       <div
@@ -224,16 +262,16 @@ const TierCard = ({ tier }) => {
         onClick={() => setIsOpen(!isOpen)}
       >
         <div className="flex items-center gap-4 md:gap-5">
-          <div className={`w-12 h-12 md:w-14 md:h-14 rounded-2xl ${tier.bgIcon} flex items-center justify-center shadow-lg flex-shrink-0 transition-all group-hover:scale-105 border border-white/5`}>
-            <Star className={`w-5 h-5 md:w-6 h-6 ${tier.iconColor}`} />
+          <div className={`w-12 h-12 md:w-14 md:h-14 rounded-2xl ${bgIcon} flex items-center justify-center shadow-lg flex-shrink-0 transition-all group-hover:scale-105 border border-white/5`}>
+            <Star className={`w-5 h-5 md:w-6 h-6 ${iconColor}`} />
           </div>
           <div>
             <h2 className="text-base md:text-xl font-black text-white uppercase tracking-wider leading-tight">
-              {tier.type} <span className="text-white/30 font-medium hidden sm:inline ml-1">Tier</span>
+              {tier.name} <span className="text-white/30 font-medium hidden sm:inline ml-1">Tier</span>
             </h2>
             <div className="flex items-center gap-4 text-[9px] md:text-xs font-black uppercase tracking-widest mt-1">
               <span className="text-padel-green flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> Up to {tier.maxPoints} pts
+                <CheckCircle2 className="w-3.5 h-3.5" /> Up to {tier.maxPoints.toLocaleString('en-US')} pts
               </span>
             </div>
           </div>
@@ -243,7 +281,7 @@ const TierCard = ({ tier }) => {
           <span className="text-[10px] font-black text-gray-500 uppercase tracking-widest hidden lg:block">
             {isOpen ? 'Close' : 'Breakdown'}
           </span>
-          <button className={`w-9 h-9 md:w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center transition-all duration-300 ${isOpen ? 'rotate-180 bg-white/25' : 'group-hover:bg-white/10'}`}>
+          <button type="button" aria-label={`${tier.name} points`} aria-expanded={isOpen} className={`w-9 h-9 md:w-10 h-10 rounded-full bg-white/5 border border-white/10 flex items-center justify-center transition-all duration-300 ${isOpen ? 'rotate-180 bg-white/25' : 'group-hover:bg-white/10'}`}>
             <ChevronDown className="w-4 h-4 text-white" />
           </button>
         </div>
@@ -258,57 +296,9 @@ const TierCard = ({ tier }) => {
             exit={{ height: 0, opacity: 0 }}
             className="overflow-hidden border-t border-white/10 bg-black/40"
           >
-            <div className="p-4 md:p-6 overflow-x-auto">
-              <table className="w-full text-left border-collapse min-w-[600px]">
-                <thead>
-                  <tr>
-                    <th className="py-3 px-3 text-[10px] uppercase tracking-widest font-black text-gray-500 border-b border-white/10 w-20">Cat</th>
-                    {headers.map((header, hIdx) => (
-                      <th
-                        key={hIdx}
-                        className={`py-3 px-3 text-[10px] uppercase tracking-widest font-black text-gray-500 border-b border-white/10 text-right ${hIdx === headers.length - 1 ? 'pr-6' : ''
-                          }`}
-                      >
-                        {header}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {tier.rows.map((row, idx) => {
-                    const rowPoints = row.points || [row.winner, row.finals, row.semis, row.quarters, row.r16, row.r32];
-                    return (
-                      <tr key={idx} className="hover:bg-white/[0.03] transition-colors">
-                        <td className="py-3 px-3 border-b border-white/5">
-                          <span className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs font-black ${row.cat === '1' ? tier.bgIcon + ' ' + tier.iconColor + ' border border-' + tier.iconColor + '/25' : 'bg-white/10 text-gray-300'}`}>
-                            {row.cat}
-                          </span>
-                        </td>
-                        {rowPoints.map((pt, ptIdx) => {
-                          const isFirst = ptIdx === 0;
-                          const isLast = ptIdx === rowPoints.length - 1;
-                          let textClass = 'text-gray-400 text-xs';
-                          if (row.bold) {
-                            if (isFirst) {
-                              textClass = 'font-black text-padel-green text-sm';
-                            } else {
-                              textClass = 'font-bold text-gray-200 text-xs';
-                            }
-                          }
-                          return (
-                            <td
-                              key={ptIdx}
-                              className={`py-3 px-3 text-right border-b border-white/5 ${textClass} ${isLast ? 'pr-6' : ''}`}
-                            >
-                              {pt}
-                            </td>
-                          );
-                        })}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div className="p-4 md:p-6 grid gap-6 lg:grid-cols-2 items-start">
+              <PointsTable title="Points by round" rows={tier.rounds} />
+              <PointsTable title="Placement playoffs" rows={tier.playoffs} />
             </div>
           </motion.div>
         )}
@@ -908,84 +898,6 @@ const Rankings = () => {
     setCurrentPage(1);
   }, [searchTerm, activeTab]);
 
-  const rankingData = [
-    {
-      type: 'MAJOR',
-      maxPoints: '2,600',
-      bgGradient: 'bg-red-500',
-      bgIcon: 'bg-red-500/20',
-      iconColor: 'text-red-500',
-      headers: [
-        'Winner (1st)',
-        'Finalist (2nd)',
-        'Semi-Final (3rd / 4th)',
-        'Quarter-Final (5th - 8th)',
-        'R16 Playoff - 9th Place',
-        'R16 Playoff - 10th Place',
-        'R16 Playoff - 11th / 12th',
-        'R16 Playoff - 13th - 16th',
-        'R32 Playoff - 17th'
-      ],
-      rows: [
-        { cat: '1', points: ['2,600', '1,560', '936', '468', '410', '351', '293', '234', '211'], bold: true },
-        { cat: '2', points: ['780', '468', '234', '117', '103', '88', '74', '59', '53'], bold: false },
-        { cat: '3', points: ['312', '188', '94', '47', '41', '36', '30', '24', '22'], bold: false },
-        { cat: '4', points: ['125', '113', '47', '24', '21', '18', '15', '12', '11'], bold: false }
-      ]
-    },
-    {
-      type: 'SUPER GOLD',
-      maxPoints: '1,500',
-      bgGradient: 'bg-amber-600',
-      bgIcon: 'bg-amber-600/20',
-      iconColor: 'text-amber-500',
-      rows: [
-        { cat: '1', winner: '1,500', finals: '900', semis: '540', quarters: '270', r16: '135', r32: '68', bold: true },
-        { cat: '2', winner: '450', finals: '270', semis: '162', quarters: '97', r16: '58', r32: '35', bold: false },
-        { cat: '3', winner: '180', finals: '108', semis: '65', quarters: '39', r16: '23', r32: '14', bold: false },
-        { cat: '4', winner: '72', finals: '43', semis: '26', quarters: '16', r16: '9', r32: '6', bold: false }
-      ]
-    },
-    {
-      type: 'GOLD',
-      maxPoints: '1,000',
-      bgGradient: 'bg-yellow-500',
-      bgIcon: 'bg-yellow-500/20',
-      iconColor: 'text-yellow-400',
-      rows: [
-        { cat: '1', winner: '1,000', finals: '600', semis: '360', quarters: '180', r16: '90', r32: '45', bold: true },
-        { cat: '2', winner: '300', finals: '180', semis: '108', quarters: '54', r16: '27', r32: '14', bold: false },
-        { cat: '3', winner: '120', finals: '72', semis: '43', quarters: '22', r16: '11', r32: '5', bold: false },
-        { cat: '4', winner: '48', finals: '29', semis: '17', quarters: '9', r16: '4', r32: '2', bold: false }
-      ]
-    },
-    {
-      type: 'SILVER',
-      maxPoints: '500',
-      bgGradient: 'bg-gray-400',
-      bgIcon: 'bg-gray-400/20',
-      iconColor: 'text-gray-300',
-      rows: [
-        { cat: '1', winner: '500', finals: '300', semis: '180', quarters: '90', r16: '45', r32: '22', bold: true },
-        { cat: '2', winner: '180', finals: '108', semis: '65', quarters: '32', r16: '16', r32: '8', bold: false },
-        { cat: '3', winner: '72', finals: '43', semis: '26', quarters: '13', r16: '6', r32: '3', bold: false },
-        { cat: '4', winner: '29', finals: '17', semis: '10', quarters: '5', r16: '3', r32: '1', bold: false }
-      ]
-    },
-    {
-      type: 'BRONZE',
-      maxPoints: '300',
-      bgGradient: 'bg-orange-800',
-      bgIcon: 'bg-orange-800/20',
-      iconColor: 'text-orange-700',
-      rows: [
-        { cat: '1', winner: '300', finals: '180', semis: '90', quarters: '45', r16: '25', r32: '14', bold: true },
-        { cat: '2', winner: '120', finals: '72', semis: '43', quarters: '22', r16: '11', r32: '5', bold: false },
-        { cat: '3', winner: '48', finals: '29', semis: '17', quarters: '9', r16: '4', r32: '2', bold: false }
-      ]
-    }
-  ];
-
   // Search logic computation
   const filteredData = useMemo(() => {
     let data = formattedRankings[activeTab] || [];
@@ -1161,15 +1073,15 @@ const Rankings = () => {
             {/* Points Breakdown Header */}
             <div className="mb-8 text-center md:text-left flex flex-col md:flex-row md:items-end justify-between border-b border-white/10 pb-5 gap-4">
               <div>
-                <h2 className="text-2xl font-bold text-white mb-1.5">Points Breakdown for official SAPA Rankings 2026</h2>
-                <p className="text-gray-400 text-sm">Expand each tier to see detailed point structures by category.</p>
+                <h2 className="text-2xl font-bold text-white mb-1.5">SAPA ranking points</h2>
+                <p className="text-gray-400 text-sm">Each player earns points for the round reached. A playoff can increase those points when it decides an exact place.</p>
               </div>
             </div>
 
             {/* Expandable Tiers List */}
             <div className="space-y-4">
-              {rankingData.map((tier) => (
-                <TierCard key={tier.type} tier={tier} />
+              {rankingTiers.map((tier) => (
+                <TierCard key={tier.name} tier={tier} />
               ))}
             </div>
           </motion.div>
