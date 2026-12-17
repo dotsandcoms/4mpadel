@@ -166,6 +166,7 @@
 .ap-tournament .tm-phase span { background:var(--tm-panel); font-weight:750; }
 .ap-tournament .tm-tabs { gap:22px; scrollbar-width:thin; }
 .ap-tournament .tm-tabs a:hover { color:var(--tm-accent); }
+.ap-tournament .tm-tabs .ap-tab-count { margin-inline-start: 7px; }
 .ap-tournament .tm-stat { padding:13px 15px; border-radius:12px; box-shadow:var(--tm-shadow); }
 .ap-tournament .tm-stat strong { margin-top:4px; font-size:26px; font-weight:800; letter-spacing:-.04em; color:var(--tm-accent); }
 .ap-tournament .tm-stat span { font-size:11px; }

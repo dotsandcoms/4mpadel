@@ -16,6 +16,7 @@
 .ap-comms-panel > h3 { font-size: 16px; }
 .ap-comms-subtext { color: var(--ap-muted); line-height: 1.55; }
 .ap-comms-tab-bar { margin: 0; }
+.ap-messaging .ap-comms-tab-bar[aria-label="Event channel"] { flex-wrap: wrap; }
 .ap-comms-tab-bar button[aria-pressed="true"] { color: var(--ap-accent); border-bottom-color: var(--ap-accent); }
 .ap-comms-grid { display: grid; grid-template-columns: minmax(0,1.25fr) minmax(280px,1fr); gap: 16px; align-items: start; }
 .ap-comms-filter { display: grid; grid-template-columns: minmax(0,1.5fr) repeat(2,minmax(120px,1fr)); gap: 12px; }

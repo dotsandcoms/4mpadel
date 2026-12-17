@@ -74,6 +74,8 @@ import { useAdminPermissions } from '../hooks/useAdminPermissions';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { adminPublicEventUrl } from '../utils/adminPublicLinks.js';
 import { helpTicketFromSearch } from '../utils/helpLinks.js';
+import { EventInbox, EventTabCount } from './admin-preview/EventInbox.jsx';
+import { eventContext } from './admin-preview/communicationEvent.js';
 import { canOpenPlayerPage, canOpenPreviewEventRecord, canOpenReviewPage, canReadHelpEvents, canReadPreviewEvents, canRequestAssignedDrawScoring, restrictPreviewEvents, previewScopes } from './admin-preview/access';
 import {
   getRegistrationEntryFeePaid,
@@ -1395,6 +1397,8 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     <div className="ap-record-tabs" role="tablist" aria-label="Event record sections">
       {tabs.map(item => <button key={item} role="tab" aria-selected={tab === item} onClick={() => setTab(item)}>
         {item}{tabCounts[item] && <span className="ap-tab-count" data-tone={tabCounts[item].count ? tabCounts[item].tone : 'neutral'}>{tabCounts[item].count}</span>}
+        {item === 'Messaging' && <EventTabCount kind="messaging" />}
+        {item === 'Help requests' && <EventTabCount kind="help" />}
       </button>)}
     </div>
   </section><AnimatePresence mode="wait" initial={false}><Motion.div key={tab} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: .14 }}>{sections[tab]}</Motion.div></AnimatePresence><AnimatePresence>{action && action.type !== 'sync' && (!action.divisionId || canAddEntry && tournamentEntryOpen) && <EventDemoModal canExportFinance={canReadEventStatement} action={modalAction} event={event} divisions={divisions} teamSeeding={teamSeeding} onClose={result => { setAction(null); if (result?.refresh) onRefresh?.(); }} onMove={canMovePlatformEntries || !canManagePayments && hostMoveOptions(action.team) ? openDivisionMove : undefined}
@@ -1828,6 +1832,11 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     platform={!localFixture && Boolean(userId) && permissions?.role === 'super_admin' && scope.id === 'all'}
     revision={playerRefresh} fixture={localFixture} />;
 
+  const inboxEventId = eventContext(location.search);
+  const eventRecord = page === 'event' && activeEvent?.is_manual && String(activeEvent.id) === inboxEventId;
+  if (inboxEventId && !acting && canSeeWorkspace && (canMessageEvents || canHelp) && (eventRecord || page === 'tournaments')) {
+    content = <EventInbox key={JSON.stringify([userId, scope.id, inboxEventId])} actor={userId} eventId={inboxEventId}>{content}</EventInbox>;
+  }
   return <div className="ap-root" data-collapsed={navCollapsed || undefined}>
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
     <Sidebar activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} actingPlayer={acting?.player} workspaces={workspaces} currentAdminUrl={superAdmin ? currentAdminUrl : null}

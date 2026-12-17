@@ -13,6 +13,7 @@ import { helpTicketFromSearch } from '../../utils/helpLinks';
 import { CommunicationFeedback, CommunicationHeading, CommunicationPages } from './CommunicationControls';
 import { communicationDate } from './communicationDate';
 import { eventContext } from './communicationEvent.js';
+import { useEventInbox } from './eventInbox.js';
 
 const statusTone = { resolved: 'positive', waiting_on_player: 'warning', open: 'info' };
 const HelpStatus = ({ value }) => <span className={`ap-status ap-status--${statusTone[value] || 'neutral'}`}>{helpStatusText[value] || '—'}</span>;
@@ -115,6 +116,7 @@ function HelpWorkspace({ eventId, pendingCount, request, picker, embedded }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { unread, revision, refresh } = useHelpUnread(!request);
+  const { refresh: refreshCounts } = useEventInbox();
   const closeTicket = () => {
     const params = new URLSearchParams(location.search);
     if (!params.has('ticket')) return;
@@ -127,7 +129,7 @@ function HelpWorkspace({ eventId, pendingCount, request, picker, embedded }) {
     params.delete('ticket');
     navigate({ pathname: location.pathname, search: params.toString(), hash: location.hash }, { replace: true, state: location.state });
   };
-  const controller = useStaffHelpRequests({ request, revision, eventId, initialTicket: helpTicketFromSearch(location.search), onChange: refresh, onCloseTicket: closeTicket });
+  const controller = useStaffHelpRequests({ request, revision, eventId, initialTicket: helpTicketFromSearch(location.search), onChange: refreshCounts || refresh, onCloseTicket: closeTicket });
   const { signedIn, thread, loading, busy, error, threadError, back } = controller;
   return (
     <section className="ap-communications" aria-label="Help requests">
