@@ -1,4 +1,5 @@
 .cw-workspace {min-width:0;}
+.ap-status--spt {background:var(--ap-violet);color:var(--ap-on-accent);}
 .cw-record-statuses {display:flex;flex-wrap:wrap;gap:16px 24px;margin:16px 0 0;}
 .cw-record-statuses dt {margin-bottom:6px;color:var(--ap-muted);font-size:11px;font-weight:500;}
 .cw-record-statuses dd {margin:0;}

@@ -56,8 +56,27 @@ function SavedEdits({ history }) {
   </section>;
 }
 
+function entryFeeLabel(fee) {
+  if (fee == null || fee === '') return 'Not set';
+  return Number(fee) === 0 ? 'Free' : moneyLabel(fee);
+}
+
+function DivisionFees({ divisions, defaultFee }) {
+  return <table className="of-division-fees" aria-label="Divisions and entry fees">
+    <thead><tr>
+      <th scope="col">Requested divisions ({divisions.length})</th>
+      <th scope="col">Entry fee per player</th>
+    </tr></thead>
+    <tbody>{divisions.map(division => <tr key={division.id}>
+      <th scope="row">{division.name || 'Unnamed division'}</th>
+      <td>{entryFeeLabel(division.entry_fee ?? defaultFee)}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
 export function SanctionReview({ review, federation }) {
   const { row, history, federationOnly } = review;
+  const divisions = row.tournament_divisions;
   const tier = row.sapa_status?.trim();
   const ranked = tier && tier.toLowerCase() !== 'none';
   const amendment = row.pending_changes_status === 'pending';
@@ -69,9 +88,12 @@ export function SanctionReview({ review, federation }) {
     ['Event dates', [dates.join(' – ') || 'No date supplied', times.join(' – ')].filter(Boolean).join(' · ')],
     ['Venue', [row.venue, row.city].filter(Boolean).join(' · ') || 'No venue supplied'],
     ['Match format', row.default_match_format],
-    ['Entry fee', row.entry_fee != null && moneyLabel(row.entry_fee)],
     ['Ranking points', row.points != null && textValue(row.points)],
     ['Licence required by default', row.license_required_default != null && textValue(row.license_required_default)],
+    ['Early bird fee per player', row.early_bird_fee != null && row.early_bird_ends_at
+      && `${entryFeeLabel(row.early_bird_fee)} until ${formatAuditDate(row.early_bird_ends_at, true)}`],
+    ['Requested divisions', !divisions.length && 'None listed'],
+    ['Entry fee', !divisions.length && entryFeeLabel(row.entry_fee)],
   ];
   return <>
     <div className="of-request-details">{[
@@ -94,6 +116,7 @@ export function SanctionReview({ review, federation }) {
       {!ranked && <div><dt>Requested tier</dt><dd>{tier ? 'Unranked' : 'No tier supplied'}</dd></div>}
       {details.map(([label, value]) => (value || value === 0) && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
+    {divisions.length > 0 && <DivisionFees divisions={divisions} defaultFee={row.entry_fee} />}
     {row.sanctioning_details && <details className="of-sanction-terms">
       <summary>Sanctioning details</summary><p>{reviewValue('sanctioning_details', row.sanctioning_details)}</p>
     </details>}

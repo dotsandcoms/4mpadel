@@ -287,5 +287,25 @@ SELECT pg_temp.expect((SELECT count(*) FROM public.event_registrations WHERE ema
 SELECT pg_temp.expect(NOT has_function_privilege('authenticated','private.archive_withdrawn_registration_conflict()','execute')
     AND NOT has_function_privilege('anon','private.archive_withdrawn_registration_conflict()','execute')
     AND NOT has_function_privilege('service_role','private.archive_withdrawn_registration_conflict()','execute'),'archival helper is trigger-only');
+
+-- Apply the new default after the older events exist, including one opted into late payments.
+\ir ../supabase/migrations/20261217185331_division_late_payments.sql
+SELECT pg_temp.expect((SELECT allow_payments_after_close FROM public.calendar WHERE id=103),'preserve existing opt-in');
+INSERT INTO public.calendar(id,registration_closes_at) VALUES(2105,now()-interval '1 hour');
+SELECT pg_temp.expect((SELECT NOT allow_payments_after_close FROM public.calendar WHERE id=2105),'new events default to no');
+SELECT pg_temp.expect((SELECT bool_and(allow_payments_after_close IS NULL) FROM public.tournament_divisions),'old divisions inherit');
+UPDATE public.tournament_divisions SET allow_payments_after_close=false WHERE event_id=103;
+SELECT pg_temp.must_fail($q$SELECT public.assert_event_registration_payments_open('[{"event_id":103,"division_id":"00000000-0000-0000-0000-000000000013"}]')$q$,'Payments have closed');
+SELECT pg_temp.must_fail($q$SELECT public.assert_event_registration_payments_open('[{"event_id":103,"division":" legacy "}]')$q$,'Payments have closed');
+UPDATE public.tournament_divisions SET allow_payments_after_close=NULL WHERE event_id=103;
+SELECT public.assert_event_registration_payments_open('[{"event_id":103,"division":"Legacy"}]');
+UPDATE public.calendar SET allow_payments_after_close=false WHERE id=103;
+UPDATE public.tournament_divisions SET allow_payments_after_close=true WHERE event_id=103;
+INSERT INTO public.payments(status,payment_type,metadata) VALUES('processing','event_entry_fee','{"source":"manual_event","registration_rows":[{"event_id":103,"division":"Legacy","email":"owner-a"}]}');
+SELECT pg_temp.must_fail($q$INSERT INTO public.payments(status,payment_type,metadata) VALUES('processing','event_entry_fee','{"source":"manual_event","registration_rows":[{"event_id":103,"division":"Legacy","email":"new-even-with-override"}]}')$q$,'Registration has closed');
+INSERT INTO public.tournament_divisions(id,event_id,name) VALUES('00000000-0000-0000-0000-000000000014',103,'Open');
+SELECT pg_temp.must_fail($q$SELECT public.assert_event_registration_payments_open('[{"event_id":103,"division":"Legacy"},{"event_id":103,"division":"Open"}]')$q$,'Payments have closed');
+SELECT pg_temp.expect(NOT has_function_privilege('anon','public.assert_event_registration_payments_open(jsonb)','execute'),'anonymous check still denied');
+
 ROLLBACK;
 \echo 'Division capacity checks passed'
