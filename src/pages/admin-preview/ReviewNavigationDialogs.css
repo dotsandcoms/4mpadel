@@ -28,7 +28,11 @@
 .ap-inbox-row > :is(a,button) { display: flex; gap: 12px; text-align: left; padding: 0; color: var(--ap-ink); border: 0; background: transparent; text-decoration: none; cursor: pointer; }
 .ap-inbox-icon { display: grid; place-items: center; flex: 0 0 34px; height: 34px; color: var(--ap-accent); background: #e3efff; border-radius: 10px; }
 .ap-inbox-copy { display: grid; min-width: 0; gap: 4px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.45; color: var(--ap-muted); }
-.ap-inbox-copy strong { color: var(--ap-ink); font-size: 14px; }
+.ap-inbox-copy strong { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--ap-ink); font-size: 14px; }
+.ap-inbox-unread {
+  padding: 2px 7px; border-radius: 6px; color: var(--ap-on-accent); background: var(--ap-accent);
+  font-size: 11px; font-weight: 750; line-height: 1.45;
+}
 .ap-inbox-link { display: flex; align-items: center; gap: 3px; font-size: 12px; color: var(--ap-accent); font-weight: 750; }
 .ap-inbox-row > :is(a,button):hover .ap-inbox-link { text-decoration: underline; }
 .ap-inbox-meta { display: flex; flex-direction: column; gap: 9px; align-items: flex-end; color: var(--ap-muted); font-size: 11px; }

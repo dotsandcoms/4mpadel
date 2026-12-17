@@ -56,7 +56,10 @@ test('live shell shows role-specific notices, refreshes unread activity, and sea
   await page.setContent('<div id="app"></div>');
   await page.addStyleTag({ path: 'src/pages/admin-preview/ReviewNavigationDialogs.css' });
   await page.evaluate(() => {
-    window.items = [{ id: '1', page: 'calendar', source: '456', kind: 'event_approval', pending: true, detail: 'Test Cup', read: false }];
+    window.items = [
+      { id: '1', page: 'calendar', source: '456', kind: 'event_approval', pending: true, detail: 'Test Cup', read: false, happened: '2026-12-15T10:00:00Z' },
+      { id: '3', page: 'federations', kind: 'federation_approval', pending: true, detail: 'Older request', read: true, happened: '2026-12-13T10:00:00Z' },
+    ];
     window.client = {
       rpc(name, args) {
         if (name !== 'admin_live_inbox') throw Error('Unexpected RPC');
@@ -79,16 +82,24 @@ test('live shell shows role-specific notices, refreshes unread activity, and sea
   await page.waitForSelector('.hosted-review-notice a[href="/legacy-admin"]');
   await page.waitForFunction(() => document.querySelector('.ap-notification-count')?.textContent === '1');
   await page.evaluate(() => {
-    window.items.push({ id: '2', kind: 'player', page: 'players', pending: false, detail: 'Test entry', read: false });
+    window.items.push({ id: '2', kind: 'player', page: 'players', pending: false, detail: 'Test entry', read: false, happened: '2026-12-17T10:00:00Z' });
     window.dispatchEvent(new Event('focus'));
   });
   await page.waitForSelector('.ap-bell-new');
   assert.equal(await page.$eval('.ap-notification-count', el => el.textContent), '2');
   await page.click('button[aria-label^="Open notifications"]');
   await page.waitForSelector('.ap-inbox-row a[href*="reviewEvent=456"]');
+  const rowDetails = (selector = '.ap-inbox') => page.$$eval(selector + ' .ap-inbox-detail', nodes => nodes.map(node => node.textContent));
+  assert.deepEqual(await rowDetails(), ['Test entry', 'Test Cup', 'Older request']);
+  assert.deepEqual(await page.$$eval('.ap-inbox-unread', nodes => nodes.map(node => node.textContent)), ['Unread', 'Unread']);
+  await page.click('.ap-inbox-row:has(a) .ap-inbox-meta button');
+  await page.waitForFunction(() => document.querySelector('.ap-notification-count')?.textContent === '1');
+  assert.deepEqual(await rowDetails('section[aria-label="Unread"]'), ['Test entry']);
+  assert.deepEqual(await rowDetails('section[aria-label="Needs attention"]'), ['Test Cup', 'Older request']);
   await page.click('.ap-inbox-tools button');
   await page.waitForSelector('.ap-notification-count', { hidden: true });
-  assert.equal((await page.$$('.ap-inbox-row')).length, 2);
+  assert.equal(await page.$('.ap-inbox-unread'), null);
+  assert.deepEqual(await rowDetails(), ['Test Cup', 'Older request', 'Test entry']);
   await page.keyboard.press('Escape');
   await page.click('.ap-create');
   await page.waitForSelector('.ap-create-choices');
