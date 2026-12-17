@@ -30,7 +30,8 @@ export function directoryLicense(player) {
   return { key: 'unknown', label: 'Licence needs checking', tone: 'neutral' };
 }
 
-export const isPublicPlayer = (player) => player.approved !== false && player.paid_registration === true && player.license_type === 'full';
+// Match the public.players_public view used by the Players directory.
+export const isPublicPlayer = (player) => player.approved === true;
 export const textValue = (value, fallback = 'Not recorded') => {
   if (value == null || value === '') return fallback;
   if (typeof value === 'boolean') return value ? 'Yes' : 'No';
