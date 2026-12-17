@@ -20,6 +20,20 @@ function fixture() {
     sanctioning_details: '<p>Open to all players.</p><script>throw 1</script>',
     pending_changes_status: 'pending', pending_changes: { venue: 'Unapproved venue' },
   });
+  events[3].category_fees = { 'Mixed Open': 180 };
+  Object.assign(events[4], {
+    entry_fee: 300, tournament_divisions: [{ id: 'open', name: 'Open', entry_fee: null }],
+  });
+  Object.assign(events[5], {
+    entry_fee: null, early_bird_fee: 200, early_bird_ends_at: '2027-02-01T12:00:00Z',
+    tournament_divisions: [
+      { id: 'b', name: 'Mixed Social', sort_order: 2, entry_fee: 0 },
+      { id: 'a', name: 'Ladies Intermediate', sort_order: 1, entry_fee: '275.50' },
+      { id: 'c', name: 'Juniors', sort_order: 3, entry_fee: null },
+      { id: 'd', name: 'Inactive', sort_order: 4, entry_fee: 150, is_active: false },
+      { id: 'e', name: 'Cancelled', sort_order: 5, entry_fee: 400, cancelled_at: '2026-12-16' },
+    ],
+  });
   const activity = [
     { entity_type: 'event', action: 'event.updated', entity_id: '1', organisation_id: 'host',
       created_at: '2025-11-07T10:00:00Z', venue: { from: 'Old Courts', to: 'Central Courts' },
@@ -31,9 +45,9 @@ function fixture() {
     auth: { getUser: async () => ({ data: session }) }, rpc: async () => ({ data: true }),
     from(table) {
       let rows = { federations: [federation], organisations: [], calendar: events, org_audit_log: activity }[table];
-      let patch;
+      let patch, projection;
       return {
-        select() { return this; }, order() { return this; }, or() { return this; },
+        select(fields) { projection = fields; return this; }, order() { return this; }, or() { return this; },
         in(field, values) { rows = rows.filter(row => values.includes(row[field])); return this; },
         limit(count) { rows = rows.slice(0, count); return this; },
         eq(field, value) { rows = rows.filter(row => String(row[field]) === String(value)); return this; },
@@ -44,7 +58,9 @@ function fixture() {
         update(data) { patch = data; return this; },
         maybeSingle() {
           if (patch) Object.assign(rows[0], patch);
-          return { data: structuredClone(rows[0]) };
+          const data = structuredClone(rows[0]);
+          if (data && !projection.includes('tournament_divisions(')) delete data.tournament_divisions;
+          return { data };
         },
       };
     },
@@ -105,16 +121,40 @@ test('one federation opens a request queue, reviews the selected event and shows
     assert.match(await reviewText(), /4M reviews publication separately/);
     assert.match(await reviewText(), /No amendment is pending/);
     assert.doesNotMatch(await reviewText(), /Old Courts|Submitted|Proposed/);
+    assert.match(await reviewText(), /Early bird fee per player\s+R\s*200.*until 0?1 Feb 2027.*14:00/);
+    const divisionRows = () => page.$$eval('.of-division-fees tbody tr', rows =>
+      rows.map(row => [row.cells[0].innerText, row.cells[1].innerText.replace(/\s/g, ' ')]));
+    assert.deepEqual(await divisionRows(), [
+      ['Ladies Intermediate', 'R 275,50'], ['Mixed Social', 'Free'], ['Juniors', 'Not set'],
+    ]);
+    await page.setViewport({ width: 320, height: 720 });
+    assert.equal(await page.$eval(review, el => el.scrollWidth <= el.clientWidth), true);
+    await page.click(review + ' [aria-pressed]:first-child');
+    await page.evaluate(() => { window.events[5].tournament_divisions[1].entry_fee = 350; });
+    await page.click(review + ' .ap-primary');
+    await page.waitForSelector(review + ' [role="alert"]');
+    assert.match(await reviewText(), /record changed/);
+    assert.equal(await page.evaluate(() => window.events[5].federation_sanction_status), 'pending');
+    await page.setViewport({ width: 1280, height: 900 });
     await page.keyboard.press('Escape');
     await page.waitForSelector(review, { hidden: true });
     await page.waitForSelector('.of-requests li:last-child button:focus');
     await page.keyboard.press('Enter');
     await page.waitForSelector(review);
+    assert.deepEqual((await divisionRows())[0], ['Ladies Intermediate', 'R 350,00']);
+    await page.evaluate(() => window.events[5].tournament_divisions.reverse());
     await page.click(review + ' [aria-pressed]:first-child');
     assert.equal(await page.evaluate(() => window.events[5].federation_sanction_status), 'pending');
     await page.click(review + ' .ap-primary');
     await page.waitForFunction(() => document.querySelectorAll('.of-requests li').length === 5);
     assert.deepEqual(await page.evaluate(() => [window.events[5].federation_sanction_status, window.events[5].is_visible]), ['approved', false]);
+    for (const [event, expected] of [[4, ['Mixed Open', 'R 180,00']], [5, ['Open', 'R 300,00']]]) {
+      await page.click(`[aria-label="Review sanction for Regional Padel Open ${event}"]`);
+      await page.waitForSelector(review);
+      assert.deepEqual(await divisionRows(), [expected]);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector(review, { hidden: true });
+    }
     await page.click('.ap-review-tabs button:first-child');
     await page.setViewport({ width: 320, height: 720 });
     assert.equal(await page.$eval('.of-table', el => el.scrollWidth <= el.clientWidth), true);
@@ -139,6 +179,7 @@ test('one federation opens a request queue, reviews the selected event and shows
     assert.match(bronze, /event dates have passed/);
     assert.match(bronze, /09:00 – 16:00/);
     assert.match(bronze, /Entry fee\s+R\s*250/);
+    assert.match(bronze, /Requested divisions\s+None listed/);
     assert.match(bronze, /Before\s+Old Courts\s+After\s+Central Courts/);
     assert.doesNotMatch(bronze, /Private data|Secret|Previous request|Unapproved venue/);
     assert.equal(await page.$eval(review, el => el.scrollWidth <= el.clientWidth), true);
