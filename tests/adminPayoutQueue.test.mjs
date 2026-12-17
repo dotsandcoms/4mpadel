@@ -59,6 +59,9 @@ test('platform payout queue identifies pending requests and opens the correct or
         };
       },
       rpc(name, {p_action, p_org_id, p_event_ids}) {
+        if (name === 'event_settlement_status') return { data:p_event_ids.map(event_id => ({
+          event_id, stage:'Complete', days:3, sapa:event_id === 23, hold:event_id === 23 ? 'signoff' : null,
+        })) };
         if (name === 'event_finance_overview_source') {
           return { data:{ events:[{id:p_event_ids[0]}], registrations:[], payments:[], divisions:[], refunds:[] } };
         }
@@ -83,12 +86,17 @@ test('platform payout queue identifies pending requests and opens the correct or
   await page.click('.po-queue li button');
   await page.waitForSelector('.po-totals');
   assert.deepEqual(await page.evaluate(() => window.loaded), ['south',23]);
+  const held = await page.$eval('tr[data-highlighted="true"]', row => row.textContent);
+  assert.match(held, /sign off the SAPA results/);
+  assert.doesNotMatch(held, /Mark paid/);
+  assert.match(held, /Cancel request/);
   assert.match(await page.$eval('tr[data-highlighted="true"]', node => node.textContent), /Summer Series Finals/);
   assert.deepEqual(await page.evaluate(() => window.calls.map(call => call[1])), ['list','list','summary','list']);
   await page.click('.po-queue li:last-child button');
   await page.waitForFunction(() => document.querySelector('tr[data-highlighted="true"]')?.textContent.includes('Winter Open'));
   await page.waitForSelector('.po-totals');
   assert.deepEqual(await page.evaluate(() => window.loaded), ['north',9]);
+  assert.match(await page.$eval('tr[data-highlighted="true"]', row => row.textContent), /Mark paid/);
   await page.evaluate(() => window.show(0));
   await page.waitForFunction(() => !document.querySelector('.ap-tab-count') && document.body.innerText.includes('No payout requests are waiting'));
   await page.evaluate(() => { window.offline = true; window.show(2); });

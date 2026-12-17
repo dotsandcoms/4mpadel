@@ -1161,7 +1161,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
   const stage = managedEventStage(managedEvent);
   const phase = event.event_status === 'cancelled' ? { label: 'Cancelled', tone: 'danger' }
     : completion.loading || completion.error ? { label: completion.loading ? 'Loading status…' : 'Status unavailable', tone: 'neutral' }
-    : { label: stage, tone: { Completed: 'positive', 'In progress': 'positive', Upcoming: 'info', 'Awaiting completion': 'amber' }[stage] || 'neutral' };
+    : { label: stage, tone: { Complete: 'positive', Live: 'positive', Upcoming: 'info', 'Check dates': 'amber' }[stage] || 'neutral' };
   const tabs = ['Overview', ...(canManageLeague && tab === 'League' ? ['League'] : []),
     ...(showTeamLeague ? ['Team league'] : []), ...(showClubLeague ? ['Club league'] : []),
     'Teams', 'Solo entries', 'Registrations', 'Needs attention', 'Draws', ...(eventMessages ? ['Messaging'] : []), ...(eventHelp ? ['Help requests'] : []), 'Income statement', 'Activity log'];
@@ -1641,6 +1641,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
       if (payload.event?.id) nextQuery.set('event', payload.event.id);
       else nextQuery.delete('event');
     }
+    if (target === 'events' && payload.view === 'financial') nextQuery.set('view', 'financial');
+    if (target === 'event' && payload.tab === 'statement') nextQuery.set('tab', 'statement');
     if (target === 'event' && payload.hostDraw) {
       nextQuery.set('action', 'host-draw');
       nextQuery.set('tab', 'draws');
@@ -1770,6 +1772,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
   else if (page === 'events' && data.error) content = <section className="ap-section ap-live-loading"><h2>Event Manager could not be loaded</h2><p>{data.error}</p><button className="ap-secondary" onClick={data.reload}>Try again</button></section>;
   else if (page === 'events') content = <EventManagerDashboard key={eventListKey} events={data.events} registrations={data.registrations} go={go} session={session} scopeId={scope.id} canOpenCalendar={canOpen('calendar')} canReadSnapshots={Boolean(session) && !localFixture}
     cache={eventManagerCache} refreshingEvents={data.refreshingEvents}
+    canViewFinance={platformAdmin} financialView={queryParams.get('view') === 'financial'}
     showBronzeEvents={bronzePreference?.key === eventListKey && bronzePreference.value} onShowBronzeEvents={value => setBronzePreference({ key: eventListKey, value })}
     canBulkSyncRankedin={platformAdmin} canRemoveEvents={platformAdmin} onRefresh={data.reload} />;
   else if (page === 'event' && focusEventId && data.loading) content = <section className="ap-section ap-live-loading"><LoaderCircle className="ap-spin" /><h2>Loading the live event</h2><p>Reading the event, registrations, payments, divisions and activity available to your admin account.</p></section>;
@@ -1784,7 +1787,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = '/admin-l
     </WorkspaceRecovery>;
   else if (page === 'event' && focusEventId && !activeEvent.is_manual) content = <EventParticipantsWorkspace
     key={`${activeEvent.id}-${session?.user?.id}-${scope.id}`} event={activeEvent} go={go} session={session} scopeId={scope.id}
-    initialView={queryParams.get('tab') === 'statement' ? 'dashboard' : 'table'} onRefresh={data.reload} canEditFee={platformAdmin}
+    initialView={queryParams.get('tab') === 'statement' ? 'dashboard' : 'table'} onRefresh={data.reload} canEditFee={platformAdmin} canManagePayments={platformAdmin}
     onOpenEventMessages={onOpenEventMessages} onOpenEventHelp={onOpenEventHelp} />;
   else if (page === 'event' && focusEventId) content = <LiveEventCommandCentre key={`${scope.id}:${focusEventId}`} initialTab={queryParams.get('tab')} initialAction={queryParams.get('action')} initialRegistrationId={queryParams.get('registration')} initialDivisionId={queryParams.get('division')} session={session} scopeId={scope.id} event={activeEvent} registrations={data.registrations} payments={data.payments} divisions={data.divisions} activity={data.activity} draws={data.draws} refunds={data.refunds} go={go} financeRestricted={permissions?.role !== 'super_admin' || (localLivePreview && !session)} canAwardQuickPoints={Boolean(session) && !localFixture && permissions?.role === 'super_admin' && scope.id === 'all'} canManagePayments={platformAdmin}
     canOpenRegistrations={canOpen('registrations')}

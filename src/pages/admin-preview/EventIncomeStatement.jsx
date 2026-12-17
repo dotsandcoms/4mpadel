@@ -184,7 +184,8 @@ export default function EventIncomeStatement({
                 </dl>
                 {(openPayouts || canRecordInterim) && <div className="ap-settlement-actions">
                     {openPayouts}
-                    {canRecordInterim && <button type="button" className="ap-secondary" onClick={() => setPayoutReview({ key, client })}>Record interim payment</button>}
+                    {canRecordInterim && data.hold && <p role="status">{data.hold}</p>}
+                    {canRecordInterim && !data.hold && <button type="button" className="ap-secondary" onClick={() => setPayoutReview({ key, client })}>Record interim payment</button>}
                 </div>}
             </section>
             <section className="ap-section ap-settlement">

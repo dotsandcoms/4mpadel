@@ -19,13 +19,13 @@ const eventDay = (value) => {
 };
 
 export function managedEventStage(event, now = new Date()) {
-    if (event.management_completed_at) return 'Completed';
+    if (event.cancelled_at || ['cancelled', 'canceled', 'withdrawn'].includes(event.event_status?.toLowerCase())) return 'Cancelled';
     const today = dayFormatter.format(now);
     const start = eventDay(event.start_date);
     const end = eventDay(event.end_date) || start;
-    if (!start) return 'Active';
+    if (!start || end < start) return 'Check dates';
     if (start > today) return 'Upcoming';
-    return end >= today ? 'In progress' : 'Awaiting completion';
+    return end > today || (end === today && !event.management_completed_at) ? 'Live' : 'Complete';
 }
 
 export async function loadManagedEventCompletions(client, eventIds) {

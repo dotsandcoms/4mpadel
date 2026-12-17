@@ -12,6 +12,8 @@ import { loadManagedEventCompletions } from './eventManagementCompletion.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import { verifyImportedParticipantWrite } from './importedParticipantActions.js';
 import { importedParticipantSettlement, loadImportedFinance, prepareImportedParticipantExport } from './importedParticipantFinance.js';
+import EventInterimPayoutDialog from './EventInterimPayoutDialog.jsx';
+import { loadSettlementStates, payoutHold, settlementAction } from './settlementReview.js';
 import EventFeeEditor from './EventFeeEditor.jsx';
 import { formatEventFee } from '../../utils/registrationFinance.js';
 import RecordLoading from './RecordLoading.jsx';
@@ -23,7 +25,7 @@ const EMPTY_FILTERS = { query: '', division: '', profile: '', licence: '', payme
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 
 export default function EventParticipantsWorkspace({ event, go, client = supabase, session, scopeId = 'all',
-  onRefresh, canEditFee = false, initialView = 'table', onOpenEventMessages, onOpenEventHelp }) {
+  onRefresh, canEditFee = false, canManagePayments = false, initialView = 'table', onOpenEventMessages, onOpenEventHelp }) {
   const [retry, setRetry] = useState(0);
   const userId = session?.user?.id;
   const [identity, setIdentity] = useState({ client, eventId: event.id, userId, scopeId, retry, initialView, generation: 0 });
@@ -33,10 +35,10 @@ export default function EventParticipantsWorkspace({ event, go, client = supabas
     return null;
   }
   return <EventParticipantsContent key={identity.generation}
-    {...{ event, go, client, session, scopeId, onRefresh, canEditFee, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }} />;
+    {...{ event, go, client, session, scopeId, onRefresh, canEditFee, canManagePayments, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }} />;
 }
 
-function EventParticipantsContent({ event, go, client, session, scopeId, onRefresh, canEditFee, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }) {
+function EventParticipantsContent({ event, go, client, session, scopeId, onRefresh, canEditFee, canManagePayments, setRetry, initialView, onOpenEventMessages, onOpenEventHelp }) {
   const [state, setState] = useState({ loading: true, rows: [], error: '' });
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -48,6 +50,8 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
   ]);
   const [completion, setCompletion] = useState({ loading: true });
   const [finance, setFinance] = useState({ loading: true });
+  const [recording, setRecording] = useState(false);
+  const paymentAccess = canManagePayments && scopeId === 'all';
   const [financeRevision, setFinanceRevision] = useState(0);
   const [view, setView] = useState(initialView === 'dashboard' ? 'dashboard' : 'table');
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -69,16 +73,22 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
         loadManagedEventCompletions(client, [event.id])
           .then(map => { if (!controller.signal.aborted) setCompletion({ loading: false, value: map.get(Number(event.id)) || null }); })
           .catch(error => { if (!controller.signal.aborted) setCompletion({ loading: false, error: error.message }); }),
-        loadImportedFinance(access).then(data => { if (!controller.signal.aborted) setFinance({ data }); })
+        loadImportedFinance(access).then(async data => {
+          const check = paymentAccess && data
+            ? await loadSettlementStates(client, [Number(event.id)], controller.signal)
+              .then(states => states.get(Number(event.id))).catch(() => null) : null;
+          if (!controller.signal.aborted) setFinance({ data, check });
+        })
           .catch(error => { if (!controller.signal.aborted) setFinance({ error: error.message }); }),
       ]);
     }
     load().catch(error => { if (!controller.signal.aborted) setState({ loading: false, rows: [], error: error.message }); });
     return () => { controller.abort(); pendingExport.current?.abort(); };
-  }, [client, event.id, expectedUserId, scopeId, financeRevision]);
+  }, [client, event.id, expectedUserId, scopeId, financeRevision, paymentAccess]);
 
   const snapshot = useMemo(() => participantSnapshot(event, state.rows), [event, state.rows]);
   const settlement = useMemo(() => finance.data ? importedParticipantSettlement(event, state.rows, finance.data) : null, [event, state.rows, finance.data]);
+  const canRecord = paymentAccess && writeAccess && settlement && settlementAction(finance.check, settlement).target === 'pay';
   const canSync = writeAccess && Boolean(importedRankedinId(event)) && event.event_status !== 'cancelled';
   const rankedin = publicParticipantTournament(event);
   const divisions = [...new Set(state.rows.map(row => row.class_name).filter(Boolean))].sort();
@@ -153,6 +163,9 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
               setFinance({ loading: true });
               setFinanceRevision(value => value + 1);
             }} />}
+          {paymentAccess && writeAccess && settlement && payoutHold(finance.check) && <p>{payoutHold(finance.check)}</p>}
+          {canRecord && <button type="button" className="ap-secondary" disabled={locked}
+            onClick={() => setRecording(true)}>Record organiser payment</button>}
         </ParticipantDashboard> : <>
           <div className="ap-imported-filter-tools">
             <label className="ap-filter-search"><Search size={17} aria-hidden="true" /><span className="ap-visually-hidden">Search participants</span>
@@ -197,6 +210,11 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
           <p className="ap-table-foot">Showing {rows.length} of {state.rows.length} imported entries.</p>
         </>}
       </>}
+    {canRecord && recording && <EventInterimPayoutDialog client={client} session={session} scopeId={scopeId}
+      event={{ ...event, ...finance.data.event }} maxAmount={settlement.dueToOrg} onClose={result => {
+        setRecording(false);
+        if (result.refresh) { reload(); onRefresh?.(); }
+      }} />}
     {action && <ActionDialog key={`${action.type}:${action.participant?.id || ''}`} client={client} event={event} session={session}
       scopeId={scopeId} action={action.type} participant={action.participant} onBusyChange={setBusy} onClose={closeAction} />}
   </>;
