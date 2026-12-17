@@ -91,6 +91,7 @@
 .ap-tournament .tm-field-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .ap-tournament .tm-round-planning-row{min-inline-size:0}
 .ap-tournament .tm-round-planning-row legend{max-inline-size:100%;overflow-wrap:anywhere}
+.ap-tournament .tm-timed-rules{grid-column:1/-1}
 .ap-tournament .tm-round-formats .tm-field-row,
 .ap-tournament .tm-round-planning-row .tm-field-row{grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr))}
 .ap-tournament .tm-round-planning-row .tm-button[aria-disabled="true"]{opacity:.55;cursor:default}

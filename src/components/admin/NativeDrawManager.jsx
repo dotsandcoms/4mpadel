@@ -26,7 +26,8 @@ import { useRankedin } from '../../hooks/useRankedin';
 import DrawBracketPreview from './DrawBracketPreview';
 import MatchScoreDialog from './MatchScoreDialog';
 import { MatchFormatField, RoundFormatFields } from './MatchFormatFields.jsx';
-import { changeCompetitionFormat } from '../../utils/matchFormat.js';
+import { validCourtNumbers, venueCourts, venueDays } from '../../utils/timedRoundRobin.js';
+import { changeCompetitionFormat, isTimedRoundRobin, TIMED_GAMES } from '../../utils/matchFormat.js';
 import RecordedMatchResults from './RecordedMatchResults';
 import { matchScoreText, pricePlacement, buildRankingAwardRows } from '../../utils/matchResult';
 import DrawSchedulingBoard from './DrawSchedulingBoard';
@@ -171,12 +172,17 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
     const [showDrawConfiguration, setShowDrawConfiguration] = useState(true);
     const [drawFormat, setDrawFormat] = useState('knockout');
     const [matchRules, setMatchRules] = useState({ sets_to_win: 2, match_tiebreak: false });
-    const changeMatchRules = ({ sets_to_win, match_tiebreak, match_format }) => {
+    const changeMatchRules = ({ format, sets_to_win, match_tiebreak, match_format }) => {
+        if (isTimedRoundRobin({ format, match_format })) {
+            setGroupCount('1');
+            if (!isTimedRoundRobin({ format, ...matchRules })) setDraft(null);
+        }
         setMatchRules({ sets_to_win, match_tiebreak, match_format });
         if (draft) setDraftDirty(true);
     };
     const changeDrawFormat = format => {
         changeMatchRules(changeCompetitionFormat({ ...matchRules, format: drawFormat }, format));
+        if (format === 'group_only') setGroupCount('1');
         setDrawFormat(format);
         setDraft(null);
     };
@@ -229,6 +235,13 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
     const [, setSelectedPlayDate] = useState(() => String(event?.start_date || '').slice(0, 10));
     const [playDaysLoading, setPlayDaysLoading] = useState(false);
     const [playDaysSaving, setPlayDaysSaving] = useState(false);
+    const timedDay = divisions.length === 1 && isTimedRoundRobin({ format: drawFormat, ...matchRules });
+    useEffect(() => {
+        // Use consecutive rounds for a new timetable, preserving saved availability.
+        if (timedDay && !playDaysLoading) setPlayDays(days => days.map(day => day.id ? day : {
+            ...day, match_duration_minutes: TIMED_GAMES.minutes, minimum_break_minutes: 0,
+        }));
+    }, [timedDay, playDaysLoading]);
     const [newPlayDate, setNewPlayDate] = useState('');
 
     const division = divisions.find((item) => item.id === divisionId);
@@ -252,11 +265,13 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         }
     };
     const availableCourts = useMemo(() => {
+        const labels = venueCourts(savedDraw);
+        if (labels && divisions.length === 1) return labels;
         const courtCount = Math.max(Number(event?.courts_count) || 0, ...playDays.filter((day) => day.is_active).map((day) => Number(day.courts_count) || 0));
         return Number.isInteger(courtCount) && courtCount > 0
             ? Array.from({ length: courtCount }, (_, index) => `Court ${index + 1}`)
             : [];
-    }, [event?.courts_count, playDays]);
+    }, [event?.courts_count, playDays, savedDraw, divisions.length]);
     const divisionRegistrations = useMemo(() => registrations.filter(r => r.division_id === divisionId && String(r.status||'').toLowerCase() !== 'withdrawn'), [registrations,divisionId]);
     useEffect(() => {
         let active=true; setPlayerReview(null); setReviewError('');
@@ -605,7 +620,14 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 if (drawFormat === 'group_knockout' && (bracketSize.total < 2 || (qualificationMode === 'best_placed' && !extraTeams))) {
                     throw new Error('Choose a qualification that advances at least two teams and has an eligible next-place team if adding extras.');
                 }
+                if (drawFormat === 'group_only' && selectedGroupCount >= entries.length) {
+                    throw new Error('Use one group for a round robin where all teams play each other.');
+                }
+                if (isTimedRoundRobin(formatConfig) && matchRules.match_format.courts && !validCourtNumbers(matchRules.match_format.courts)) {
+                    throw new Error('Enter two different venue court numbers.');
+                }
                 setDraft(generateGroupStageDraft(entries, {
+                    timedGames: isTimedRoundRobin(formatConfig),
                     format: drawFormat, groupCount: selectedGroupCount, seedingMethod: 'native_ranking',
                     seededCount: effectiveSeedCount, groupSeeding,
                 }));
@@ -696,6 +718,9 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         if (!draft || !division) return;
         setSaving(true);
         try {
+            if (isTimedRoundRobin(formatConfig) && matchRules.match_format.courts && !validCourtNumbers(matchRules.match_format.courts)) {
+                throw new Error('Enter two different venue court numbers.');
+            }
             const hasElimination = ['knockout', 'group_knockout'].includes(draft.format);
             const isGroupDraw = ['group_only', 'group_knockout'].includes(draft.format);
             const scoringRules = { ...matchRules, golden_point: true, plate_mode: hasElimination ? plateMode : 'none', playoff_mode: hasElimination ? playoffMode : 'none', seeding_template_percent: Number(seedingTemplate), seeded_team_count: effectiveSeedCount, seeding_placement: 'grouped', ranking_source: rankingSource, player_review: playerReview };
@@ -952,7 +977,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         try {
             const scheduledDay = values.scheduled_start ? playDays.find((day) => day.play_date === values.scheduled_start.slice(0, 10)) : null;
             const scheduledEnd = scheduledStart && scheduledDay
-                ? new Date(scheduledStart.getTime() + Number(scheduledDay.match_duration_minutes) * 60_000)
+                ? new Date(scheduledStart.getTime() + (isTimedRoundRobin(savedDraw) ? TIMED_GAMES.minutes : Number(scheduledDay.match_duration_minutes)) * 60_000)
                 : null;
             const updates = {
                 court_name: String(values.court_name || '').trim() || null,
@@ -1080,7 +1105,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                     scheduledIndex += 1;
                     const localDate = toLocalDateTimeInput(scheduledStart).slice(0, 10);
                     const scheduledDay = playDays.find((day) => day.play_date === localDate);
-                    const durationMinutes = Number(scheduledDay?.match_duration_minutes) || intervalMinutes;
+                    const durationMinutes = isTimedRoundRobin(savedDraw) ? TIMED_GAMES.minutes : Number(scheduledDay?.match_duration_minutes) || intervalMinutes;
                     values.scheduled_start = scheduledStart.toISOString();
                     values.scheduled_end = new Date(scheduledStart.getTime() + durationMinutes * 60_000).toISOString();
                 }
@@ -1208,7 +1233,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                     ...item, winner_entry_id: result.winner, result_summary: result.summary,
                     status: result.kind === 'retirement' ? 'retired' : ['walkover', 'withdrawal'].includes(result.kind) ? 'walkover' : 'completed',
                 } : item);
-                const rows = calculateGroupStandings({ entries: draft.entries, matches: completedMatches, matchSets: nextSets, groupId: match.group_id }).map(standing => {
+                const rows = calculateGroupStandings({ entries: draft.entries, matches: completedMatches, matchSets: nextSets, groupId: match.group_id, timedGames: isTimedRoundRobin(savedDraw) }).map(standing => {
                     const row = { ...standing }; delete row.seed_number;
                     return { ...row, updated_at: new Date().toISOString() };
                 });
@@ -1769,9 +1794,9 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                         ].map(([value, title, description]) => <label key={value} className={`cursor-pointer rounded-xl border p-5 ${drawFormat === value ? 'border-padel-green bg-padel-green/5' : 'border-white/15 hover:border-white/40'}`}><span className="flex items-center gap-3"><input type="radio" name="draw-format" value={value} checked={drawFormat === value} disabled={!divisionId || settingsLocked || loadingSaved} onChange={() => { changeDrawFormat(value); setShowFormatChoices(false); }} onClick={() => { if (drawFormat === value) setShowFormatChoices(false); }} className="accent-padel-green" /><strong className="text-white">{title}</strong></span><span className="mt-2 block pl-6 text-sm leading-6 text-gray-400">{description}</span></label>)}</div></fieldset>}
 
 
-                        {activeDrawKind === 'main' && <MatchFormatField config={formatConfig} legacy
+                        {activeDrawKind === 'main' && <MatchFormatField config={formatConfig} teamCount={entries.length} singleDivision={divisions.length === 1} legacy
                             onChange={changeMatchRules} disabled={settingsLocked || loadingSaved || saving} />}
-                        {drawFormat !== 'knockout' && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Round robin groups<select disabled={settingsLocked} value={selectedGroupCount} onChange={event => { setGroupCount(event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white outline-none focus-visible:border-padel-green disabled:cursor-not-allowed disabled:opacity-50">{groupCountOptions.map((count) => <option key={count} value={count} className="text-black">{count === 1 ? '1 group' : `${count} groups`}</option>)}</select><span className="mt-2 block text-xs font-normal leading-4 text-gray-500">{selectedGroupCount === 1 ? `${entries.length} teams play in one round robin.` : `${entries.length} teams are distributed across ${selectedGroupCount} groups.`}</span></label>}
+                        {drawFormat !== 'knockout' && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Round robin groups<select disabled={settingsLocked || isTimedRoundRobin(formatConfig)} value={selectedGroupCount} onChange={event => { setGroupCount(event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white outline-none focus-visible:border-padel-green disabled:cursor-not-allowed disabled:opacity-50">{groupCountOptions.map((count) => <option key={count} value={count} className="text-black">{count === 1 ? '1 group' : `${count} groups`}</option>)}</select><span className="mt-2 block text-xs font-normal leading-4 text-gray-500">{selectedGroupCount === 1 ? `${entries.length} teams play in one round robin.` : `${entries.length} teams are distributed across ${selectedGroupCount} groups.`}</span></label>}
                         {['group_only', 'group_knockout'].includes(drawFormat) && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Group seeding
                             <select disabled={settingsLocked} value={groupSeeding} onChange={event => { setGroupSeeding(event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white">
                                 <option value="snake">Snake seeding (default)</option><option value="random_pots">Random draw within pots · fix seeds 1 and 2</option>
@@ -1818,6 +1843,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 </button>
                 {showDrawSetup && <>
                 {(draft.format || 'knockout') === 'knockout' ? <div id="draw-bracket-preview" className="scroll-mt-64 md:scroll-mt-36"><DrawBracketPreview matchSets={matchSets} matches={draft.matches} onSwapPositions={!settingsLocked && activeDrawKind === 'main' ? swapPreviewPositions : undefined} onMoveMatch={!settingsLocked && activeDrawKind === 'main' ? movePreviewMatch : undefined} swapDisabled={saving || loadingSaved} title={`${activeDrawKind === 'main' ? 'Main draw' : activeDrawKind === 'silver' ? 'Silver plate' : 'Bronze plate'} bracket preview`} /></div> : <DrawGroupPreview key={`${divisionId}:${savedDraw?.generated_at || 'preview'}`} draft={draft} standings={standings}
+                    timed={isTimedRoundRobin(formatConfig)} proposedCourts={venueCourts(formatConfig)}
                     mode={qualificationMode} places={places} minimumSize={minimumGroupSize} clubsByPlayer={clubsByPlayer}
                     editable={activeDrawKind === 'main' && (!savedDraw || ['draft', 'published', 'in_progress'].includes(savedDraw.status)) && !mainKnockoutMatches.length}
                     busy={saving || loadingSaved} audit={groupAudit} lastEdit={lastGroupEdit} onEdit={applyGroupEdit} onUndo={undoGroupEdit} />}
@@ -1832,7 +1858,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
             {((workspace === 'schedule' && ['draft', 'published', 'in_progress'].includes(savedDraw?.status) && !draftDirty) || (workspace === 'run' && ['published', 'in_progress'].includes(savedDraw?.status))) && draft && <div className="rounded-2xl border border-white/10 bg-[#101010] p-5">
                 {workspace === 'schedule' && <>
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-gray-400">{playDays.filter(day=>day.is_active).length} active play days · save bookings before publishing</p><button type="button" onClick={()=>setDrawer('play-days')} className="min-h-11 rounded-lg border border-white/20 px-4 py-2 text-sm text-gray-200">Edit play days & courts</button></div>
-                <DrawSchedulingBoard privateRehearsal={privateRehearsal} onDirtyChange={setScheduleDirty} divisionConfigs={workflowConfigs} onSaveDivisionPlan={saveDivisionSchedulePlan} divisions={divisions} alertHost={scheduleAlertHost} key={savedDraw.id} eventId={event.id} drawId={savedDraw.id} playDays={playDays} onSaved={(updates) => updates.forEach(({ id, ...values }) => updateLocalMatch(id, values))} />
+                <DrawSchedulingBoard privateRehearsal={privateRehearsal} onDirtyChange={setScheduleDirty} divisionConfigs={workflowConfigs} onSaveDivisionPlan={saveDivisionSchedulePlan} divisions={divisions} alertHost={scheduleAlertHost} key={savedDraw.id} eventId={event.id} drawId={savedDraw.id} playDays={divisions.length === 1 ? venueDays(playDays, [savedDraw]) : playDays} onSaved={(updates) => updates.forEach(({ id, ...values }) => updateLocalMatch(id, values))} />
                 <div className="mb-5 overflow-hidden rounded-xl border border-sky-300/25 bg-sky-300/[0.04]">
                     <button type="button" onClick={() => setShowBulkMatchSetup((current) => !current)} aria-expanded={showBulkMatchSetup} className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-sky-300/[0.05] focus-visible:outline focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-padel-green">
                         <span className="flex items-center gap-2">
@@ -1875,7 +1901,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 </>}
                 {workspace === 'run' && <>
 
-                <div className="mb-4"><p className="font-bold text-white">Record results</p><p className="text-xs text-gray-400">Enter game scores or set totals. The winner is selected automatically; live scores do not advance the bracket.</p></div>
+                <div className="mb-4"><p className="font-bold text-white">Record results</p><p className="text-xs text-gray-400">{isTimedRoundRobin(savedDraw) ? 'Enter games won in 30 minutes. If level, select the golden point winner.' : 'Enter game scores or set totals. The winner is selected automatically. Live scores do not advance the bracket.'}</p></div>
                 {activeDrawKind === 'main' && hasKnockoutStage && !draft.matches.some(m => m.round_code?.startsWith('places_')) && <div className="mb-5 rounded-xl border border-amber-300/30 bg-amber-300/5 p-4"><div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div><p className="font-bold text-white">Silver plate</p><p className="mt-1 text-xs text-gray-400">{!['double', 'triple'].includes(plateMode) ? 'This existing draw was published without a back draw. Enable a Silver plate to create one from its opening-round losers.' : silverPlate ? `The Silver plate is published${plateMode === 'triple' ? '; its opening-round losers can progress into Bronze.' : ''}` : silverPlateReady ? 'All opening-round main-draw matches are complete. Create the Silver plate from their losing teams.' : 'Complete every opening-round main-draw match to unlock the Silver plate.'}</p></div>{!['double', 'triple'].includes(plateMode) ? <button type="button" onClick={enableSilverPlate} disabled={saving} className="shrink-0 rounded-lg border border-amber-300/40 px-3 py-2 text-sm font-bold text-amber-200 hover:bg-amber-300/10 disabled:opacity-50">Enable Silver plate</button> : silverPlate ? <a href={`/native-draws/${event.slug}`} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center justify-center rounded-lg border border-amber-300/40 px-3 py-2 text-sm font-bold text-amber-200 hover:bg-amber-300/10">View Silver plate</a> : silverPlateReady && <button type="button" onClick={createSilverPlate} disabled={saving} className="shrink-0 rounded-lg bg-amber-300 px-3 py-2 text-sm font-bold text-black disabled:opacity-50">Create Silver plate</button>}</div></div>}
                 {activeDrawKind === 'silver' && draft.format === 'knockout' && plateMode === 'triple' && <div className="mb-5 rounded-xl border border-orange-400/30 bg-orange-400/5 p-4"><div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between"><div><p className="font-bold text-white">Bronze plate</p><p className="mt-1 text-xs text-gray-400">{bronzePlate ? 'The Bronze plate is published and can now be managed separately.' : silverPlateReady ? 'All opening-round Silver plate matches are complete. Create the Bronze plate from their losing teams.' : 'Complete every opening-round Silver plate match to unlock the Bronze plate.'}</p></div>{bronzePlate ? <a href={`/native-draws/${event.slug}`} target="_blank" rel="noreferrer" className="inline-flex shrink-0 items-center justify-center rounded-lg border border-orange-400/40 px-3 py-2 text-sm font-bold text-orange-200 hover:bg-orange-400/10">View Bronze plate</a> : silverPlateReady && <button type="button" onClick={createBronzePlate} disabled={saving} className="shrink-0 rounded-lg bg-orange-400 px-3 py-2 text-sm font-bold text-black disabled:opacity-50">Create Bronze plate</button>}</div></div>}
                 {draft.format === 'group_knockout' && (savedQualification || !mainKnockoutMatches.length) && <GroupQualificationReview
@@ -1888,7 +1914,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                         <div key={match.id} className="rounded-xl border border-white/10 bg-black/20 p-4">
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><p className="text-xs font-black uppercase tracking-widest text-gray-500">{match.round_label} · Match {match.bracket_position}</p><div className="flex items-center gap-2">{match.status === 'in_progress' && <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-400 px-2.5 py-1 text-[10px] font-black uppercase tracking-wide text-black"><Radio size={10} className="animate-pulse motion-reduce:animate-none" /> Live</span>}{match.status === 'scheduled' && <span className="rounded-full border border-sky-300/25 bg-sky-300/10 px-2.5 py-1 text-[10px] font-black uppercase tracking-wide text-sky-200">Scheduled</span>}</div></div>
                             {editingMatchId === match.id && <div className="mb-4 rounded-xl border border-sky-300/20 bg-sky-300/[0.04] p-4"><div className="mb-3 flex items-center justify-between gap-3"><div><p className="font-bold text-white">Match setup</p><p className="mt-1 text-xs text-gray-400">Court and time are visible on the public draw. You can still change them later.</p></div><CalendarClock size={18} className="text-sky-200" /></div><div className="grid gap-3 sm:grid-cols-2"><label className="block text-xs font-bold text-gray-300">Court{availableCourts.length > 0 ? <select value={matchOperations[match.id]?.court_name ?? match.court_name ?? ''} onChange={(event) => setMatchOperations((current) => ({ ...current, [match.id]: { ...(current[match.id] || {}), court_name: event.target.value } }))} className="mt-1.5 block w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none focus-visible:border-sky-300 focus-visible:ring-2 focus-visible:ring-sky-300/30"><option value="">Court to be confirmed</option>{!availableCourts.includes(matchOperations[match.id]?.court_name ?? match.court_name ?? '') && (matchOperations[match.id]?.court_name ?? match.court_name) && <option value={matchOperations[match.id]?.court_name ?? match.court_name}>{matchOperations[match.id]?.court_name ?? match.court_name}</option>}{availableCourts.map((court) => <option key={court} value={court}>{court}</option>)}</select> : <input value={matchOperations[match.id]?.court_name ?? match.court_name ?? ''} onChange={(event) => setMatchOperations((current) => ({ ...current, [match.id]: { ...(current[match.id] || {}), court_name: event.target.value } }))} className="mt-1.5 block w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none focus-visible:border-sky-300 focus-visible:ring-2 focus-visible:ring-sky-300/30" placeholder="e.g. Court 1" />}</label><label className="block text-xs font-bold text-gray-300">Scheduled start<input type="datetime-local" value={matchOperations[match.id]?.scheduled_start ?? toLocalDateTimeInput(match.scheduled_start)} onChange={(event) => setMatchOperations((current) => ({ ...current, [match.id]: { ...(current[match.id] || {}), scheduled_start: event.target.value } }))} className="mt-1.5 block w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2.5 text-sm text-white outline-none focus-visible:border-sky-300 focus-visible:ring-2 focus-visible:ring-sky-300/30" /></label></div><div className="mt-4 flex flex-wrap items-center gap-3"><button type="button" onClick={() => saveMatchOperations(match)} disabled={saving} className="rounded-lg bg-sky-300 px-3 py-2 text-xs font-black text-black transition-transform hover:brightness-110 active:scale-95 disabled:opacity-50">Save match setup</button><button type="button" onClick={() => setEditingMatchId(null)} className="rounded-lg px-3 py-2 text-xs font-bold text-gray-400 hover:bg-white/5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-padel-green">Cancel</button></div></div>}
-                            <div className="space-y-3"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><span className="text-sm text-white">{match.entry_one.team_name} <span className="text-gray-500">vs</span> {match.entry_two.team_name}</span><p className="mt-1 text-xs text-gray-500">{[match.court_name, match.scheduled_start ? new Date(match.scheduled_start).toLocaleString('en-ZA', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null].filter(Boolean).join(' · ') || 'Court and time not set'}</p></div><div className="flex flex-wrap items-start gap-2"><details className="relative"><summary className="cursor-pointer rounded-lg border border-white/20 px-3 py-2 text-xs text-gray-300">Match options</summary><div className="absolute right-0 top-full z-20 mt-2 flex w-44 flex-col gap-2 rounded-lg border border-white/20 bg-[#181c1e] p-2"><button type="button" onClick={() => openMatchOperations(match)} className="rounded-lg border border-sky-300/30 px-3 py-2 text-xs font-bold text-sky-200 transition-colors hover:bg-sky-300/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-padel-green">Match setup</button>{match.status === 'in_progress' ? <button type="button" onClick={() => setMatchLive(match, false)} disabled={saving} className="rounded-lg border border-pink-300/30 px-3 py-2 text-xs font-bold text-pink-200 transition-colors hover:bg-pink-400/10 disabled:opacity-50">End live</button> : <button type="button" onClick={() => setMatchLive(match, true)} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border border-pink-300/45 px-3 py-2 text-xs font-bold text-pink-100 transition-colors hover:bg-pink-400/10 disabled:opacity-50"><Radio size={13} /> Mark live</button>}<button type="button" onClick={() => toggleFeaturedMatch(match)} disabled={saving} aria-pressed={Boolean(match.is_featured)} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors disabled:opacity-50 ${match.is_featured ? 'border-amber-300/55 bg-amber-300/10 text-amber-200' : 'border-amber-300/30 text-amber-100 hover:bg-amber-300/10'}`}><Star size={13} fill={match.is_featured ? 'currentColor' : 'none'} />{match.is_featured ? 'Featured' : 'Feature'}</button></div></details><button type="button" onClick={() => setRecordingMatchId(match.id)} className="min-h-10 rounded-lg bg-padel-green px-4 py-2 text-xs font-bold text-black hover:brightness-110">Enter score / result</button></div></div><p className="mt-2 text-sm font-semibold text-sky-200">{matchScoreText(match, matchSets)}</p></div>
+                            <div className="space-y-3"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><span className="text-sm text-white">{match.entry_one.team_name} <span className="text-gray-500">vs</span> {match.entry_two.team_name}</span><p className="mt-1 text-xs text-gray-500">{[match.court_name, match.scheduled_start ? new Date(match.scheduled_start).toLocaleString('en-ZA', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : null].filter(Boolean).join(' · ') || 'Court and time not set'}</p></div><div className="flex flex-wrap items-start gap-2"><details className="relative"><summary className="cursor-pointer rounded-lg border border-white/20 px-3 py-2 text-xs text-gray-300">Match options</summary><div className="absolute right-0 top-full z-20 mt-2 flex w-44 flex-col gap-2 rounded-lg border border-white/20 bg-[#181c1e] p-2"><button type="button" onClick={() => openMatchOperations(match)} className="rounded-lg border border-sky-300/30 px-3 py-2 text-xs font-bold text-sky-200 transition-colors hover:bg-sky-300/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-padel-green">Match setup</button>{match.status === 'in_progress' ? <button type="button" onClick={() => setMatchLive(match, false)} disabled={saving} className="rounded-lg border border-pink-300/30 px-3 py-2 text-xs font-bold text-pink-200 transition-colors hover:bg-pink-400/10 disabled:opacity-50">End live</button> : <button type="button" onClick={() => setMatchLive(match, true)} disabled={saving} className="inline-flex items-center gap-1.5 rounded-lg border border-pink-300/45 px-3 py-2 text-xs font-bold text-pink-100 transition-colors hover:bg-pink-400/10 disabled:opacity-50"><Radio size={13} /> Mark live</button>}<button type="button" onClick={() => toggleFeaturedMatch(match)} disabled={saving} aria-pressed={Boolean(match.is_featured)} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors disabled:opacity-50 ${match.is_featured ? 'border-amber-300/55 bg-amber-300/10 text-amber-200' : 'border-amber-300/30 text-amber-100 hover:bg-amber-300/10'}`}><Star size={13} fill={match.is_featured ? 'currentColor' : 'none'} />{match.is_featured ? 'Featured' : 'Feature'}</button></div></details><button type="button" onClick={() => setRecordingMatchId(match.id)} className="min-h-10 rounded-lg bg-padel-green px-4 py-2 text-xs font-bold text-black hover:brightness-110">Enter score / result</button></div></div><p className="mt-2 text-sm font-semibold text-sky-200">{matchScoreText(match, matchSets, isTimedRoundRobin(savedDraw))}</p></div>
                         </div>
                     ))}
                 </div>
@@ -1932,7 +1958,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 <div className="rounded-2xl border border-padel-green/30 bg-padel-green/5 p-5"><div className="flex items-start gap-3"><span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-padel-green/15 text-padel-green"><CheckCircle2 size={20} /></span><div><p className="font-bold text-white">{activeDrawKind === 'main' ? 'Main draw' : activeDrawKind === 'silver' ? 'Silver plate' : 'Bronze plate'} complete</p><p className="mt-1 text-sm text-gray-400">Final placements are confirmed. Use Edit score in Recorded results below to correct a score while keeping the same winner and points.</p></div></div></div>
             </>}
             </>}
-            {workspace === 'run' && draft && ['published', 'in_progress', 'completed'].includes(savedDraw?.status) && <RecordedMatchResults matches={draft.matches} entries={draft.entries} matchSets={matchSets} saving={saving} onEdit={match => setRecordingMatchId(match.id)} />}
+            {workspace === 'run' && draft && ['published', 'in_progress', 'completed'].includes(savedDraw?.status) && <RecordedMatchResults timedGames={isTimedRoundRobin(savedDraw)} matches={draft.matches} entries={draft.entries} matchSets={matchSets} saving={saving} onEdit={match => setRecordingMatchId(match.id)} />}
 
             {['review', 'run'].includes(workspace) && draft?.matches?.length > 0 && <DrawProgression key={division?.id} matches={draft.matches} entries={draft.entries || []} divisionName={division?.name} />}
         {recordingMatchId && draft?.matches.find(m => m.id === recordingMatchId) && <MatchScoreDialog key={recordingMatchId} match={draft.matches.find(m => m.id === recordingMatchId)} savedSets={matchSets} draw={savedDraw} drawCompleted={savedDraw?.status === 'completed'} saving={saving} onSave={recordResult} onClose={() => setRecordingMatchId(null)} />}

@@ -22,7 +22,8 @@ import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, hasNat
 import { canCompleteNativeDraw } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
 import NativeMatchResult, { NativeMatchResultReview } from '../NativeMatchResult.jsx';
-import { matchScoring } from '../../../utils/matchFormat.js';
+import { levelGames } from '../../../utils/timedRoundRobin.js';
+import { isTimedRoundRobin, matchScoring } from '../../../utils/matchFormat.js';
 import { matchScoreText } from '../../../utils/matchResult.admin.js';
 import { drawKindLabel } from '../../../utils/publicTournament.js';
 import '../EventPaymentDialog.css';
@@ -50,9 +51,11 @@ function finalWinner({ main, games }, teams) {
 
 function MatchOutcome({ match, teams, sets, division, draw }) {
     const rows = sets.filter(set => set.match_id === match.id).sort((a, b) => a.set_number - b.set_number);
-    const totals = Array.isArray(match.result_summary) && match.result_summary.length === 2 ? match.result_summary : null;
+    const timed = isTimedRoundRobin(draw);
+    const totals = !timed && Array.isArray(match.result_summary) && match.result_summary.length === 2 ? match.result_summary : null;
     const reason = { walkover: 'Walkover', withdrawal: 'Withdrawal', retirement: 'Retirement', retired: 'Retirement' };
-    const outcome = reason[match.result_type] || reason[match.status];
+    const goldenPoint = timed && match.result_type === 'played' && rows.length === 1 && rows[0].entry_one_games === rows[0].entry_two_games;
+    const outcome = goldenPoint ? 'Golden point' : reason[match.result_type] || reason[match.status];
     return <>
         <header className="tm-between">
             <h4>{division} · {draw?.draw_kind !== 'main' && drawLabel(draw) + ' · '}{match.round_label}</h4>
@@ -68,7 +71,7 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
                     {rows.map(set => {
                         const tie = set['entry_' + side + '_tiebreak'];
                         return <span key={set.set_number} className="tm-set-score">
-                            <span className="tm-sr-only">Set {set.set_number}, </span>
+                            <span className="tm-sr-only">{timed ? 'Games' : 'Set ' + set.set_number}, </span>
                             {set['entry_' + side + '_games']}{tie != null && <sup>{tie}</sup>}
                         </span>;
                     })}
@@ -80,6 +83,11 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
 }
 
 export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, onSchedule, onPlayer, host = false, daySteps = [], needsRefresh }) {
+    const timedTable = useTableSort([
+        ['Position', 'position'], ['Team', row => data.entries.find(entry => entry.id === row.entry_id)?.team_name],
+        ['Played', 'played'], ['Wins', 'won'], ['Games won', 'games_for'], ['Games lost', 'games_against'],
+        ['Game difference', row => row.games_for - row.games_against],
+    ]);
     const table = useTableSort([
       ['Position', 'position'], ['Player / team', row => row.name || data.entries.find(entry => entry.id === row.entry_id)?.team_name],
       ['Played', 'played'], ['Points', row => row.points ?? row.standings_points],
@@ -222,7 +230,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     : <>
                         <div><small>{caption}</small><h3 style={{ marginTop: 6 }}>{f.label}</h3></div>
                         {(host || reviewedFixedPair || f.status === 'in_progress') && !f.americano_fixture_key
-                            ? <strong>{matchScoreText(f, data.sets)}</strong>
+                            ? <strong>{matchScoreText(f, data.sets, scoring.timedGames)}</strong>
                             : correct && <strong>{data.sets.filter(s => s.match_id === f.id).sort((a, b) => a.set_number - b.set_number).map(s => `${s.entry_one_games}–${s.entry_two_games}`).join('  ·  ') || draw?.scoring_rules?.americano?.fixtures.find(m => m.id === f.americano_fixture_key)?.score?.join('–') || f.result_type}</strong>}
                     </>}
             </>}
@@ -360,6 +368,19 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 if (draw.id === rotationDrawId) return null;
                 const rotation = draw.scoring_rules?.americano;
                 const standings = rotation ? (rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation)) : data.standings.filter(s => s.draw_id === draw.id);
+                if (isTimedRoundRobin(draw) && standings.length) {
+                    return <section key={draw.id} className="tm-panel">
+                        <h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3>
+                        <p className="muted">Wins, then game difference, then head-to-head.</p>
+                        <div className="tm-table-wrap"><table><thead><tr>{timedTable.headers}</tr></thead>
+                            <tbody>{timedTable.order(standings.sort((a, b) => a.position - b.position)).map(s => <tr key={s.entry_id}>
+                                <td>{s.requires_manual_resolution ? 'Review tie' : s.position}</td>
+                                <td>{teams.get(s.entry_id)}</td><td>{s.played}</td><td>{s.won}</td>
+                                <td>{s.games_for}</td><td>{s.games_against}</td><td>{s.games_for - s.games_against}</td>
+                            </tr>)}</tbody>
+                        </table></div>
+                    </section>;
+                }
                 return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr>{table.headers}</tr></thead><tbody>{table.order(standings).map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
             {host && !finished && <HostLinkedPlates data={data} draws={divisionDraws} eventDraws={eventDraws}
@@ -762,10 +783,10 @@ function ResultDialog({ data, match, busy, saving, error, onClose, onSubmit }) {
     return <dialog ref={ref} className="tm-dialog" onCancel={event => { if (saving) event.preventDefault(); else onClose(); }} aria-labelledby="result-title"><form className="tm-stack" onSubmit={async e => { e.preventDefault(); setFailed(false); await onSubmit(rotation ? { kind: 'played', score: score.map(Number), reason } : { kind, winner, reason, sets: sets.filter(s => s.some(v => v !== '')).map(s => s.map(v => v === '' ? null : Number(v))) }); setFailed(true); }}>
         <div className="tm-between"><h2 id="result-title">{correcting ? 'Correct result' : 'Enter result'}</h2><button type="button" className="tm-button quiet" disabled={saving} onClick={onClose}>Close</button></div><p>{match.label}</p>
         {rotation ? <><p className="muted">Both scores must total {rotation.points} rally points.</p><div className="tm-score-fields">{[0, 1].map(i => <label key={i} className="tm-field">Pair {i + 1}<input className="tm-input" required type="number" min={0} max={rotation.points} value={score[i]} onChange={e => setScore(s => s.map((v, j) => j === i ? e.target.value : v))} /></label>)}</div></> : <>
-            <p className="muted">{scoring.label}</p>
+            <p className="muted">{scoring.label}{scoring.timedGames && ' · If tied, leave games level and choose the golden point winner.'}</p>
             <label className="tm-field">Result type<SearchableDropdown className="tm-input" value={kind} onChange={e => setKind(e.target.value)}><option value="played">Played</option><option value="walkover">Walkover / no-show</option><option value="retirement">Retirement</option></SearchableDropdown></label>
-            <label className="tm-field">Winner<SearchableDropdown className="tm-input" required value={winner} onChange={e => setWinner(e.target.value)}><option value="">Choose winner</option>{[match.entry_one_id, match.entry_two_id].map(id => <option key={id} value={id}>{data.entries.find(e => e.id === id)?.team_name}</option>)}</SearchableDropdown></label>
-            {kind !== 'walkover' && sets.map((s, i) => <div className="tm-score-fields" key={i}><span style={{ alignSelf: 'end', paddingBottom: 10 }}>Set {i + 1}</span>{s.map((v, j) => <label className="tm-field" key={j}>Team {j + 1}<input className="tm-input" type="number" min={0} max={scoring.gamesToWin} value={v} onChange={e => setSets(old => old.map((pair, k) => k === i ? pair.map((val, side) => side === j ? e.target.value : val) : pair))} /></label>)}</div>)}
+            <label className="tm-field">{scoring.timedGames && kind === 'played' && levelGames(sets[0]) ? 'Golden point winner' : 'Winner'}<SearchableDropdown className="tm-input" required value={winner} onChange={e => setWinner(e.target.value)}><option value="">Choose winner</option>{[match.entry_one_id, match.entry_two_id].map(id => <option key={id} value={id}>{data.entries.find(e => e.id === id)?.team_name}</option>)}</SearchableDropdown></label>
+            {kind !== 'walkover' && sets.map((s, i) => <div className="tm-score-fields" key={i}><span style={{ alignSelf: 'end', paddingBottom: 10 }}>{scoring.timedGames ? 'Games' : 'Set ' + (i + 1)}</span>{s.map((v, j) => <label className="tm-field" key={j}>Team {j + 1}<input className="tm-input" type="number" min={0} max={scoring.gamesToWin} value={v} onChange={e => setSets(old => old.map((pair, k) => k === i ? pair.map((val, side) => side === j ? e.target.value : val) : pair))} /></label>)}</div>)}
         </>}
         {correcting && <label className="tm-field">Correction reason<input className="tm-input" required value={reason} onChange={e => setReason(e.target.value)} /></label>}
         {failed && <p role="alert" className="tm-notice">{error || 'The result was not saved. Check the scores and winner.'}</p>}

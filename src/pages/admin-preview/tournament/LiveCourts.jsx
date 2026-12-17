@@ -2,6 +2,7 @@ import React, { useEffect, useId, useState } from 'react';
 import { ArrowRight, Maximize2, Minimize2 } from 'lucide-react';
 import { localDay, localTime } from './utils/tournament/scheduling';
 import { RESOLVED } from './utils/tournament/workflow';
+import { venueDays } from '../../../utils/timedRoundRobin.js';
 import { courtBoard } from './courtBoard';
 import { matchScoreText } from '../../../utils/matchResult.admin.js';
 
@@ -77,19 +78,19 @@ function Team({ entry, name, onPlayer }) {
 export function LiveCourtScore({ match, teams, sets, entries, onPlayer, children }) {
     const names = pairNames(match, teams);
     const rows = savedSets(match, sets);
-    const summary = !match.americano_fixture_key && matchScoreText(match, names ? [] : sets);
+    const summary = !match.americano_fixture_key && matchScoreText(match, names ? [] : sets, match.timedGames);
     return <>
         <CourtIllustration occupied={match.status === 'in_progress'} />
         {names ? <div className="tm-court-scores" style={{
             gridTemplateColumns: rows.length ? `minmax(0, 1fr) repeat(${rows.length}, minmax(34px, 9%))` : undefined,
         }}>
             <small>{children}</small>
-            {rows.map(set => <small key={set.set_number}>Set {set.set_number}</small>)}
+            {rows.map(set => <small key={set.set_number}>{match.timedGames ? 'Games' : 'Set ' + set.set_number}</small>)}
             {['one', 'two'].map((side, i) => <React.Fragment key={side}>
                 <strong><Team entry={entries.find(entry => entry.id === match['entry_' + side + '_id'])}
                     name={names[i]} onPlayer={onPlayer}/></strong>
                 {rows.map(set => <b key={set.set_number}>
-                    <span className="tm-sr-only">Set {set.set_number}, </span>
+                    <span className="tm-sr-only">{match.timedGames ? 'Games' : 'Set ' + set.set_number}, </span>
                     {set['entry_' + side + '_games']}<sup>{set['entry_' + side + '_tiebreak']}</sup>
                 </b>)}
             </React.Fragment>)}
@@ -137,7 +138,7 @@ function useCourtTime() {
 export default function LiveCourts({ matches, teams, data, renderMatch, selection, select, expanded, toggle, onSchedule, children }) {
     const panel = useId();
     const now = useCourtTime();
-    const { courts, active, total, completed, liveCount } = courtBoard(matches, data.playDays || [], selection, localDay(now.toISOString()));
+    const { courts, active, total, completed, liveCount } = courtBoard(matches, venueDays(data.playDays || [], data.draws || []), selection, localDay(now.toISOString()));
     const event = data.event;
     const days = [...new Set((data.playDays || []).filter(day => day.is_active).map(day => day.play_date))].sort();
     const today = localDay(now.toISOString());

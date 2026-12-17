@@ -251,7 +251,7 @@ export default function DrawSchedulingBoard({ eventId, drawId, playDays, onSaved
                                 const start=scheduleTimestamp(day.play_date,earliest);
                                 const finish=scheduleTimestamp(day.play_date,latest);
                                 const slots=Array.from({length:Math.max(0,Math.min(288,Math.ceil((finish-start)/(step*60000))))},(_,i)=>new Date(start+i*step*60000).toISOString());
-                                const courts=Array.from({length:Math.max(0,Math.min(99,Number(day.courts_count)||0))},(_,i)=>`Court ${i+1}`);
+                                const courts=day.courtNames ?? Array.from({length:Math.max(0,Math.min(99,Number(day.courts_count)||0))},(_,i)=>`Court ${i+1}`);
                                 return (
                             <section key={day.play_date} aria-label={`Schedule for ${day.play_date}`} className="shrink-0 border-r-4 border-sky-300/25" style={{ width:64 + courts.length * (allDays?150:200) }}><h3 className="sticky top-0 z-30 bg-sky-950 px-4 py-3 font-bold text-sky-100">{new Date(`${day.play_date}T12:00:00+02:00`).toLocaleDateString('en-ZA',{weekday:'long',day:'numeric',month:'short'})}<span className="ml-3 text-xs font-normal">{day.start_time.slice(0,5)}–{day.end_time.slice(0,5)} · {courts.length} courts</span></h3>
                                 <div className="sticky top-12 z-30 grid bg-[#101820] text-sm font-bold text-sky-200" style={{gridTemplateColumns:`64px repeat(${courts.length}, minmax(0, 1fr))`}}><div className="p-3">SAST</div>{courts.map(court => <div key={court} className="border-l border-white/10 p-3">{court}</div>)}</div>

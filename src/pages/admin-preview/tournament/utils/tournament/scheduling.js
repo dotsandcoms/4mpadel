@@ -1,3 +1,5 @@
+import { checkVenueCapacity, courtNames, venueDays } from '../../../../../utils/timedRoundRobin.js';
+import { isTimedRoundRobin, TIMED_GAMES } from '../../../../../utils/matchFormat.js';
 import { planningMatches } from '../drawPlanning.js';
 import { generateKnockoutDraft } from '../../../../../utils/nativeDrawGenerator.admin.js';
 import { qualificationSize } from '../../../../../utils/drawQualification.admin.js';
@@ -75,7 +77,8 @@ export function tournamentFixtures({ draws = [], matches = [], entries = [], sch
     const entryMap = new Map(entries.map(e => [e.id, e]));
     let fixtures = planningMatches(matches).map(m => {
         const draw = drawMap.get(m.draw_id);
-        return { ...m, groupName: groupNames.get(m.group_id), division_id: draw?.division_id, format: draw?.format, draw_kind: draw?.draw_kind,
+        return { ...m, ...(isTimedRoundRobin(draw) && m.stage === 'group' ? { match_duration_minutes: TIMED_GAMES.minutes, timedGames: true } : {}),
+            groupName: groupNames.get(m.group_id), division_id: draw?.division_id, format: draw?.format, draw_kind: draw?.draw_kind,
             automatic_placement: Object.hasOwn(automaticPlacementRoutes, m.id),
             dependency_ids: [...new Set(m.dependency_ids.flatMap(id => automaticPlacementRoutes[id] || [id]))],
             players: [...new Set((m.possible_entry_ids || []).flatMap(id => participantKeys(entryMap.get(id))))],
@@ -176,14 +179,14 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
         const start = Date.parse(m.scheduled_start), end = Date.parse(m.scheduled_end);
         if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) { issues.push(`${m.label}: invalid start or end time.`); continue; }
         const day = playDays.find(d => d.is_active && d.play_date === localDay(m.scheduled_start));
-        const court = Number(/^Court (\d+)$/.exec(m.court_name)?.[1]);
-        if (!day || !Number.isInteger(court) || court < 1 || court > day.courts_count || start < localStamp(day.play_date, day.start_time) || end > localStamp(day.play_date, day.end_time)) issues.push(`${m.label}: outside available courts or opening hours.`);
+        if (!day || !courtNames(day).includes(m.court_name) || start < localStamp(day.play_date, day.start_time) || end > localStamp(day.play_date, day.end_time)) issues.push(`${m.label}: outside available courts or opening hours.`);
         if (settings.divisionDays?.[m.division_id]?.length && !settings.divisionDays[m.division_id].includes(localDay(m.scheduled_start))) issues.push(`${m.label}: this division cannot play on this day.`);
         if (m.group_id && settings.groupCourts?.[m.group_id] && settings.groupCourts[m.group_id] !== m.court_name) {
             issues.push((m.groupName || 'This group') + ' is assigned to ' + settings.groupCourts[m.group_id] + '. Change the group court or move this match back.');
         }
         if (m.not_before && start < Date.parse(m.not_before)) issues.push(`${m.label}: before the earliest allowed start.`);
-        if (end - start < Number(m.match_duration_minutes || 0) * minute) issues.push(`${m.label}: below the minimum match duration.`);
+        if (m.timedGames && end - start !== TIMED_GAMES.minutes * minute) issues.push(`${m.label}: timed games must last 30 minutes.`);
+        else if (end - start < Number(m.match_duration_minutes || 0) * minute) issues.push(`${m.label}: below the minimum match duration.`);
         for (const dependency of m.dependency_ids || []) {
             const feeder = byId.get(dependency);
             if (fixtures.find(f => f.id === dependency)?.status === 'bye') continue;
@@ -349,8 +352,9 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
         .map(division => settings.divisionRoles?.[division.id])
         .filter(role => role && role !== 'other');
     if (new Set(namedRoles).size !== namedRoles.length) throw new Error('Assign each named finals role to only one active division.');
-    const days = data.playDays.filter(d => d.is_active).sort((a, b) => a.play_date.localeCompare(b.play_date));
+    const days = venueDays(data.playDays, data.draws).filter(d => d.is_active).sort((a, b) => a.play_date.localeCompare(b.play_date));
     if (!days.length) throw new Error('Add playing days and courts in Event details.');
+    checkVenueCapacity(days);
     const minimumRest = tournamentRestMinutes(days, settings) * minute;
     const fixtures = tournamentFixtures(data);
     const fixturesById = new Map(fixtures.map(match => [match.id, match]));
@@ -444,12 +448,13 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
         for (const day of days) {
             if (finishBy && day.play_date > finishBy) break;
             if (round?.playDate && round.playDate !== day.play_date) continue;
+            const courts = courtNames(day);
             const firstStart = Math.max(localStamp(day.play_date, day.start_time), earliest, roundStart(round, day));
             for (let at = firstStart; at + duration(m) <= localStamp(day.play_date, day.end_time); at += 5 * minute) {
-                for (let c = 1; c <= day.courts_count; c++) {
-                    if (m.group_id && settings.groupCourts?.[m.group_id] && settings.groupCourts[m.group_id] !== 'Court ' + c) continue;
-                    if (!fits(m, `Court ${c}`, at, at + duration(m))) continue;
-                    assignments[m.id] = { court_name: `Court ${c}`, scheduled_start: iso(at), scheduled_end: iso(at + duration(m)) }; placed = true; break;
+                for (const court of courts) {
+                    if (m.group_id && settings.groupCourts?.[m.group_id] && settings.groupCourts[m.group_id] !== court) continue;
+                    if (!fits(m, court, at, at + duration(m))) continue;
+                    assignments[m.id] = { court_name: court, scheduled_start: iso(at), scheduled_end: iso(at + duration(m)) }; placed = true; break;
                 }
                 if (placed) break;
             }

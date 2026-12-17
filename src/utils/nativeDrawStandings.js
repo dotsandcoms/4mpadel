@@ -3,7 +3,7 @@
  * Ordering follows the agreed tournament convention: match points, head-to-head
  * (for two-way ties), set difference, game difference, games won, then seed.
  */
-export const calculateGroupStandings = ({ entries = [], matches = [], matchSets = [], groupId }) => {
+export const calculateGroupStandings = ({ entries = [], matches = [], matchSets = [], groupId, timedGames = false }) => {
     const groupEntries = entries.filter((entry) => entry.group_id === groupId);
     const rows = new Map(groupEntries.map((entry) => [entry.id, {
         draw_id: entry.draw_id,
@@ -53,6 +53,27 @@ export const calculateGroupStandings = ({ entries = [], matches = [], matchSets 
             two.games_for += set.entry_two_games; two.games_against += set.entry_one_games;
         });
     });
+    if (timedGames) {
+        // Only a pair still level on wins AND game difference has a direct decider.
+        const difference = row => row.games_for - row.games_against;
+        const peers = new Map();
+        for (const row of rows.values()) {
+            const key = row.won + ':' + difference(row);
+            if (!peers.has(key)) peers.set(key, []);
+            peers.get(key).push(row);
+        }
+        const ordered = [...peers.values()].sort(([a], [b]) => b.won - a.won || difference(b) - difference(a));
+        return ordered.flatMap(group => {
+            const [a, b] = group;
+            const winner = group.length === 2 && headToHead.get(`${a.entry_id}:${b.entry_id}`);
+            if (winner === b?.entry_id) group.reverse();
+            if (!winner && group.length > 1) {
+                group.sort((x, y) => x.seed_number - y.seed_number);
+                for (const row of group) row.requires_manual_resolution = true;
+            }
+            return group;
+        }).map((row, index) => ({ ...row, position: index + 1 }));
+    }
     const tiedCounts = new Map();
     for (const row of rows.values()) tiedCounts.set(row.standings_points, (tiedCounts.get(row.standings_points) || 0) + 1);
     const directMatch = (a, b) => tiedCounts.get(a.standings_points) === 2 && headToHead.get(`${a.entry_id}:${b.entry_id}`);

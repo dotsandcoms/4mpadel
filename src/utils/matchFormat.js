@@ -5,6 +5,12 @@ export const ROUND_FORMATS = {
     best_of_3: { setsToWin: 2, label: 'Best of 3 sets' },
 };
 
+// A timed round robin uses one pair of game totals for the entire match.
+// Keep this out of the options for knockout and placement rounds.
+export const TIMED_GAMES = { setsToWin: 1, timedGames: true, minutes: 30, label: 'Timed games (30 minutes)' };
+export const isTimedRoundRobin = draw => draw?.format === 'group_only'
+    && (draw.scoring_rules ?? draw).match_format?.group === 'timed_games_30';
+
 const knockoutDefaults = { r3: 'first_to_4', r2: 'one_set', r1: 'one_set' };
 const groupDefaults = { group: 'first_to_3', ...knockoutDefaults };
 const hasKnockout = format => format === 'group_knockout' || format === 'knockout';
@@ -24,6 +30,7 @@ export function matchFormatValue(config) {
 }
 
 export function matchFormatLabel(config) {
+    if (isTimedRoundRobin(config)) return TIMED_GAMES.label;
     const value = matchFormatValue(config);
     return value === 'by_round' ? 'Custom by round' : ROUND_FORMATS[value]?.label;
 }
@@ -34,6 +41,9 @@ export function selectMatchFormat(config, value) {
         return { ...standard, sets_to_win: ROUND_FORMATS[value].setsToWin };
     }
     const base = { ...standard, sets_to_win: 1, match_tiebreak: false };
+    if (config.format === 'group_only' && value === 'timed_games_30') {
+        return { ...base, groups: 1, match_format: { group: value } };
+    }
     if (value === 'by_round' && hasKnockout(config.format)) {
         return { ...base, match_format: { ...(config.format === 'group_knockout' ? groupDefaults : knockoutDefaults) } };
     }
@@ -46,6 +56,7 @@ export function selectMatchFormat(config, value) {
 export function changeCompetitionFormat(config, format) {
     const next = { ...config, format };
     if (!config.match_format || format === config.format) return next;
+    if (isTimedRoundRobin(config)) return selectMatchFormat(next, 'one_set');
     const previous = roundFormats(config);
     if (previous && config.format === 'group_only' && format === 'group_knockout') {
         return { ...next, match_format: { ...knockoutDefaults, group: previous.group } };
@@ -71,6 +82,7 @@ export function roundFields(config, bracketSize) {
 }
 
 export function matchScoring(draw, match) {
+    if (isTimedRoundRobin(draw) && match.stage === 'group') return { ...TIMED_GAMES, matchTiebreak: false };
     const rules = draw?.scoring_rules;
     const rounds = draw?.draw_kind === 'main' && roundFormats({ format: draw.format, match_format: rules?.match_format });
     if (rounds) {
