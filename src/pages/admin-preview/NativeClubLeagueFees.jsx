@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { clubRequestName } from './nativeClubLeague.js';
 import { canWaiveClubFee, clubFeeMoney, clubFeeStatus, issueClubFee, loadClubFees, parseClubFeeAmount, voidClubFee } from './nativeClubLeagueFees.js';
@@ -36,6 +37,10 @@ function ClubFeeReview({ context, session, review, onSaved, onClose }) {
 }
 
 export default function NativeClubLeagueFees({ client, session, scopeId, event, signup = null, mayIssue = false, onReloadSignup, readOnly = false }) {
+  const table = useTableSort([
+    ['Entry', row => [row.entryName, row.round]], ['Payer', 'payerName'], ['Amount', 'amountCents'],
+    ['Status', row => clubFeeStatus[row.status]], ['Payment reference', 'paymentReference'],
+  ]);
   const actorId = session?.user?.id;
   const context = useMemo(() => ({ client, actorId, scopeId, event }), [client, actorId, scopeId, event]);
   const [version, setVersion] = useState(0);
@@ -102,9 +107,8 @@ export default function NativeClubLeagueFees({ client, session, scopeId, event, 
     {canSetFee && !publicEvent && <p>Make the approved Club League public to issue fees.</p>}
     {canSetFee && publicEvent && !onlinePayments && <p>Enable online payments and link an organiser Paystack subaccount to issue fees.</p>}
     {current?.fees && (fees.length ? <div className="ap-league-table" tabIndex={0} aria-label="Club League fee history">
-      <table><thead><tr><th scope="col">Entry</th><th scope="col">Payer</th><th scope="col">Amount</th>
-        <th scope="col">Status</th><th scope="col">Payment reference</th>{!readOnly && <th scope="col">Actions</th>}</tr></thead>
-        <tbody>{fees.map(fee => <tr key={fee.id}>
+      <table><thead><tr>{table.headers}{!readOnly && <th scope="col">Actions</th>}</tr></thead>
+        <tbody>{table.order(fees).map(fee => <tr key={fee.id}>
           <th scope="row">{fee.entryName} · Round {fee.round}</th><td>{fee.payerName}</td><td>{clubFeeMoney(fee.amountCents)}</td>
           <td>{clubFeeStatus[fee.status]}</td><td>{fee.paymentReference || '—'}</td>
           {!readOnly && <td>{canWaiveClubFee(fee) && <button className="ap-secondary" type="button"

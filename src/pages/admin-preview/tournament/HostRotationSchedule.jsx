@@ -1,3 +1,4 @@
+import { useTableSort } from '../useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 
 const SAST = new Intl.DateTimeFormat('en-ZA', {
@@ -6,6 +7,10 @@ const SAST = new Intl.DateTimeFormat('en-ZA', {
 });
 
 export default function HostRotationSchedule({ data, draw, client, act, busy }) {
+    const table = useTableSort([
+      ['Round', 'round'], ['Wave', 'wave'], ['Court', 'court'],
+      ['Starts (SAST)', row => Date.parse(row.starts)], ['Finishes (SAST)', row => Date.parse(row.finishes)],
+    ]);
     const [minutes, setMinutes] = useState('15');
     const [rest, setRest] = useState('5');
     const [preview, setPreview] = useState(null);
@@ -93,8 +98,8 @@ export default function HostRotationSchedule({ data, draw, client, act, busy }) 
         {preview && preview.bookings.length === 0 && <p role="status">Every rotation match already has a court time.</p>}
         {preview?.bookings.length > 0 && <>
             <div className="tm-table-wrap"><table aria-label="Reviewed rotation court times">
-                <thead><tr><th>Round</th><th>Wave</th><th>Court</th><th>Starts (SAST)</th><th>Finishes (SAST)</th></tr></thead>
-                <tbody>{preview.bookings.map(row => <tr key={row.matchId}><td>{row.round}</td><td>{row.wave}</td><td>{row.court}</td>
+                <thead><tr>{table.headers}</tr></thead>
+                <tbody>{table.order(preview.bookings).map(row => <tr key={row.matchId}><td>{row.round}</td><td>{row.wave}</td><td>{row.court}</td>
                     <td>{SAST.format(new Date(row.starts))}</td><td>{SAST.format(new Date(row.finishes))}</td></tr>)}</tbody>
             </table></div>
             <div className="tm-actions">

@@ -1,14 +1,23 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useState } from 'react';
 import { clubRegistrationPlacements, clubRequestName } from './nativeClubLeague.js';
 
 const labels = { invited: 'Invitation sent', pending: 'Pending review', approved: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn' };
 
 function RequestRows({ requests, saved, placements, savedPlacements, onReview }) {
+  const table = useTableSort([
+    ['Entry', clubRequestName],
+    ['Status', row => row.status === 'pending' && saved.entrySize === 2 && row.players.length === 1 ? 'Needs partner' : labels[row.status]],
+    ['Pool', row => {
+      const placement = placements.get(row.id);
+      return placement?.pool?.name ?? (placement?.conflict ? 'Players in a different entry' : placement ? 'Unassigned' : null);
+    }], ['Actions'],
+  ]);
   const singles = saved.requests.filter(row => row.status === 'pending' && row.players.length === 1);
   return <div className="ap-league-table" tabIndex={0} aria-label="Club League registration requests">
     <table>
-      <thead><tr><th scope="col">Entry</th><th scope="col">Status</th><th scope="col">Pool</th><th scope="col">Actions</th></tr></thead>
-      <tbody>{requests.map(request => {
+      <thead><tr>{table.headers}</tr></thead>
+      <tbody>{table.order(requests).map(request => {
         const pending = request.status === 'pending';
         const needsPartner = pending && saved.entrySize === 2 && request.players.length === 1;
         const partners = needsPartner ? singles.filter(candidate => candidate.id !== request.id

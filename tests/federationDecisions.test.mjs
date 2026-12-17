@@ -97,8 +97,10 @@ test('one federation opens a request queue, reviews the selected event and shows
     await page.click('.ap-review-tabs button:first-child');
     await page.setViewport({ width: 320, height: 720 });
     assert.equal(await page.$eval('.of-table', el => el.scrollWidth <= el.clientWidth), true);
+    await page.click('.of-table th:first-child button');
+    await page.waitForSelector('.of-table th[aria-sort="ascending"]');
     await page.setViewport({ width: 1280, height: 900 });
-    await page.click('.of-table button');
+    await page.click('.of-table tbody button');
     const profile = '.of-profile-dialog[open]';
     await page.waitForSelector(profile + ' .of-profile-body > .of-profile-decisions[open]:first-child');
     assert.equal(await page.$$eval(profile + ' .of-requests li', items => items.length), 5);

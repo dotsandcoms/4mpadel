@@ -25,7 +25,6 @@
 .fl-users thead th { border-top:none; }
 .fl-users th:first-child { border-top-left-radius:var(--ap-panel-radius); }
 .fl-users th:last-child { border-top-right-radius:var(--ap-panel-radius); }
-.fl-users .fo-sort-button { text-transform:inherit; letter-spacing:inherit; font-weight:inherit; }
 .fl-users th[aria-sort]:not([aria-sort=none]) { color:var(--ap-accent); }
 .fl-panel tbody tr:not(.fl-review):hover { background:var(--ap-surface-2); }
 .fl-panel time { white-space:nowrap; }
@@ -58,7 +57,10 @@
   .fl-exports { flex:1 1 auto; }
   .fl-exports button { flex:1; }
   .fl-panel { --ledger-pad:16px; }
-  .fl-records thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+  .fl-records thead { display: block; }
+  .fl-records thead tr { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px; }
+  .fl-records thead tr th:nth-child(n) { padding: 0; border: 0; width: auto; }
+  .fl-records thead th:not(:has(button)) { display: none; }
   .fl-records, .fl-records tbody { display:block; }
   .fl-records tr {
     display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 14px;
@@ -88,7 +90,8 @@
     padding:12px var(--ledger-pad); border-bottom:1px solid var(--ap-line);
   }
   .fl-users thead tr { background:var(--ap-surface-2); border-radius:var(--ap-panel-radius) var(--ap-panel-radius) 0 0; padding-block:6px; }
-  .fl-users th:nth-child(n+3) { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
+  .fl-users thead tr { display:flex; flex-wrap:wrap; gap:4px 14px; }
+  .fl-users thead th.fl-actions { display:none; }
   .fl-panel .fl-users tr > :is(td,th) { padding:0; border:0; }
   .fl-users .fl-money { grid-area:1 / 2; }
   .fl-users .fl-actions { grid-area:2 / 2; }

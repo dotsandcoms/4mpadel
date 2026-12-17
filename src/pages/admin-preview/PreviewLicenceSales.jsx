@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -15,13 +16,14 @@ const categories = [
 const monthLabel = new Intl.DateTimeFormat('en-ZA', { month:'short', year:'numeric', timeZone:'Africa/Johannesburg' });
 
 export function MonthlyLicenceTable({ label, series, metric, metricTitle, detailColumns }) {
+  const table = useTableSort([
+    ['Month', 'month'], [metricTitle, metric], ...detailColumns.map(([key, title]) => [title, key]),
+  ]);
   const peak = Math.max(1, ...series.map(row => Number(row[metric]) || 0));
   return (
     <table aria-label={label}>
-      <thead><tr><th scope="col">Month</th><th scope="col">{metricTitle}</th>
-        {detailColumns.map(([key, title]) => <th scope="col" key={key}>{title}</th>)}
-      </tr></thead>
-      <tbody>{series.map(row => <tr key={row.month}>
+      <thead><tr>{table.headers}</tr></thead>
+      <tbody>{table.order(series).map(row => <tr key={row.month}>
         <th scope="row"><time dateTime={row.month.slice(0,7)}>{monthLabel.format(new Date(row.month))}</time></th>
         <td><div className="lw-sales-value">
           <svg aria-hidden="true" viewBox={`0 0 ${peak} 1`} preserveAspectRatio="none">
@@ -38,6 +40,10 @@ export function MonthlyLicenceTable({ label, series, metric, metricTitle, detail
 }
 
 export function LicenceSalesOverview({ read, years, year, onYearChange, onRegister, onTemporary, download }) {
+  const table = useTableSort([
+    ['Bought in', 'purchase_year'], ['Licence year', 'license_year'], ['New Full', 'new_full'],
+    ['Renewed', row => Number(row.renewals_from_previous_year || 0) + Number(row.other_renewals || 0)], ['Total sold', 'total_sold'],
+  ]);
   const [response, setResponse] = useState(null);
   const [retry, setRetry] = useState(0);
   const [selectedYear, setSelectedYear] = useState('');
@@ -54,6 +60,8 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
 
   const { report } = response;
   const cohorts = report.license_years || [];
+  const purchases = cohorts.flatMap(group =>
+    (group.purchase_years || []).map(row => ({ ...row, license_year: group.license_year })));
   const cohort = cohorts.find(row => String(row.license_year) === selectedYear)
     || cohorts.find(row => row.total_sold > 0) || cohorts[0];
   const periods = report.series || [];
@@ -108,11 +116,11 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
     </section>
     <section className="lw-editor">
       <header className="lw-actions"><h3>Purchase year and licence year</h3><button className="ap-secondary" onClick={() => register('paid_full')}>View paid Full licences</button></header>
-      <div className="lw-scroll"><table aria-label="Licence purchase cohorts"><thead><tr><th>Bought in</th><th>Licence year</th><th>New Full</th><th>Renewed</th><th>Total sold</th></tr></thead>
-        <tbody>{cohorts.flatMap(group => (group.purchase_years || []).map(row => <tr key={`${group.license_year}-${row.purchase_year}`}>
-          <td>{row.purchase_year}</td><td>{group.license_year}</td><td>{number(row.new_full)}</td>
+      <div className="lw-scroll"><table aria-label="Licence purchase cohorts"><thead><tr>{table.headers}</tr></thead>
+        <tbody>{table.order(purchases).map(row => <tr key={`${row.license_year}-${row.purchase_year}`}>
+          <td>{row.purchase_year}</td><td>{row.license_year}</td><td>{number(row.new_full)}</td>
           <td>{number(Number(row.renewals_from_previous_year || 0) + Number(row.other_renewals || 0))}</td><td>{number(row.total_sold)}</td>
-        </tr>))}</tbody></table></div>
+        </tr>)}</tbody></table></div>
       <p>{number(report.complimentary)} complimentary · {number(report.refunded)} with completed refunds · {number(report.unverified_full)} Full records awaiting verification</p>
     </section>
     <div className="lw-actions"><p><strong>{number(report.all_time_temporary)}</strong> temporary licences sold across all purchase dates</p>

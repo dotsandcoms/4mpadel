@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import { decisionCount, pendingProfiles } from './adminReviewData.js';
 import {lazy,Suspense,useEffect,useRef,useState} from 'react';
@@ -37,6 +38,9 @@ export default function OrganisationFederationWorkspace({kind,client,session,sco
 function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:liveQueue,onReviewed}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[selected,setSelected]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [newFederation,setNewFederation]=useState(null);
+  const table = useTableSort([
+    ['Name', 'name'], ['Contact', row => [row.contact_email, row.contact_phone]], ['Status', 'status'], ['Profile'],
+  ]);
   useEffect(()=>{const controller=new AbortController();const timer=setTimeout(()=>{controller.abort();setError('Loading timed out. Reload records to try again.');},30000);loadEntities(client,kind,{userId:session?.user?.id,scopeId,signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setData(value);}).catch(err=>{if(!controller.signal.aborted)setError(err.message);}).finally(()=>clearTimeout(timer));return()=>{clearTimeout(timer);controller.abort();};},[client,kind,session?.user?.id,scopeId]);
   const [canManageRecords,setCanManageRecords]=useState(false),[recordDialog,setRecordDialog]=useState(null);
   const [hostOrganisation,setHostOrganisation]=useState(null);
@@ -152,8 +156,8 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:li
       </div>
       <section className="ap-section of-table" data-kind={kind}>
         <table>
-          <thead><tr><th>Name</th><th>Contact</th><th>Status</th><th>Profile</th></tr></thead>
-          <tbody>{rows.map(row => <tr key={row.id}>
+          <thead><tr>{table.headers}</tr></thead>
+          <tbody>{table.order(rows).map(row => <tr key={row.id}>
             <td><div className="of-name">
               {row.logo_url && <img src={safeMedia(row.logo_url)} referrerPolicy="no-referrer" width="44" height="44" alt="" loading="lazy"/>}
               <span><strong>{row.name}</strong><small>{row.short_name || row.slug || 'No short name recorded'}</small></span>

@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React, { useEffect, useRef, useState } from 'react';
@@ -14,6 +15,11 @@ import './FinanceOverview.css';
 import './LicensesWorkspace.css';
 
 function RecordedPayouts({ session, permissions, scopeId, client = supabase, refreshRevision = 0 }) {
+  const table = useTableSort([
+    ['Payment date', row => Date.parse(row.paidAt)], ['Event / organiser', row => [row.eventName, row.organiserName]],
+    ['Record / note', row => [row.recordId, row.note]], ['Record quality', row => row.warnings.length ? 'Needs review' : 'Recorded'],
+    ['Recorded amount', 'amountCents'],
+  ], { onChange: () => setPage(1) });
   const allowed = canReadFinanceOverview(session, permissions, scopeId);
   const [state, setState] = useState({ loading: true });
   const [reload, setReload] = useState(0);
@@ -44,7 +50,7 @@ function RecordedPayouts({ session, permissions, scopeId, client = supabase, ref
   const loading = state.context !== context || state.loading;
   const data = state.context === context ? state.data : null;
   const invalid = filters.from && filters.to && filters.from > filters.to;
-  const rows = invalid ? [] : filterRecordedPayouts(data?.rows || [], filters);
+  const rows = invalid ? [] : table.order(filterRecordedPayouts(data?.rows || [], filters));
   const pages = Math.max(1, Math.ceil(rows.length / 10)), current = Math.min(page, pages);
   const update = (field, value) => {
     setFilters(previous => ({ ...previous, [field]: value }));
@@ -73,7 +79,7 @@ function RecordedPayouts({ session, permissions, scopeId, client = supabase, ref
     {loading ? <section className="ap-section"><RecordLoading label="Loading recorded payouts…" detail="Reading recorded organiser payments from accessible events. Larger event histories may take longer."/></section> : state.error ? <section className="ap-section" style={{ padding: 24 }} role="alert"><h2>Payouts could not be loaded</h2><p>{state.error}</p><button className="ap-secondary" onClick={() => setReload(n => n + 1)}>Try again</button></section> : data && <>
       {data.issues.length > 0 && <section className="ap-section" style={{ padding: 24 }} role="alert"><h2>Some event records need review</h2><p>{data.issues.length} events contain unreadable payout lists. Their payments are not included below.</p><details><summary>Show affected events</summary><ul>{data.issues.map((issue, index) => <li key={`${issue.eventId}-${index}`}>{issue.eventName || `Event #${issue.eventId}`} — {issue.message}</li>)}</ul></details></section>}
       <p role="status">Matching records: {rows.length} · Records needing review across all loaded events: {data.rows.filter(row => row.warnings.length).length}.</p>
-      <div className="fo-table-scroll" role="region" aria-label="Recorded organiser payouts" tabIndex={0}><table className="fo-detail-table"><colgroup>{[13,27,23,22,15].map((width, index) => <col key={index} style={{ width: `${width}%` }}/>)}</colgroup><thead><tr><th>Payment date</th><th>Event / organiser</th><th>Record / note</th><th>Record quality</th><th>Recorded amount</th></tr></thead><tbody>{rows.slice((current - 1) * 10, current * 10).map(row => <tr key={row.key}><td>{row.paidAt || 'Date unavailable'}</td><td><span className="fo-player-name">{row.eventName}</span><small>{row.organiserName}</small><small>Event #{row.eventId}</small></td><td><button className="fo-type-link" onClick={() => setSelected(row)} aria-label={`View payout details for ${row.eventName}`}>{row.recordId || 'View record'} →</button><small>{row.note || 'No note recorded'}</small></td><td><span className={`ap-status ap-status--${row.warnings.length ? 'warning' : 'neutral'}`}>{row.warnings.length ? 'Needs review' : 'Recorded'}</span>{row.warnings.map(warning => <small key={warning}>{warning}</small>)}</td><td>{row.amountCents == null ? 'Amount unavailable' : new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(row.amountCents / 100)}</td></tr>)}</tbody></table></div>
+      <div className="fo-table-scroll" role="region" aria-label="Recorded organiser payouts" tabIndex={0}><table className="fo-detail-table"><colgroup>{[13,27,23,22,15].map((width, index) => <col key={index} style={{ width: `${width}%` }}/>)}</colgroup><thead><tr>{table.headers}</tr></thead><tbody>{rows.slice((current - 1) * 10, current * 10).map(row => <tr key={row.key}><td>{row.paidAt || 'Date unavailable'}</td><td><span className="fo-player-name">{row.eventName}</span><small>{row.organiserName}</small><small>Event #{row.eventId}</small></td><td><button className="fo-type-link" onClick={() => setSelected(row)} aria-label={`View payout details for ${row.eventName}`}>{row.recordId || 'View record'} →</button><small>{row.note || 'No note recorded'}</small></td><td><span className={`ap-status ap-status--${row.warnings.length ? 'warning' : 'neutral'}`}>{row.warnings.length ? 'Needs review' : 'Recorded'}</span>{row.warnings.map(warning => <small key={warning}>{warning}</small>)}</td><td>{row.amountCents == null ? 'Amount unavailable' : new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(row.amountCents / 100)}</td></tr>)}</tbody></table></div>
       {!rows.length && !invalid && <p>No recorded payouts match these filters.</p>}
       <nav className="fo-pagination" aria-label="Payout pages"><span>{rows.length ? (current - 1) * 10 + 1 : 0}–{Math.min(current * 10, rows.length)} of {rows.length}</span><button className="ap-secondary" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button></nav>
       {selected && <PayoutDetails row={selected} onClose={() => setSelected(null)}/>}

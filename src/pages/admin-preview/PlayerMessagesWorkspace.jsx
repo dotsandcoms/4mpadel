@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { Plus, Send, X } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { senderOption, usePlayerMessaging } from '../../components/admin/usePlayerMessaging';
@@ -6,6 +7,12 @@ import { communicationDate } from './communicationDate';
 import CommunicationThread, { ReplyDraft } from './CommunicationThread';
 
 function PlayerQueue({ state }) {
+  const table = useTableSort([
+    ['Conversation', row => row.title || 'Player conversation'], ['Players', row => row.participants?.join(', ')],
+    ['Send as', row => row.senderLabel || row.organisation || 'Authorised team'], ['Type', row => row.group ? 'Group' : 'Private'],
+    ['Status', row => row.unread ? `${row.unread} unread` : row.waitingCount ? 'Awaiting acceptance' : row.canSend ? 'Up to date' : 'Read only'],
+    ['Updated', row => Date.parse(row.updatedAt)],
+  ], { pageOnly: true });
   const { rows, scopes, filters, changeFilter, inboxLoading, inboxError, cursors, setCursors, setRows, next, loadInbox, openConversation } = state;
   return <>
     <div className="ap-comms-filter ap-comms-player-filters">
@@ -23,9 +30,9 @@ function PlayerQueue({ state }) {
     <CommunicationFeedback error={inboxError} />
     <div className="ap-comms-table-scroll" tabIndex={0} role="region" aria-label="Player conversations">
       <table className="ap-comms-table" aria-busy={inboxLoading}>
-        <thead><tr>{['Conversation', 'Players', 'Send as', 'Type', 'Status', 'Updated'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{table.headers}</tr></thead>
         <tbody>
-          {rows.map(row => <tr key={row.id} className={row.unread > 0 ? 'ap-comms-recent' : undefined}>
+          {table.order(rows).map(row => <tr key={row.id} className={row.unread > 0 ? 'ap-comms-recent' : undefined}>
             <td><button type="button" className="ap-comms-row-button" onClick={() => openConversation(row)}>{row.title || 'Player conversation'}</button>
               <small>{row.lastMessageMine ? 'You: ' : ''}{row.preview || (row.lastMessageId ? 'Shared content' : 'No messages yet')}</small></td>
             <td>{row.participants?.join(', ') || 'Player'}{row.participantCount > 3 && <small>+{row.participantCount - 3} more</small>}</td>

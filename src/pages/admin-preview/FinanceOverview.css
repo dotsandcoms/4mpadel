@@ -23,9 +23,6 @@
 .fo-detail-table small { display:block; margin-top:5px; font-size:.8125rem; letter-spacing:.01em; color:var(--ap-muted); }
 .fo-detail-table time { white-space:nowrap; }
 .fo-entry-amount { font-weight:600; }
-.fo-root .fo-sort-button { display:inline-flex; align-items:center; gap:8px; min-height:32px; padding:0; background:transparent; border:0; border-radius:4px; color:inherit; font:inherit; font-weight:600; text-align:inherit; }
-.fo-sort-button span { color:var(--ap-muted); }
-.fo-sort-button:hover { text-decoration:underline; text-underline-offset:4px; }
 .fo-status-line { margin-top:6px; }
 .fo-ledger-filters { display:flex; align-items:flex-end; gap:16px; flex-wrap:wrap; }
 .fo-ledger-filters .fo-search { flex:1 1 300px; }

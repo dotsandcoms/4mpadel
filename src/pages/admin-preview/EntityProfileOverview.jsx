@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useState } from 'react';
 import { Building2, ChevronDown, Globe2, Mail, Phone, ShieldCheck, X } from 'lucide-react';
 
@@ -40,6 +41,10 @@ export function ProfileSummary({ icon: Icon, children, count, pending = false })
 }
 
 export function LinkedRecords({ events, organisations }) {
+    const table = useTableSort([
+      ['Event', row => row.event_name || `Event #${row.id}`], ['Start date', row => Date.parse(row.start_date)],
+      ['Sanction status', row => row.federation_sanction_status || row.sanction_status],
+    ], { grid: true });
     const [showAll, setShowAll] = useState(false);
     const previewSize = 3;
     return <>
@@ -51,8 +56,8 @@ export function LinkedRecords({ events, organisations }) {
         </section>}
         <section className="of-linked-group" aria-label="Linked events">
             {!events.length ? <p>No events linked yet.</p> : <>
-                <div className="of-event-columns" aria-hidden="true"><span>Event</span><span>Start date</span><span>Sanction status</span></div>
-                <ul>{(showAll ? events : events.slice(0, previewSize)).map(item => {
+                <div className="of-event-columns">{table.headers}</div>
+                <ul>{table.order(events).slice(0, showAll ? events.length : previewSize).map(item => {
                     const date = item.start_date && new Date(item.start_date);
                     return <li className="of-event-row" key={item.id}>
                         <strong>{item.event_name || `Event #${item.id}`}</strong>

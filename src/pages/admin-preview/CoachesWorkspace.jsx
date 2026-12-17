@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React, { useEffect, useState } from 'react';
@@ -18,6 +19,10 @@ function Portrait({ row }) {
 const Status = ({ value }) => <span className={`ap-status ap-status--${({ approved: 'positive', pending: 'warning', rejected: 'danger' })[value] || 'neutral'}`}>{value || 'Not recorded'}</span>;
 
 export default function CoachesWorkspace({ session, permissions, scopeId, client = supabase, pendingCount, onPendingCountChange }) {
+  const table = useTableSort([
+    ['Coach', 'full_name'], ['Gender', 'gender'], ['City', 'city'], ['Coaching location', 'coaching_location'],
+    ['Applied', row => Date.parse(row.created_at)], ['Status', 'status'],
+  ], { onChange: () => update({ coach_page: '' }) });
   const allowed = canReadCoaches(session, permissions, scopeId);
   const [params, setParams] = useSearchParams();
   const [reload, setReload] = useState(0), [state, setState] = useState({});
@@ -54,7 +59,7 @@ export default function CoachesWorkspace({ session, permissions, scopeId, client
       }}>{label} {value === 'pending' ? <PendingTabCount count={pendingCount ?? localPending} description="" /> : <b>{value ? rows.filter(row => row.status === value).length : rows.length}</b>}</button>)}</div>
       <CoachApplicationCharts rows={rows} />
       <div className="co-filters"><label>Search coaches<input value={filters.query} placeholder="Name or email…" onChange={event => filter('coach_q', event.target.value)}/></label><label>Status<SearchableDropdown value={filters.status} onChange={event => filter('coach_status', event.target.value)}><option value="">All statuses</option>{['pending', 'approved', 'rejected'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label><label>Gender<SearchableDropdown value={filters.gender} onChange={event => filter('coach_gender', event.target.value)}><option value="">All genders</option><option>Male</option><option>Female</option></SearchableDropdown></label></div>
-      <div className="ap-section pp-table-wrap"><table className="pp-table"><caption className="ap-visually-hidden">Coach applications</caption><thead><tr>{['Coach', 'Gender', 'City', 'Coaching location', 'Applied', 'Status'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead><tbody>{filtered.slice((page - 1) * 25, page * 25).map(row => <tr key={row.id} className="pp-player-row" onClick={event => { if (!event.target.closest('button, a, input, select, textarea') && !window.getSelection()?.toString()) update({ coach: String(row.id) }); }}><td><button className="co-person" onClick={() => update({ coach: String(row.id) })}><Portrait row={row}/><span><b>{row.full_name || 'Name not recorded'}</b><small>{row.email || 'Email not recorded'}</small></span></button></td><td>{row.gender || '—'}</td><td>{row.city || '—'}</td><td>{row.coaching_location || '—'}</td><td>{dateLabel(row.created_at)}</td><td><Status value={row.status}/></td></tr>)}</tbody></table>{!filtered.length && <p className="co-panel">No coach applications match these filters.</p>}</div>
+      <div className="ap-section pp-table-wrap"><table className="pp-table"><caption className="ap-visually-hidden">Coach applications</caption><thead><tr>{table.headers}</tr></thead><tbody>{table.order(filtered).slice((page - 1) * 25, page * 25).map(row => <tr key={row.id} className="pp-player-row" onClick={event => { if (!event.target.closest('button, a, input, select, textarea') && !window.getSelection()?.toString()) update({ coach: String(row.id) }); }}><td><button className="co-person" onClick={() => update({ coach: String(row.id) })}><Portrait row={row}/><span><b>{row.full_name || 'Name not recorded'}</b><small>{row.email || 'Email not recorded'}</small></span></button></td><td>{row.gender || '—'}</td><td>{row.city || '—'}</td><td>{row.coaching_location || '—'}</td><td>{dateLabel(row.created_at)}</td><td><Status value={row.status}/></td></tr>)}</tbody></table>{!filtered.length && <p className="co-panel">No coach applications match these filters.</p>}</div>
       <footer className="co-pagination"><span>{filtered.length} matching applications · Page {page} of {pages}</span><button className="ap-secondary" disabled={page === 1} onClick={() => update({ coach_page: String(page - 1) })}>Previous</button><button className="ap-secondary" disabled={page === pages} onClick={() => update({ coach_page: String(page + 1) })}>Next</button></footer>
       {selected && <CoachApplicationDrawer key={`${context}:${selected.id}`} row={selected} actor={session?.user} client={client} scopeId={scopeId} onDeleted={deleted => {
         update({ coach: '' });

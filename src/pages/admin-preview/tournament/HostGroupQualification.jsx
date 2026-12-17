@@ -1,3 +1,4 @@
+import { useTableSort } from '../useTableSort.jsx';
 import { useState } from 'react';
 import { rankGroupQualifiers } from '../../../utils/drawQualification.admin.js';
 import DrawBracketPreview from './DrawBracketPreview';
@@ -7,6 +8,10 @@ const RESOLVED_GROUP = ['completed', 'walkover', 'retired'];
 const RANKED_MODES = ['all', 'best_placed'];
 
 export default function HostGroupQualification({ data, draw, client, act, busy, divisionName }) {
+    const table = useTableSort([
+      ['Team', 'team'], ['Group', 'group'], ['Wins', 'won'], ['Set difference', 'set_difference'], ['Game difference', 'game_difference'],
+      ['Outcome', row => selection ? selection.ids.includes(row.entry_id) : row.qualified],
+    ]);
     const [preview, setPreview] = useState(null);
     const [override, setOverride] = useState(null);
     const [reviewed, setReviewed] = useState(false);
@@ -111,8 +116,8 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
                                 </div>
                                 <div className="tm-table-wrap">
                                     <table aria-label="Best-placed comparison">
-                                        <thead><tr><th>Team</th><th>Group</th><th>Wins</th><th>Set difference</th><th>Game difference</th><th>Outcome</th></tr></thead>
-                                        <tbody>{ranked.comparison.map(row => <tr key={row.entry_id}>
+                                        <thead><tr>{table.headers}</tr></thead>
+                                        <tbody>{table.order(ranked.comparison).map(row => <tr key={row.entry_id}>
                                             <td>{row.team}</td><td>{row.group}</td><td>{row.won}</td><td>{row.set_difference}</td><td>{row.game_difference}</td>
                                             <td>{selection ? <label className="tm-check"><input type="checkbox" checked={row.qualified} disabled={busy}
                                                 aria-label={'Advance ' + row.team} onChange={event => changeOverride({ ...selection,

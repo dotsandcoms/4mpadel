@@ -1,4 +1,5 @@
-import { ArrowLeft, ArrowRight, ArrowUpDown, ChevronDown, Download, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useTableSort } from './useTableSort.jsx';
+import { ArrowLeft, ArrowRight, ChevronDown, Download, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { loadUserLedger, requirePlatformLedger, verifyUserLedgerExport } from './financeUserLedgerData.js';
 import { financeDate } from './financeOverviewData';
@@ -72,9 +73,18 @@ function PaymentRow({ row, platform, busy, onReview }) {
 }
 
 export default function FinanceUserLedger({ session, client, ledgerScope, refreshRevision = 0 }) {
+  const paymentsTable = useTableSort([
+    ['Date', row => Date.parse(row.created_at)],
+    ['Payment & reference', row => [row.calendar?.event_name || readable(row.payment_type), row.reference]],
+    ['Method & environment', row => [row.payment_method, row.is_test]], ['Status', 'status'],
+    ['Amount', 'amount', { className: 'fl-money' }],
+  ]);
+  const usersTable = useTableSort([
+    ['Player', 'name'], ['Collected', 'total', { className: 'fl-money' }],
+    ['Last payment', row => Date.parse(row.last?.created_at)], ['Action', null, { className: 'fl-actions' }],
+  ], { onChange: () => setPage(1) });
   const [response, setResponse] = useState(null);
   const [filter, setFilter] = useState('');
-  const [sort, setSort] = useState({ field:'name', direction:1 });
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(null);
   const [review, setReview] = useState(null);
@@ -96,7 +106,7 @@ export default function FinanceUserLedger({ session, client, ledgerScope, refres
       .catch(error => { if (!controller.signal.aborted) setResponse({ key, error:error.message }); });
     return () => controller.abort();
   }, [key, client, userId, scopeKey]);
-  const users = useMemo(() => {
+  const matchingUsers = useMemo(() => {
     if (!reply?.data) return [];
     const { players, payments:ledger } = reply.data;
     const payments = new Map();
@@ -109,8 +119,9 @@ export default function FinanceUserLedger({ session, client, ledgerScope, refres
       const entries = [...(payments.get(row.id) || [])].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at));
       const collected = entries.filter(entry => entry.status === 'success' && !entry.is_test);
       return { ...row, entries, total: collected.reduce((sum, entry) => sum + Number(entry.amount || 0), 0), last: collected[0] || entries[0] };
-    }).sort((a,b) => (sort.field==='name' ? String(a.name).localeCompare(String(b.name)) : a.total-b.total) * sort.direction);
-  }, [reply, filter, sort]);
+    }).sort((a,b) => String(a.name).localeCompare(String(b.name)));
+  }, [reply, filter]);
+  const users = usersTable.order(matchingUsers);
   const selectedPlayer = users.find(row => row.id === selected);
   const maxPage = Math.max(1, Math.ceil(users.length / PAGE_SIZE));
   const current = Math.min(page, maxPage);
@@ -178,15 +189,7 @@ export default function FinanceUserLedger({ session, client, ledgerScope, refres
     {reply?.error && <p role="alert">{reply.error}</p>}
     {reply?.data && !selectedPlayer && <section className="ap-section fl-panel">
       <table className="fl-users" aria-label="Players in ledger">
-        <thead><tr>
-          {['name','total'].map(field => <th key={field} className={field === 'total' ? 'fl-money' : ''}
-            aria-sort={sort.field === field ? (sort.direction === 1 ? 'ascending' : 'descending') : 'none'}>
-            <button className="fo-sort-button" onClick={() => setSort(value => ({
-              field, direction:value.field === field ? -value.direction : field === 'name' ? 1 : -1,
-            }))}>{field === 'name' ? 'Player' : 'Collected'}<ArrowUpDown size={14} aria-hidden="true"/></button>
-          </th>)}
-          <th>Last payment</th><th className="fl-actions">Action</th>
-        </tr></thead>
+        <thead><tr>{usersTable.headers}</tr></thead>
         <tbody>{users.slice((current-1)*PAGE_SIZE,current*PAGE_SIZE).map(row => <tr key={row.id}>
           <td><LedgerIdentity player={row}/></td>
           <td className="fl-money">{cash(row.total)}</td>
@@ -210,10 +213,8 @@ export default function FinanceUserLedger({ session, client, ledgerScope, refres
         </button>
       </header>
       <table className="fl-records" aria-label="Selected player payment records">
-        <thead><tr><th>Date</th><th>Payment &amp; reference</th><th>Method &amp; environment</th><th>Status</th>
-          <th className="fl-money">Amount</th>{platform && <th className="fl-actions">Action</th>}
-        </tr></thead>
-        <tbody>{selectedPlayer.entries.map(row => <Fragment key={row.id}>
+        <thead><tr>{paymentsTable.headers}{platform && <th scope="col" className="fl-actions">Action</th>}</tr></thead>
+        <tbody>{paymentsTable.order(selectedPlayer.entries).map(row => <Fragment key={row.id}>
           <PaymentRow row={row} platform={platform} busy={action?.busy} onReview={setReview}/>
           {platform && review && review.id === row.id && <tr className="fl-review"><td colSpan={6}>
             <section aria-label="Confirm payment record deletion">

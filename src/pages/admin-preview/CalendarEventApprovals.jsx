@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, RefreshCw } from 'lucide-react';
 import EntityDecisionPanel from './EntityDecisionPanel.jsx';
@@ -33,6 +34,10 @@ function ApprovalDetails({ row }) {
 }
 
 export default function CalendarEventApprovals({ client, session, scopeId, reviewEventId, onChooseEvent, onBack, onDecision }) {
+  const { headers, order, serverOrder } = useTableSort([
+    ['Event', 'event_name'], ['Host', row => row.organisations?.name, { pageOnly: true }],
+    ['SAPA tier', 'sapa_status'], ['Federation', 'federation_sanction_status'], ['Action'],
+  ], { server: true, onChange: local => { if (!local) setPage(1); } });
   const userId = session?.user?.id;
   const queueHeading = useRef(null);
   const reviewHeading = useRef(null);
@@ -41,7 +46,7 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
   const [snapshot, setSnapshot] = useState(null);
   const [feedback, setFeedback] = useState(null);
   const [saving, setSaving] = useState(false);
-  const requestKey = JSON.stringify([userId, scopeId, reviewEventId, page, revision]);
+  const requestKey = JSON.stringify([userId, scopeId, reviewEventId, page, revision, serverOrder]);
   const current = snapshot?.requestKey === requestKey && snapshot.client === client ? snapshot : null;
   const data = current?.data;
   const selected = data?.selected;
@@ -53,7 +58,7 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
 
   useEffect(() => {
     const controller = new AbortController();
-    loadCalendarEventApprovals({ client, userId, scopeId, requestedEventId: reviewEventId, page, signal: controller.signal })
+    loadCalendarEventApprovals({ client, userId, scopeId, requestedEventId: reviewEventId, page, sort: serverOrder, signal: controller.signal })
       .then(result => {
         if (controller.signal.aborted) return;
         const lastPage = Math.max(1, Math.ceil(result.count / calendarApprovalPageSize));
@@ -63,7 +68,7 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
         if (!controller.signal.aborted) setSnapshot({ requestKey, client, error: error.message });
       });
     return () => controller.abort();
-  }, [client, requestKey, page, reviewEventId, scopeId, userId]);
+  }, [client, requestKey, page, reviewEventId, scopeId, userId, serverOrder]);
 
   useEffect(() => {
     if (selectedId) reviewHeading.current?.focus();
@@ -110,8 +115,8 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
       <section className="ap-section cw-panel" aria-label="Events waiting for approval">
         <h2>{data.count} {data.count === 1 ? 'event' : 'events'} waiting for approval</h2>
         {data.rows.length > 0 ? <div className="pp-table-wrap"><table className="pp-table cw-table">
-          <thead><tr><th scope="col">Event</th><th scope="col">Host</th><th scope="col">SAPA tier</th><th scope="col">Federation</th><th scope="col">Action</th></tr></thead>
-          <tbody>{data.rows.map(row => <tr key={row.id}>
+          <thead><tr>{headers}</tr></thead>
+          <tbody>{order(data.rows).map(row => <tr key={row.id}>
             <th scope="row"><strong>{row.event_name}</strong><small>{eventDate(row)}</small></th>
             <td>{row.organisations?.name || 'Organisation name unavailable'}</td>
             <td>{row.sapa_status || 'None'}</td>

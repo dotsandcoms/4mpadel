@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { fetchAllRows } from '../../utils/fetchAllRows';
@@ -50,6 +51,13 @@ async function loadSettlementEvents(client, session, scope, signal) {
 }
 
 export default function EventSettlementOverview({ client, session, permissions, scopeId, eventHref = defaultEventHref, refreshRevision = 0 }) {
+  const table = useTableSort([
+    ['Event / organiser', row => [row.event_name, row.organiser_name]],
+    ...[
+      ['Entries', 'activeEntries'], ['Current entry payments', 'grossEntryFees'], ['Refund history', 'entryFeesRefunded'],
+      ['Direct to organiser', 'organiserRetained'], ['4M fees', 'commission'], ['Paid out', 'interimPaid'], ['Balance', 'dueToOrg'],
+    ].map(([label, field]) => [label, row => activeLedger?.summaries?.[row.id]?.[field], { pageOnly: true }]),
+  ], { onChange: local => { if (!local) setPage(1); } });
   const scope = financeEventScope(permissions, scopeId);
   const scopeKey = JSON.stringify(scope);
   const [reply, setReply] = useState(null);
@@ -77,7 +85,7 @@ export default function EventSettlementOverview({ client, session, permissions, 
     return found;
   }, [loaded, query, date]);
   const current = Math.min(page, Math.max(1, Math.ceil(rows.length / PAGE_SIZE)));
-  const slice = rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const slice = table.orderBeforePaging(rows).slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
   const eventKey = JSON.stringify(slice.map(event => Number(event.id)));
   const ledgerKey = JSON.stringify([key, eventKey]);
   const activeLedger = ledger?.key === ledgerKey ? ledger : null;
@@ -101,14 +109,14 @@ export default function EventSettlementOverview({ client, session, permissions, 
   return <section className="fo-root">
     <header className="fo-heading"><div><p className="ap-kicker">Money / Finance reports</p><h1>Event settlements</h1><p>Current entry funds, organiser payments and balances by event.</p></div><button type="button" className="ap-secondary" onClick={() => setRetry(n => n + 1)}>Refresh settlements</button></header>
     <div className="fo-ledger-filters"><label className="fo-search"><input aria-label="Search event settlements" placeholder="Search by event or organiser…" value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} /></label>
-      <label className="fo-status-filter">Event date<SearchableDropdown value={date} onChange={e => { setDate(e.target.value); setPage(1); }}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></SearchableDropdown></label>
+      <label className="fo-status-filter">Event date<SearchableDropdown value={date} onChange={e => { table.reset(); setDate(e.target.value); setPage(1); }}><option value="latest">Latest first</option><option value="oldest">Oldest first</option></SearchableDropdown></label>
     </div>
     {!loaded && <section className="ap-section"><RecordLoading label="Loading event settlements…" detail="Checking event finance access and loading matching events." /></section>}
     {loaded?.error && <p role="alert">{loaded.error}</p>}
     {activeLedger?.error && <p role="alert">Settlement figures could not be verified. {activeLedger.error}</p>}
     {loaded?.events && <><div className="fo-table-scroll" tabIndex={0} role="region" aria-label="Event settlement figures">
-      <table className="fo-detail-table"><thead><tr><th>Event / organiser</th><th>Entries</th><th>Current entry payments</th><th>Refund history</th><th>Direct to organiser</th><th>4M fees</th><th>Paid out</th><th>Balance</th></tr></thead>
-      <tbody>{slice.map(event => {
+      <table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead>
+      <tbody>{table.orderPage(slice).map(event => {
         const settlement = activeLedger?.summaries?.[event.id];
         return <tr key={event.id}><td><a className="fo-type-link" href={eventHref(event.id)}>{event.event_name}</a><small>{event.organiser_name || 'Organiser unavailable'}</small><small>{financeDate(event.start_date)}</small></td>
           <td>{settlement?.activeEntries ?? '—'}</td>{['grossEntryFees','entryFeesRefunded','organiserRetained','commission','interimPaid','dueToOrg'].map(field => <td key={field}>

@@ -1,3 +1,4 @@
+import { useTableSort } from '../useTableSort.jsx';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import { Check, ChevronDown, Play, Plus, SlidersHorizontal, Trophy } from 'lucide-react';
@@ -77,6 +78,10 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
 }
 
 export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, onSchedule, onPlayer, host = false }) {
+    const table = useTableSort([
+      ['Position', 'position'], ['Player / team', row => row.name || data.entries.find(entry => entry.id === row.entry_id)?.team_name],
+      ['Played', 'played'], ['Points', row => row.points ?? row.standings_points],
+    ]);
     const includesDivision = id => selectedDivision == null || String(id) === String(selectedDivision);
     const workflow = tournamentWorkflow(data);
     const hostCompleted = host && workflow.rows.length > 0 && workflow.rows.every(({ main }) => main?.status === 'completed');
@@ -344,7 +349,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 if (draw.id === rotationDrawId) return null;
                 const rotation = draw.scoring_rules?.americano;
                 const standings = rotation ? (rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation)) : data.standings.filter(s => s.draw_id === draw.id);
-                return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr><th>Position</th><th>Player / team</th><th>Played</th><th>Points</th></tr></thead><tbody>{standings.map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
+                return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr>{table.headers}</tr></thead><tbody>{table.order(standings).map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
             })}
             {host && !finished && <HostLinkedPlates data={data} draws={divisionDraws} eventDraws={eventDraws}
                 editable={hostEditable} busy={busy} saving={saving} error={error} go={go}

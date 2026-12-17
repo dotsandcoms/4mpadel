@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
 import {X} from 'lucide-react';
@@ -5,7 +6,6 @@ import {financeTypeEntries,loadFinancePaymentLinks,financeDate} from './financeO
 import {financeLedgerExcel} from './financeExport.js';
 import {saveAs} from 'file-saver';
 import {financeStatusTone,financeAmountTone,financeStatusKey,matchesFinanceStatus,sortFinanceRows} from './financePresentation.js';
-import FinanceSortHeader from './FinanceSortHeader.jsx';
 import FinancePaymentSummary from './FinancePaymentSummary.jsx';
 
 const money=value=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(value/100);
@@ -14,6 +14,16 @@ function Player({profile,eventName}) {
   return <div className="fo-player">{profile?.image_url && !failed ? <img src={profile.image_url} alt="" width="32" height="32" loading="lazy" referrerPolicy="no-referrer" onError={()=>setFailed(true)}/> : <span className="fo-avatar" aria-hidden="true">{profile?.name?.slice(0,1) || '—'}</span>}<div className="fo-player-copy"><span className="fo-player-name">{profile?.name || 'No linked player'}</span><small>{eventName || 'No linked event'}</small></div></div>;
 }
 export default function FinanceTypeDetails({type,data,linkCache,period,client,session,permissions,scopeId,onClose,groupedSummary=false,summaryKind='player'}) {
+  const table = useTableSort([
+    ['Date', row => Date.parse(row.date)], ['Player / event', row => {
+      const link = state.links?.get(String(row.paymentId));
+      return [link?.players?.name, link?.calendar?.event_name];
+    }],
+    ['Entry', row => [row.kind, row.status, row.paymentType]], ['Reference / method', row => {
+      const link = state.links?.get(String(row.paymentId));
+      return [link?.reference || row.paymentId, link?.payment_method];
+    }], ['Amount', 'amount'],
+  ], { onChange: () => { setPage(1); setExportStatus(''); } });
   const typeLabel=type == null ? 'All payment types' : type.replaceAll('_',' ');
   const heading=useRef(null);
   const drawer=useRef(null);
@@ -27,7 +37,6 @@ export default function FinanceTypeDetails({type,data,linkCache,period,client,se
   const [query,setQuery]=useState('');
   const [statusFilter,setStatusFilter]=useState('');
   const [page,setPage]=useState(1);
-  const [sort,setSort]=useState({key:'date',direction:'desc'});
   const [retry,setRetry]=useState(0);
   const [selectedGroup,setSelectedGroup]=useState(null);
   const [summaryStatus,setSummaryStatus]=useState('');
@@ -58,7 +67,7 @@ export default function FinanceTypeDetails({type,data,linkCache,period,client,se
   const needle=query.trim().toLowerCase();
   const scopedEntries=selectedGroup ? entries.filter(e=>selectedGroup.paymentIds.has(String(e.paymentId))) : entries;
   const statuses=[...new Set(scopedEntries.map(e=>financeStatusKey(e.status)))].sort();
-  const filtered=sortFinanceRows(scopedEntries.filter(e=>{if(!matchesFinanceStatus(e,statusFilter))return false;const link=state.links?.get(String(e.paymentId));return !needle || [e.paymentId,e.kind,e.status,e.paymentType,e.paymentType?.replaceAll('_',' '),link?.payment_method,link?.reference,link?.players?.name,link?.calendar?.event_name].some(v=>String(v || '').toLowerCase().includes(needle));}),sort);
+  const filtered=table.order(sortFinanceRows(scopedEntries.filter(e=>{if(!matchesFinanceStatus(e,statusFilter))return false;const link=state.links?.get(String(e.paymentId));return !needle || [e.paymentId,e.kind,e.status,e.paymentType,e.paymentType?.replaceAll('_',' '),link?.payment_method,link?.reference,link?.players?.name,link?.calendar?.event_name].some(v=>String(v || '').toLowerCase().includes(needle));}), { key:'date', direction:'desc' }));
   const pages=Math.max(1,Math.ceil(filtered.length/10));const current=Math.min(page,pages);
   return <dialog ref={drawer} className="fo-ledger-drawer" aria-labelledby={titleId} onKeyDown={e=>{
     if(e.key!=='Tab')return;
@@ -100,7 +109,7 @@ export default function FinanceTypeDetails({type,data,linkCache,period,client,se
       <div className="fo-table-scroll" role="region" aria-label="Receipts and refunds" tabIndex={0}>
         <table className="fo-detail-table">
           <colgroup><col style={{width:'14%'}}/><col style={{width:'32%'}}/><col style={{width:'13%'}}/><col style={{width:'27%'}}/><col style={{width:'14%'}}/></colgroup>
-          <thead><tr><FinanceSortHeader label="Date" field="date" sort={sort} onSort={next=>{setSort(next);setPage(1);setExportStatus('');}}/><th scope="col">Player / event</th><th scope="col">Entry</th><th scope="col">Reference / method</th><FinanceSortHeader label="Amount" field="amount" sort={sort} onSort={next=>{setSort(next);setPage(1);setExportStatus('');}}/></tr></thead>
+          <thead><tr>{table.headers}</tr></thead>
           <tbody>{filtered.slice((current-1)*10,current*10).map(entry=>{
             const link=state.links?.get(String(entry.paymentId));
             const date=financeDate(entry.date);

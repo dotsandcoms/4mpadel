@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { fetchAllRows } from '../../utils/fetchAllRows';
@@ -143,6 +144,10 @@ function ConfidentialBankingDetails({ title, details, description, focusPanel, o
 
 function OrganisationPayouts({ client, session, organisationId, platform, revision, selectedEventId, onEventChange, amount, onAmountChange,
   uncertain: unconfirmedAttempt, onAttemptChange, reviewTarget, onPayoutChange }) {
+  const table = useTableSort([
+    ['Event / requested', row => [row.event_name, Date.parse(row.created_at)]], ['Amount', 'amount'],
+    ['Destination', 'last_four'], ['Status', 'status'],
+  ]);
   const [reply, setReply] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -354,8 +359,8 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         description={`${revealedRequest.event_name} · ${rand(revealedRequest.amount)} · Account ending ${revealedRequest.last_four}`}
         onHide={() => setRevealed(null)} />}
       {data.requests.length > 0 && <div className="po-scroll"><table aria-label="Organiser payout requests">
-        <thead><tr><th>Event / requested</th><th>Amount</th><th>Destination</th><th>Status</th>{data.canProcess && <th>Actions</th>}</tr></thead>
-        <tbody>{data.requests.map(request => <tr key={request.id} tabIndex={-1} data-highlighted={reviewTarget?.id === request.id && request.status === 'pending'}>
+        <thead><tr>{table.headers}{data.canProcess && <th scope="col">Actions</th>}</tr></thead>
+        <tbody>{table.order(data.requests).map(request => <tr key={request.id} tabIndex={-1} data-highlighted={reviewTarget?.id === request.id && request.status === 'pending'}>
           <td><strong>{request.event_name}</strong><small>{financeDate(request.created_at)}</small></td>
           <td><strong>{rand(request.amount)}</strong></td>
           <td>Ending {request.last_four}{request.account_changed && request.status === 'pending' && <small>The saved account changed or was removed. This request still uses its original banking details. Confirm the account with the organisation before paying, or cancel the request and ask the organisation to submit it again.</small>}</td>

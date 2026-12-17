@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
 import { pendingHostEvents } from '../../utils/organiserApproval.js';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -60,6 +61,9 @@ function AttentionRow({ item, go }) {
 }
 
 function PlayerTrend({ client, userId, scopeId, revision }) {
+    const trendTable = useTableSort([
+      ['Month', 'date'], ['Total players', 'total'],
+    ]);
     const [table, setTable] = useState(false);
     const load = useCallback(signal => readDashboardPlayerTrend(client, userId, scopeId, signal), [client, userId, scopeId, revision]);
     const { value, failed, retry } = useDashboardRead(load);
@@ -82,8 +86,8 @@ function PlayerTrend({ client, userId, scopeId, revision }) {
                     <span>Total players · {monthLabel(value[0], shortMonths)} – {monthLabel(value.at(-1), shortMonths)}</span>
                     <strong data-negative={change < 0}>{change > 0 ? '+' : ''}{count(change)} this month</strong>
                 </div>
-                {table ? <table><thead><tr><th scope="col">Month</th><th scope="col">Total players</th></tr></thead>
-                    <tbody>{value.map(month => <tr key={month.date}>
+                {table ? <table><thead><tr>{trendTable.headers}</tr></thead>
+                    <tbody>{trendTable.order(value).map(month => <tr key={month.date}>
                         <th scope="row">{monthLabel(month)}</th>
                         <td>{count(month.total)}</td>
                     </tr>)}</tbody></table>
