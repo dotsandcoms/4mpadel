@@ -40,10 +40,8 @@ export function Dialog({ title, children, onClose, closeLabel, headerBrand, head
   useEffect(() => {
     const dialog = ref.current;
     const active = document.activeElement;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     dialog.showModal();
-    return () => { dialog.close(); document.body.style.overflow = overflow; active?.focus?.(); };
+    return () => { dialog.close(); active?.focus?.(); };
   }, []);
   return <dialog ref={ref} className={`pp-dialog ${drawer ? 'pp-dialog--drawer' : ''} ${className}`} aria-label={title} onCancel={e => { e.preventDefault(); onClose(); }} onClick={e => { if (e.target === e.currentTarget) onClose(); }}>
     <div className="pp-dialog-inner">
