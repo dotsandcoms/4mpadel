@@ -21,6 +21,7 @@ import { canScoreNativeDraw, canScoreNativeMatch, canUpdateNativeMatches, hasNat
 import { canCompleteNativeDraw } from '../nativeDrawLifecycle.js';
 import { canEnableSilverPlate, prepareLinkedPlate } from '../nativeLinkedPlate.js';
 import NativeMatchResult, { NativeMatchResultReview } from '../NativeMatchResult.jsx';
+import { matchScoring } from '../../../utils/matchFormat.js';
 import { matchScoreText } from '../../../utils/matchResult.admin.js';
 import { drawKindLabel } from '../../../utils/publicTournament.js';
 import '../EventPaymentDialog.css';
@@ -176,7 +177,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         const started = spotlight && f.actual_start && Number.isFinite(Date.parse(f.actual_start));
         const elapsed = started && f.status === 'in_progress' ? Math.floor((now.getTime() - Date.parse(f.actual_start)) / 60000) : -1;
         const draw = drawById.get(f.draw_id);
-        const setsToWin = Number(draw?.scoring_rules?.sets_to_win);
+        const scoring = matchScoring(draw, f);
         const correct = RESOLVED.includes(f.status);
         const recorded = hasNativeMatchResult(f);
         const lockedGroup = f.stage === 'group' && recorded && groupQualificationStarted.has(f.draw_id);
@@ -224,7 +225,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 {started ? 'Started ' + localTime(f.actual_start) + ' SAST' : f.scheduled_start
                 ? (mode === 'find' || ((spotlight || hasResultTeams) && data.event.start_date !== data.event.end_date) ? localDay(f.scheduled_start) + ' · ' : '') + localTime(f.scheduled_start) + ' SAST'
                 : !hasResultTeams && 'Time TBC'}
-                {spotlight && !f.americano_fixture_key && Number.isInteger(setsToWin) && setsToWin > 1 && ' · Best of ' + (setsToWin * 2 - 1) + ' sets'}
+                {spotlight && !f.americano_fixture_key && draw?.scoring_rules?.sets_to_win && ' · ' + scoring.label}
             </small><div className="tm-actions">
                 {canStart && <button className="tm-button quiet" disabled={busy} onClick={() => act(() => host
                     ? client.startHostMatch(data, draw, f) : client.result(data, f, { kind: 'live' }), 'Match started')}><Play size={12} />Start</button>}

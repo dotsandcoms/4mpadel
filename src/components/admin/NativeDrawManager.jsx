@@ -1912,7 +1912,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
             {workspace === 'run' && draft && ['published', 'in_progress', 'completed'].includes(savedDraw?.status) && <RecordedMatchResults matches={draft.matches} entries={draft.entries} matchSets={matchSets} saving={saving} onEdit={match => setRecordingMatchId(match.id)} />}
 
             {['review', 'run'].includes(workspace) && draft?.matches?.length > 0 && <DrawProgression key={division?.id} matches={draft.matches} entries={draft.entries || []} divisionName={division?.name} />}
-        {recordingMatchId && draft?.matches.find(m => m.id === recordingMatchId) && <MatchScoreDialog key={recordingMatchId} match={draft.matches.find(m => m.id === recordingMatchId)} savedSets={matchSets} scoringRules={savedDraw?.scoring_rules} drawCompleted={savedDraw?.status === 'completed'} saving={saving} onSave={recordResult} onClose={() => setRecordingMatchId(null)} />}
+        {recordingMatchId && draft?.matches.find(m => m.id === recordingMatchId) && <MatchScoreDialog key={recordingMatchId} match={draft.matches.find(m => m.id === recordingMatchId)} savedSets={matchSets} draw={savedDraw} drawCompleted={savedDraw?.status === 'completed'} saving={saving} onSave={recordResult} onClose={() => setRecordingMatchId(null)} />}
         </div>
         </div>
         </div>

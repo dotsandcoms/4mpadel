@@ -1,3 +1,4 @@
+import { matchScoring } from '../../src/utils/matchFormat.js';
 import { prepareMatchResult } from '../../src/utils/matchResult.js';
 import { calculateGroupStandings } from '../../src/utils/nativeDrawStandings.js';
 import { validateAmericanoScore } from '../../src/utils/americano.js';
@@ -88,8 +89,7 @@ export function createRehearsalClient(snapshot, onSave = () => {}) {
         const prepared = prepareMatchResult({
             kind: outcome.kind, winner: side, totals: outcome.summary || [],
             sets: (outcome.sets || []).map(set => ({ ...set, duration: set.duration, games: set.games })),
-            detailed: Boolean(outcome.sets?.length), setsToWin: Number(draw.scoring_rules?.sets_to_win) || 2,
-            matchTiebreak: Boolean(draw.scoring_rules?.match_tiebreak),
+            detailed: Boolean(outcome.sets?.length), ...matchScoring(draw, match),
         });
         const winner = prepared.kind === 'live' ? null : prepared.winner === 1 ? match.entry_one_id : match.entry_two_id;
         if (terminal(match)) {
