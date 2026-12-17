@@ -5,7 +5,7 @@ import { joinedOne } from './query-result';
 import { supabase } from './supabase';
 
 const eventFields = `
-  id,event_name,start_date,end_date,venue,city,sapa_status,club_id,
+  id,event_name,start_date,end_date,venue,city,sapa_status,is_sapa_pro_tour,club_id,
   clubs!calendar_club_id_fkey(id,name,slug,status,logo_url,club_groups(id,name,slug,status,logo_url,share_logo))
 `;
 
@@ -30,6 +30,7 @@ async function fetchOrganisationEvents(id: string, signal: AbortSignal, recent: 
       venue,
       location: [...new Set([venue, row.city?.trim()].filter(Boolean))].join(', '),
       tier: row.sapa_status as string | null,
+      isSapaProTour: row.is_sapa_pro_tour === true,
       clubId: row.club_id as string | null,
       clubLogo: club?.logo ?? null,
       clubSlug: club?.slug ?? null,

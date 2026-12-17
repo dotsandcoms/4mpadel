@@ -11,6 +11,7 @@ import { HomeAction } from '@/components/home-action';
 import { clubLocation } from '@/lib/clubs';
 import { eventDayParts, formatEventRange } from '@/lib/home';
 import { fetchOrganisationProfile, type OrganisationProfile } from '@/lib/organisations';
+import { SapaProTourBadge } from '@/components/events/sapa-pro-tour-badge';
 import { lightSapaTone, sapaLabel } from '@/theme/sapa';
 import { lightBrand as b, loadingBlue } from '@/theme/tokens';
 
@@ -49,7 +50,7 @@ function EventRow({ event, onPress, onClubPress }: {
     <Text style={[styles.detail, styles.flex, onClubPress && styles.clubLabel]}>{event.location}</Text>
   </View> : null;
   const eventLink = <TouchableOpacity activeOpacity={0.65} accessibilityRole="button"
-    accessibilityLabel={[event.name, date, event.location, tier].filter(Boolean).join('. ')}
+    accessibilityLabel={[event.name, date, event.location, event.isSapaProTour && 'SAPA Pro Tour', tier].filter(Boolean).join('. ')}
     onPress={onPress} style={onClubPress ? styles.eventLink : styles.row}>
     <View style={styles.dateTile} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {!!month && <Text style={styles.month}>{month}</Text>}
@@ -59,7 +60,10 @@ function EventRow({ event, onPress, onClubPress }: {
       <Text style={styles.rowTitle}>{event.name}</Text>
       {!onClubPress && venue}
       {(!start || spansMonths) && <Text style={styles.detail}>{date}</Text>}
-      {!!tier && <Text style={[styles.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier}</Text>}
+      {(event.isSapaProTour || !!tier) && <View style={styles.tags}>
+        {event.isSapaProTour && <SapaProTourBadge />}
+        {!!tier && <Text style={[styles.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier}</Text>}
+      </View>}
     </View>
     <Ionicons name="chevron-forward" size={16} color={b.muted} accessible={false} />
   </TouchableOpacity>;
@@ -219,7 +223,8 @@ const styles = StyleSheet.create({
   day: { color: b.premium, fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums'], textAlign: 'center' },
   venue: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   venueLogo: { width: 28, height: 24 },
-  tier: { alignSelf: 'flex-start', borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, fontSize: 11, fontWeight: '700' },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  tier: { borderRadius: 8, paddingHorizontal: 8, paddingVertical: 2, fontSize: 11, fontWeight: '700' },
   cover: { width: '100%', aspectRatio: 2.4, borderRadius: 12, backgroundColor: b.surface },
   albumCover: { width: 56, height: 48, borderRadius: 8 },
 });

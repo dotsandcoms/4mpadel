@@ -231,3 +231,50 @@ test('calendar hides cancelled events in default upcoming and past lists but sup
     assert.equal(events.length, 2);
   }
 });
+
+test('SAPA Calendar requests the tour flag and shows SPT first, independently of tier', async () => {
+  const rows = [
+    { ...base, id: 1, sapa_status: 'Gold', is_sapa_pro_tour: true },
+    { ...base, id: 2, sapa_status: 'Gold', is_sapa_pro_tour: false },
+    { ...base, id: 3, sapa_status: null, is_sapa_pro_tour: true },
+  ];
+  const query = {
+    select(fields) { assert.ok(fields.split(/, */).includes('is_sapa_pro_tour')); return this; },
+    eq() { return this; }, or() { return this; }, order() { return this; },
+    range: async () => ({ data: rows }),
+  };
+  const api = load('src/lib/sapa-federation.ts', {
+    './supabase': { supabase: { from: table => { assert.equal(table, 'calendar'); return query; } } },
+    './query-result': { joinedOne },
+  });
+  const events = await api.fetchSapaCalendar('sapa', '2026-09-01');
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': { StyleSheet: { create: value => value }, View: 'View', Text: 'Text', SectionList: 'List' },
+    'expo-router': { useRouter: () => ({}), useFocusEffect() {} },
+    react: { useState: initial => [Array.isArray(initial) ? events : initial, () => {}], useCallback: fn => fn, useMemo: fn => fn() },
+    '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
+    '@/lib/sapa-federation': api,
+    '@/theme/sapa': { lightSapaTone: () => ({}) },
+    '@/theme/tokens': { lightBrand: {} },
+  };
+  const badge = load('src/components/events/sapa-pro-tour-badge.tsx', modules);
+  const { SapaCalendar } = load('src/components/sapa/calendar.tsx', {
+    ...modules, '@/components/events/sapa-pro-tour-badge': badge,
+  });
+  const list = SapaCalendar({ federationId: 'sapa' }).props.children.find(node => node.type === 'List');
+  const cards = list.props.sections[0].data.map(item => {
+    const row = list.props.renderItem({ item });
+    return row.type(row.props);
+  });
+  const tags = card => card.props.children[1].props.children.at(-1).props.children.filter(Boolean);
+  assert.equal(tags(cards[0])[0].type, badge.SapaProTourBadge);
+  assert.equal(tags(cards[0])[1].props.children, 'Gold');
+  assert.match(cards[0].props.accessibilityLabel, /SAPA Pro Tour, Gold/);
+  assert.doesNotMatch(cards[1].props.accessibilityLabel, /SAPA Pro Tour/);
+  assert.equal(tags(cards[1]).length, 1);
+  assert.equal(tags(cards[1])[0].props.children, 'Gold');
+  assert.equal(tags(cards[2])[0].type, badge.SapaProTourBadge);
+  assert.match(JSON.stringify(badge.SapaProTourBadge()), /"children":"SPT"/);
+});

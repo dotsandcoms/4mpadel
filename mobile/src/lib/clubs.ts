@@ -9,7 +9,7 @@ export type Coordinate = { latitude: number; longitude: number };
 export type ClubGroup = { id: string; name: string; slug: string; shortName: string; logo: string | null; website: string | null; shareLogo: boolean; shareWebsite: boolean; about?: string; city?: string; province?: string };
 export type Club = { approved: boolean; sapaRegistered: boolean; clubType: string; group: ClubGroup | null; groupId: string | null; shortName: string; id: string; slug: string; name: string; status: string; logo: string | null; cover: string | null; city: string; province: string; country: string; address: string; coordinate: Coordinate | null; indoor: number | null; outdoor: number | null };
 export type ClubDetails = Club & { tagline: string; about: string; facilities: string[]; facilityDetails: { title: string; description: string }[]; hours: { day: string; label: string }[]; hoursNotes: string; access247: boolean; website: string | null; phone: string | null; email: string | null; whatsapp: string | null; socials: { label: string; url: string }[]; gallery: { url: string; caption: string; category: string }[]; courtDetails: { label: string; count: number | null; features: string[]; image: string | null }[]; surface: string; lighting: string; totalCourts: number | null; googlePlaceId: string | null; googleUrl: string | null; googleRating: number | null; googleReviews: number | null; googleUpdated: string | null };
-export type ClubEvent = { id: number; slug: string | null; name: string; start: string; end: string; image: string | null; status: string | null };
+export type ClubEvent = { id: number; slug: string | null; name: string; start: string; end: string; image: string | null; status: string | null; isSapaProTour: boolean };
 export type ClubOrganisation = { id: string; name: string; logo: string | null; type: string };
 export type ClubCoach = { id: string; name: string; logo: string | null; city: string };
 export type ClubCommunity = { players: number | null; team: { id: number; name: string; photo: string | null; role: string }[] };
@@ -194,10 +194,10 @@ export function eventMatchesClub(event: { venue?: unknown; venues?: unknown }, c
   return names.some(name => venues.some(venue => name === venue || name.includes(venue) || venue.includes(name)));
 }
 export async function fetchClubEvents(club: Club, signal?: AbortSignal): Promise<ClubEvent[]> {
-  let query = supabase.from('calendar').select('id,slug,event_name,start_date,end_date,venue,venues,image_url,custom_image_url,poster_image_url,sapa_status').or('sanction_status.eq.approved,sanction_status.is.null').neq('is_visible', false).order('start_date', { ascending: false }).limit(200);
+  let query = supabase.from('calendar').select('id,slug,event_name,start_date,end_date,venue,venues,image_url,custom_image_url,poster_image_url,sapa_status,is_sapa_pro_tour').or('sanction_status.eq.approved,sanction_status.is.null').neq('is_visible', false).order('start_date', { ascending: false }).limit(200);
   if (signal) query = query.abortSignal(signal);
   const { data, error } = await query; if (error) throw error;
-  return (data ?? []).filter(row => eventMatchesClub(row, club)).map(row => ({ id: Number(row.id), slug: text(row.slug) || null, name: text(row.event_name), start: text(row.start_date), end: text(row.end_date), image: publicPhoto(row.custom_image_url) || publicPhoto(row.poster_image_url) || publicPhoto(row.image_url), status: text(row.sapa_status) || null }));
+  return (data ?? []).filter(row => eventMatchesClub(row, club)).map(row => ({ id: Number(row.id), slug: text(row.slug) || null, name: text(row.event_name), start: text(row.start_date), end: text(row.end_date), image: publicPhoto(row.custom_image_url) || publicPhoto(row.poster_image_url) || publicPhoto(row.image_url), status: text(row.sapa_status) || null, isSapaProTour: row.is_sapa_pro_tour === true }));
 }
 export async function fetchClubOrganisations(clubId: string, signal?: AbortSignal): Promise<ClubOrganisation[]> {
   let query = supabase.from('club_organisations').select('organisations(id,name,logo_url,org_type,status)').eq('club_id', clubId);

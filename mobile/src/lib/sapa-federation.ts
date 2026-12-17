@@ -23,6 +23,7 @@ export type SapaCalendarEvent = {
   end_date: string | null;
   event_dates: string | null;
   sapa_status: string | null;
+  is_sapa_pro_tour: boolean;
   event_status: string | null;
   clubs: unknown;
 };
@@ -43,7 +44,7 @@ export async function fetchSapaCalendar(federationId: string, today: string): Pr
   const rows: SapaCalendarEvent[] = [];
   for (let offset = 0; ; offset += 200) {
     const { data, error } = await supabase.from('calendar')
-      .select('id, slug, event_name, venue, city, start_date, end_date, event_dates, sapa_status, event_status, clubs!calendar_club_id_fkey(province)')
+      .select('id, slug, event_name, venue, city, start_date, end_date, event_dates, sapa_status, is_sapa_pro_tour, event_status, clubs!calendar_club_id_fkey(province)')
       .eq('federation_id', federationId).eq('federation_sanction_status', 'approved')
       .or('is_visible.is.null,is_visible.eq.true')
       .or('sanction_status.eq.approved,sanction_status.is.null')

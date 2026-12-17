@@ -162,9 +162,12 @@ test('groups and branches retain public filtering, pagination, cancellation and 
   await cancelled.fetchClubGroups(); assert.equal(cancelled.calls.length, 2);
 });
 test('linked events use public calendar rules and match the venue or short name', async () => {
-  const api = setup([{ data: [{ id: 1, event_name: 'Club Cup', start_date: '2026-11-20', venue: 'CP - Court 1' }, { id: 2, event_name: 'Other', venue: 'Other venue' }] }, { data: [{ organisations: { id: 'public', name: 'Approved club organiser', status: 'approved', org_type: 'club' } }, { organisations: { id: 'draft', name: 'Private', status: 'draft' } }] }]);
+  const api = setup([{ data: [{ id: 1, event_name: 'Club Cup', start_date: '2026-11-20', venue: 'CP - Court 1', is_sapa_pro_tour: true }, { id: 2, event_name: 'Other', venue: 'Other venue' }] }, { data: [{ organisations: { id: 'public', name: 'Approved club organiser', status: 'approved', org_type: 'club' } }, { organisations: { id: 'draft', name: 'Private', status: 'draft' } }] }]);
   const club = api.parseClub(fixture({ short_name: 'CP' }));
-  assert.equal((await api.fetchClubEvents(club)).length, 1);
+  const events = await api.fetchClubEvents(club);
+  assert.equal(events.length, 1);
+  assert.match(api.calls[0].fields, /is_sapa_pro_tour/);
+  assert.equal(events[0].isSapaProTour, true);
   assert.equal(api.calls[0].limit, 200); assert.match(api.calls[0].or, /sanction_status/); assert.deepEqual(Array.from(api.calls[0].neq), ['is_visible', false]);
   assert.equal((await api.fetchClubOrganisations(club.id)).length, 1); assert.ok(!api.calls[1].fields.includes('*'));
 });

@@ -4,6 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import { type ReactNode, useEffect, useState } from 'react';
 import { ActivityIndicator, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SapaProTourBadge } from '@/components/events/sapa-pro-tour-badge';
 import { ClubIdentity } from '@/components/club-identity';
 import { ClubTags, ClubVerifiedBadge } from '@/components/club-tags';
 import { clubHasOwner } from '@/lib/club-claims';
@@ -138,7 +139,20 @@ export default function ClubScreen() {
         </Section>}
         <Section title="Events at this club" summary={events === null ? relatedError ? 'Currently unavailable' : 'Loading events…' : `${events.length} in the recent calendar`}>
           {events === null ? <Text style={s.body}>{relatedError ? 'Retry to load the event calendar.' : 'Loading events…'}</Text> : sortedEvents?.length ? <>
-            {sortedEvents.slice(0, allEvents ? undefined : 6).map(event => <Pressable key={event.id} accessibilityRole="button" accessibilityLabel={`View ${event.name}`} onPress={() => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id) } })} style={{ flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 8 }}><EventArtwork uri={event.image} event={{ event_name: event.name, sapa_status: event.status }} style={{ width: 44, height: 60, borderRadius: 8 }} /><View style={{ flex: 1, gap: 4 }}><Text style={s.rowTitle}>{event.name}</Text><Text style={s.meta}>{formatEventRange(event.start,event.end)}</Text></View><SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={14} tintColor={b.muted} /></Pressable>)}
+            {sortedEvents.slice(0, allEvents ? undefined : 6).map(event => <Pressable key={event.id} accessibilityRole="button"
+              accessibilityLabel={['View ' + event.name, event.isSapaProTour && 'SAPA Pro Tour'].filter(Boolean).join(', ')}
+              onPress={() => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id) } })}
+              style={{ flexDirection: 'row', gap: 12, alignItems: 'center', paddingVertical: 8 }}>
+              <EventArtwork uri={event.image} event={{ event_name: event.name, sapa_status: event.status }} style={{ width: 44, height: 60, borderRadius: 8 }} />
+              <View style={{ flex: 1, gap: 4 }}>
+                <Text style={s.rowTitle}>{event.name}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  {event.isSapaProTour && <SapaProTourBadge />}
+                  <Text style={s.meta}>{formatEventRange(event.start, event.end)}</Text>
+                </View>
+              </View>
+              <SymbolView name={{ ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' }} size={14} tintColor={b.muted} />
+            </Pressable>)}
             {sortedEvents.length > 6 && <HomeAction label={allEvents ? 'Show fewer events' : 'Show all events'} onPress={() => setAllEvents(value => !value)} />}
           </> : <Text style={s.body}>No linked events in the recent calendar.</Text>}
         </Section>

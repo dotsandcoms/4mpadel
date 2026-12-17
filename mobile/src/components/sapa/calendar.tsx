@@ -5,6 +5,7 @@ import { ActivityIndicator, Modal, Pressable, ScrollView, SectionList, StyleShee
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { fetchSapaCalendar, sapaEventRegion, sapaEventTier, sapaSeasonDay, type SapaCalendarEvent } from '@/lib/sapa-federation';
+import { SapaProTourBadge } from '@/components/events/sapa-pro-tour-badge';
 import { lightSapaTone } from '@/theme/sapa';
 import { lightBrand as b, loadingBlue } from '@/theme/tokens';
 
@@ -25,7 +26,7 @@ function CalendarRow({ event, onPress }: { event: SapaCalendarEvent; onPress: ()
 
   const title = event.event_name || 'SAPA event';
   const spokenDate = event.event_dates?.trim() || (start ? `${dayRange} ${month}` : 'Dates to be confirmed');
-  return <Pressable accessibilityRole="button" accessibilityLabel={[title, spokenDate, venue, tier].filter(Boolean).join(', ')}
+  return <Pressable accessibilityRole="button" accessibilityLabel={[title, spokenDate, venue, event.is_sapa_pro_tour && 'SAPA Pro Tour', tier].filter(Boolean).join(', ')}
     onPress={onPress} style={s.event}>
     <View style={s.date} accessible={false} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
       {month && <Text style={s.month}>{month.slice(0, 3).toUpperCase()}</Text>}
@@ -36,7 +37,10 @@ function CalendarRow({ event, onPress }: { event: SapaCalendarEvent; onPress: ()
       {!!venue && <View style={s.venue}><Ionicons name="location-outline" size={14} color={b.muted} /><Text style={s.venueText}>{venue}</Text></View>}
       {!start && <Text style={s.muted}>Dates to be confirmed</Text>}
       {start && end && start !== end && !sameMonth && <Text style={s.muted}>{event.event_dates || `${day} ${month} – ${Number(end.slice(8))} ${monthName.format(new Date(end + 'T12:00:00Z'))}`}</Text>}
-      {!!tier && <Text style={[s.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier}</Text>}
+      {(event.is_sapa_pro_tour || !!tier) && <View style={s.tags}>
+        {event.is_sapa_pro_tour && <SapaProTourBadge />}
+        {!!tier && <Text style={[s.tier, { color: tone.text, backgroundColor: tone.bg }]}>{tier}</Text>}
+      </View>}
     </View>
     <Ionicons name="chevron-forward" size={17} color={b.premium} />
   </Pressable>;
@@ -164,7 +168,8 @@ const s = StyleSheet.create({
   eventTitle: { color: b.premium, fontSize: 15, fontWeight: '700' },
   venue: { flexDirection: 'row', alignItems: 'flex-start', gap: 3 },
   venueText: { flex: 1, color: b.muted, fontSize: 12, lineHeight: 16 },
-  tier: { alignSelf: 'flex-start', paddingVertical: 3, paddingHorizontal: 8, borderRadius: 10, fontSize: 11, fontWeight: '700' },
+  tags: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  tier: { paddingVertical: 3, paddingHorizontal: 8, borderRadius: 10, fontSize: 11, fontWeight: '700' },
   muted: { color: b.muted, fontSize: 13, lineHeight: 19 },
   status: { paddingVertical: 20, alignItems: 'center', textAlign: 'center' },
   retry: { color: b.accent, fontWeight: '700', paddingTop: 8 },

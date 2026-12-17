@@ -58,7 +58,7 @@ test('the organisation profile opens its events, clubs and albums inside the app
   };
   const profile = {
     name: 'SA Grand Tour', about: 'Padel tournaments.', subtitle: 'Tournament Organiser',
-    upcoming: [{ id: 522, name: 'SA Grand Open', location: 'Net Set Padel Sandton City', clubSlug: 'net-set-padel-sandton-city' }], recent: [],
+    upcoming: [{ id: 522, name: 'SA Grand Open', isSapaProTour: true, location: 'Net Set Padel Sandton City', clubSlug: 'net-set-padel-sandton-city' }], recent: [],
     clubs: [{ id: 'club', name: 'Gayle Padel', slug: 'gayle-padel' }],
     albums: [{ id: 'album', title: 'Finale photos' }],
   };
@@ -97,7 +97,7 @@ test('the organisation profile opens its events, clubs and albums inside the app
   }
   onTab('Calendar');
   assert.ok(headings.includes('SA Grand Tour'));
-  buttons.get('SA Grand Open. 21 JAN. Net Set Padel Sandton City')();
+  buttons.get('SA Grand Open. 21 JAN. Net Set Padel Sandton City. SAPA Pro Tour')();
   buttons.get('Club details for Net Set Padel Sandton City')();
   onTab('Clubs');
   buttons.get('Gayle Padel')();
