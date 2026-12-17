@@ -9,7 +9,9 @@ const sanctionIdField = 'event_id_text:id::text';
 const sanctionFields = `${eventFields},event_status,cancelled_at,${sanctionIdField}`;
 const federationSanctionFields = [
   sanctionFields, 'organisations(name)', 'organiser_name', 'end_date', 'start_time', 'end_time',
-  'entry_fee', 'default_match_format', 'points', 'license_required_default', 'sanctioning_details',
+  'entry_fee', 'early_bird_fee', 'early_bird_ends_at', 'category_fees',
+  'tournament_divisions(id,name,entry_fee,sort_order,is_active,cancelled_at)',
+  'default_match_format', 'points', 'license_required_default', 'sanctioning_details',
 ].join(',');
 const amendmentFields = [
   'event_name','slug','organiser_name','organiser_logo_url','organiser_badge_text','city','venue','venues','address',
@@ -41,6 +43,19 @@ export function exactEventApprovalId(value) {
 const sanctionEventId = row => exactEventApprovalId(row?.event_id_text ?? row?.id);
 
 const sanctionCancelled = event => event.event_status === 'cancelled' || event.cancelled_at != null;
+
+function sanctionDivisions(event) {
+  // Older events may only have category prices. Never revive a closed division from that list.
+  if (!event.tournament_divisions?.length) {
+    const fees = event.category_fees;
+    if (!fees || typeof fees !== 'object' || Array.isArray(fees)) return [];
+    return Object.entries(fees).map(([name, entry_fee]) => ({ id: name, name, entry_fee }));
+  }
+  // Keep the snapshot stable when the decision is checked again before saving.
+  return event.tournament_divisions
+    .filter(division => division.is_active !== false && !division.cancelled_at)
+    .sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
+}
 
 function platformSanctionBlock(federationStatus) {
   if (federationStatus == null || ['not_requested', 'approved'].includes(federationStatus)) return undefined;
@@ -146,7 +161,9 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     const history = federation && context.includeHistory
       ? await loadSanctionHistory(client, context, access, exactTarget, data.organisation_id) : null;
     ensureCurrent(context);
-    return {action,name:data.event_name,row:{...data,id:targetId},scope,viaHost,decisionField,history,
+    const row = { ...data, id: targetId };
+    if (federation) row.tournament_divisions = sanctionDivisions(data);
+    return {action,name:data.event_name,row,scope,viaHost,decisionField,history,
       federationOnly: federation && !!data.organisation_id && requires4MReview(data.sapa_status),
       approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
   }
