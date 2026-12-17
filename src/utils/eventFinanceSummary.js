@@ -5,7 +5,7 @@ const norm = value => String(value || '').trim().toLowerCase();
 const SUMMARY_FIELDS = ['basis', 'activeEntries', 'grossEntryFees', 'totalAmountBilled', 'pendingAmount',
     'paid4M', 'paidClub', 'compedEntries', 'commissionBps', 'entryCommission',
     'refundFeeBps', 'refundFeeBase', 'refundCommission', 'commission', 'interimPaid', 'organiserRetained',
-    'entryFeesRefunded', 'dueToOrg', 'issues'];
+    'entryFeesRefunded', 'refundReserve', 'dueToOrg', 'issues'];
 
 // Shared with the Edge Function via build-event-finance-summary.mjs. The list
 // uses the exact report settlement rules, but never returns its player/receipt rows.

@@ -5,6 +5,7 @@ import { buildEventIncomeWorkbookPayload, formatEventIncomePaymentStatus, getEve
 import { formatRegistrationLicenseLabel } from '../../utils/registrationLicense.js';
 import { resolveRegistrationDivision } from '../../utils/registrationDivision.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
+import { loadSettlementStates, payoutHold } from './settlementReview.js';
 import { loadClubFees } from './nativeClubLeagueFees.js';
 
 const normalEmail = value => String(value || '').trim().toLowerCase();
@@ -50,7 +51,10 @@ export async function loadEventIncomeStatement({ client, session, scopeId, event
     signal?.throwIfAborted();
     buildFinanceAllocations(registrations, payments, refunds);
     const settlement = calculateEventSettlement({ event, registrations, divisions, payments, refunds });
-    return { platform, event, registrations, divisions, payments, refunds, settlement, licenses: data.licenses || [] };
+    const hold = platform && scopeId === 'all'
+        ? await loadSettlementStates(client, [id], signal).then(states => payoutHold(states.get(id))).catch(() => payoutHold(null)) : '';
+    signal?.throwIfAborted();
+    return { platform, event, hold, registrations, divisions, payments, refunds, settlement, licenses: data.licenses || [] };
 }
 
 export async function checkEventSubaccountPayouts({ client, session, scopeId, eventId, signal }) {

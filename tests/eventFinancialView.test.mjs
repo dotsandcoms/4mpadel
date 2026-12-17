@@ -1,0 +1,171 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { build } from 'esbuild';
+import puppeteer from 'puppeteer';
+import { financialRow, financialTotals, loadSettlementStates, settlementAction } from '../src/pages/admin-preview/settlementReview.js';
+import { managedEventStage } from '../src/pages/admin-preview/eventManagementCompletion.js';
+
+test('playing dates and payment actions are independent, including at South African midnight', () => {
+  const event = { start_date: '2026-12-15', end_date: '2026-12-16' };
+  assert.equal(managedEventStage(event, new Date('2026-12-14T18:00Z')), 'Upcoming');
+  assert.equal(managedEventStage(event, new Date('2026-12-16T21:59Z')), 'Live');
+  assert.equal(managedEventStage(event, new Date('2026-12-16T22:00Z')), 'Complete');
+  const state = { stage: 'Complete', hold: null };
+  const settlement = { dueToOrg: 90, issues: [] };
+  for (const hold of ['results', 'rankings', 'signoff', 'finish']) {
+    assert.notEqual(settlementAction({ ...state, hold }, settlement).target, 'pay');
+  }
+  for (const problem of [{ issues: ['review'] }, { refundReserve: 15 }, { pendingAmount: 20 }, { dueToOrg: -10 }]) {
+    assert.equal(settlementAction(state, { ...settlement, ...problem }).target, 'statement');
+  }
+  assert.equal(settlementAction(state, { ...settlement, dueToOrg: 0, interimPaid: 90 }).label, 'Settled');
+  assert.equal(settlementAction(state, settlement).target, 'pay');
+  assert.notEqual(settlementAction(null, settlement).target, 'pay');
+});
+
+test('positive balances are totalled separately from overpayments and exclude direct collections', () => {
+  const settlement = { activeEntries: 3, paid4M: 2, paidClub: 1, grossEntryFees: 300, totalAmountBilled: 300,
+    organiserRetained: 100, commission: 10, dueToOrg: 89.95, interimPaid: 100.05, issues: [] };
+  const row = s => financialRow({}, { settlement: s }, { stage: 'Complete' });
+  assert.equal(row(settlement).owing, 190);
+  assert.equal(financialTotals([row(settlement), row({ ...settlement, dueToOrg: -10 })]).balance, 89.95);
+  assert.equal(financialTotals([row(settlement), {}]), null);
+});
+
+test('status checks are bounded and reject incomplete or unsigned SAPA clearance', async () => {
+  const calls = [];
+  const client = { rpc: (name, { p_event_ids: ids }) => {
+    assert.equal(name, 'event_settlement_status');
+    calls.push(ids.length);
+    return { data: ids.map(event_id => ({ event_id, stage: 'Complete', days: 2, sapa: false, hold: null })) };
+  } };
+  assert.equal((await loadSettlementStates(client, Array.from({ length: 51 }, (_, i) => i + 1))).size, 51);
+  assert.deepEqual(calls, [25, 25, 1]);
+  for (const data of [[], [{ event_id: 1, stage: 'Complete', days: 2, sapa: true, hold: null }]]) {
+    await assert.rejects(loadSettlementStates({ rpc: () => ({ data }) }, [1]), /Incomplete settlement/);
+  }
+});
+
+test('only the platform view can review, sign off and open the correct payment workspace', { timeout: 35000 }, async t => {
+  const { outputFiles } = await build({
+    bundle: true, write: false, outdir: 'dist', platform: 'browser', jsx: 'automatic', loader: { '.svg': 'dataurl' },
+    define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
+    plugins: [{ name: 'offline', setup(builder) {
+      builder.onResolve({ filter: /supabaseClient/ }, () => ({ path: 'client', namespace: 'mock' }));
+      builder.onLoad({ filter: /.*/, namespace: 'mock' }, () => ({ contents: 'export const supabase = window.client;' }));
+    } }],
+    stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import './src/pages/AdminPreview.css';
+      import Dashboard from './src/pages/admin-preview/EventManagerDashboard.jsx';
+      const root = createRoot(document.getElementById('app'));
+      const session = { user: { id: 'actor' } };
+      const go = (target, payload) => {
+        if (target === 'events') window.show(true, payload?.view === 'financial');
+        else window.opened = [target, payload.event.id, payload.tab];
+      };
+      window.show = (admin, financial, scopeId='all') => root.render(<Dashboard client={window.client}
+        events={window.events} registrations={[]} session={session} go={go} canReadSnapshots canOpenCalendar
+        scopeId={scopeId} canViewFinance={admin} financialView={financial} />);
+      window.show(false, true);
+    ` },
+  });
+  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.setDefaultTimeout(5000);
+  await page.setViewport({ width: 1550, height: 880 });
+  await page.setContent('<!doctype html><style>body{margin:0}button{font:inherit}</style><div class="ap-root" style="display:block"><main id="app" class="ap-main"></main></div>');
+  await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
+  await page.evaluate(() => {
+    window.writes = [];
+    window.events = [
+      ['The Invitational','Nabob Sports','2026-12-19','Gold','Upcoming','event',4000,0],
+      ['Summer Open','10by20 Events','2026-12-17','Silver','Live','event',3250,0],
+      ['Nabob Grand Slam','Nabob Sports','2026-12-15','Major','Complete','results',3250,0],
+      ['Durban Open – Grand Tour','SAPA','2026-12-12','Gold','Complete','signoff',30000,20000],
+      ['Eastern Cape Open','Eastern Cape Padel','2026-12-10','Bronze','Complete',null,24000,22800],
+      ['Cape Town Classic','Cape Sports','2026-12-09','None','Complete',null,2000,0],
+    ].map(([event_name, organiser_name, start_date, sapa_status, stage, hold, amount, paid], index) => ({
+      id: index+1, event_name, organiser_name, start_date, sapa_status, stage, hold, amount, paid, is_manual:true,
+      organisation_id: 'org', finance_managed:true, venue:index === 3 ? 'South Beach' : 'Courts',
+    }));
+    const get = id => window.events.find(e => e.id === id);
+    window.client = {
+      auth: { getUser: async () => ({ data: { user: { id:'actor', email:'admin@example.test' } } }) },
+      from: () => ({ select() { return this; }, in() { return this; }, order() { return this; }, range: () => ({ data: [] }) }),
+      rpc: async (name, args) => {
+        if (name === 'is_super_admin' || name === 'account_is_active') return { data: true };
+        if (name === 'event_settlement_status') return { data: args.p_event_ids.map(id => {
+          const e = get(id);
+          return { event_id: id, stage: e.stage, days: id === 3 ? 2 : id+1, sapa: e.sapa_status !== 'None',
+            draws:1, outstanding: e.hold === 'results' ? 2 : 0, matches:28, hold:e.hold, review_key:'review-'+id,
+            signed_at: !e.hold && id !== 6 ? '2026-12-16T12:15:00Z' : null };
+        }) };
+        if (name === 'sign_off_event_settlement') {
+          window.writes.push(args);
+          get(args.p_event_id).hold = null;
+          return { data: { event_id: args.p_event_id, signed_at: '2026-12-16T12:15:00Z' } };
+        }
+        throw Error(name);
+      },
+      functions:{ invoke: async (name, { body }) => ({ data: { summaries: body.event_ids.map(id => {
+        const { amount, paid } = get(id);
+        const entries = Math.round(amount / 250);
+        return { id, stats:{ entries, billed:amount, collected:amount, outstanding:0, paidCount:entries, compedCount:0,
+          uniquePlayersCount:entries, licenses:{ full:entries, temp:0, none:0 } },
+          settlement:{ basis:'current_registrations_v1', activeEntries:entries, grossEntryFees:amount, totalAmountBilled:amount,
+            pendingAmount:0, paid4M:entries, paidClub:0, compedEntries:0, commissionBps:500, commission:amount*0.05,
+            interimPaid:paid, organiserRetained:0, entryFeesRefunded:0, refundReserve:0, dueToOrg:amount*0.95-paid, issues:[] } };
+      }) } }) },
+    };
+  });
+  await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
+  await page.waitForSelector('.em-table');
+  assert.equal(await page.$('.em-finance,.ap-record-tabs'), null);
+  await page.evaluate(() => window.show(true, true, 'org:org'));
+  assert.equal(await page.$('.em-finance'), null);
+  await page.evaluate(() => window.show(true, false));
+  await page.waitForSelector('.em-table .em-settlement button');
+  await page.click('.ap-record-tabs button:last-child');
+  const sign = '[aria-label^="Review & sign off for Durban"]';
+  await page.waitForSelector(sign);
+  assert.match(await page.$eval('.em-finance', n => n.innerText), /2 scores missing/);
+  assert.match(await page.$eval('.em-finance', n => n.innerText), /5 days ago/);
+  assert.equal(await page.$$eval('.em-finance tbody tr', rows => rows.length), 6);
+  assert.equal(await page.$eval('.em-finance-cards > div:last-child strong', n => n.textContent.replace(/\s/g, '')), 'R20375');
+  const search = '.em-finance [type=search]';
+  await page.type(search, 'South Beach');
+  assert.equal(await page.$$eval('.em-finance tbody tr', rows => rows.length), 1);
+  assert.equal(await page.$eval('tfoot td:last-child', n => n.textContent.replace(/\s/g, '')), 'R8500');
+  await page.focus(search);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelectorAll('.em-finance tbody tr').length === 6);
+  await page.click('.em-columns summary');
+  await page.click('.em-columns label input');
+  assert.equal(await page.$('[data-amount=entries]'), null);
+  await page.keyboard.press('Escape');
+  await page.click('.em-finance th:last-child button');
+  assert.equal(await page.$eval('.em-finance tbody tr:first-child td:first-child button', n => n.textContent), 'Eastern Cape Open');
+  await page.click(sign);
+  const submit = 'dialog footer .ap-primary';
+  assert.equal(await page.$eval(submit, n => n.disabled), true);
+  await page.click('dialog label:first-of-type input');
+  assert.equal(await page.$eval(submit, n => n.disabled), true);
+  await page.click('dialog label:last-of-type input');
+  assert.equal(await page.$eval('dialog', node => node.scrollWidth <= node.clientWidth), true);
+  await page.click(submit);
+  await page.waitForSelector('dialog [role=status]');
+  assert.deepEqual(await page.evaluate(() => window.writes), [{ p_event_id:4, p_review_key:'review-4' }]);
+  await page.click('dialog footer button');
+  const pay = '[aria-label^="Pay organiser for Durban"]';
+  await page.waitForSelector(pay);
+  assert.equal(await page.$eval(pay, el => getComputedStyle(el).color), 'rgb(172, 52, 56)');
+  await page.click(pay);
+  assert.deepEqual(await page.evaluate(() => window.opened.slice(0, 2)), ['payouts', 4]);
+  await page.setViewport({ width: 390, height: 844 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  assert.deepEqual(errors, []);
+});

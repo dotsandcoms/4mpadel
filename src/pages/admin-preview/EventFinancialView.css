@@ -1,0 +1,83 @@
+.em-workspace > .ap-record-tabs button { font-size:14px; min-height:44px; }
+.em-workspace > .ap-record-tabs button[aria-pressed=true] { border-color:var(--ap-accent); color:var(--ap-accent); }
+.em-workspace .em-signoff { white-space:normal; overflow-wrap:anywhere; text-align:left; }
+.em-workspace .em-signoff form { grid-template-columns:minmax(0,1fr); }
+.em-workspace .em-signoff form a { font-size:14px; }
+.em-finance-cards { display:grid; grid-template-columns:1.1fr .77fr 1fr 1fr 1.2fr 1fr; gap:12px; margin:18px 0; }
+.em-finance-cards > div { padding:17px 15px; min-width:0; display:flex; flex-direction:column; gap:15px; justify-content:space-between; }
+.em-finance-cards span { display:flex; align-items:center; gap:8px; color:var(--ap-muted); font-size:13px; font-weight:650; }
+.em-finance-cards svg { flex:none; color:var(--ap-accent); }
+.em-finance-cards > div:nth-child(2) svg { color:var(--ap-positive); }
+.em-finance-cards > div:nth-child(n+5) svg { color:var(--ap-violet); }
+.em-finance-cards strong { font-size:clamp(21px,1.9cqi,29px); line-height:1.15; letter-spacing:-.035em; overflow-wrap:anywhere; }
+.em-finance-cards > div:first-child { background:var(--ap-accent); color:var(--ap-on-accent); border-color:var(--ap-accent); }
+.em-finance-cards > div:first-child :is(span,svg) { color:inherit; }
+.em-workspace .em-directory.em-finance { overflow:visible; }
+.em-workspace .em-directory.em-finance .ap-filter-bar { gap:10px; align-items:flex-end; padding:14px 16px; }
+.em-finance .ap-filter-search { width:auto; flex:1 1 235px; min-width:0; }
+.em-finance-filter { display:grid; gap:4px; font-size:11px; font-weight:650; color:var(--ap-muted); }
+.em-finance-filter .ap-searchable-select { width:136px; }
+.em-finance-filter:nth-child(3) .ap-searchable-select { width:170px; }
+.em-finance-filter .ap-select-trigger,.em-columns summary { min-height:40px; font-size:13px; color:var(--ap-ink); }
+.em-columns { position:relative; }
+.em-columns summary { display:flex; align-items:center; gap:7px; border:1px solid var(--ap-line-strong); padding:0 11px; font-weight:650; cursor:pointer; border-radius:8px; }
+.em-columns summary::-webkit-details-marker { display:none; }
+.em-columns div { position:absolute; z-index:5; top:calc(100% + 6px); right:0; padding:8px 14px; background:var(--ap-surface); border:1px solid var(--ap-line); box-shadow:0 8px 24px #12304c20; border-radius:10px; }
+.em-columns label { display:flex; align-items:center; gap:8px; min-height:34px; white-space:nowrap; font-size:13px; }
+.em-columns input,.em-signoff input { width:17px; height:17px; accent-color:var(--ap-accent); }
+.em-workspace .em-finance .pp-table { min-width:100%; border-collapse:separate; border-spacing:0; }
+.em-workspace .em-finance .pp-table :is(th,td) { padding:13px 8px; letter-spacing:0; white-space:nowrap; overflow-wrap:normal; }
+.em-workspace .em-finance .pp-table th { padding-block:8px; font-size:11px; }
+.em-finance .pp-table :is(td,th):first-child { min-width:175px; white-space:normal; }
+.em-workspace .em-finance .pp-table :is(th,td):first-child { padding-left:16px; }
+.em-workspace .em-finance .pp-table :is(th,td):last-child { padding-right:16px; }
+.em-finance .pp-table td:first-child button { font-size:14px; font-weight:740; text-align:left; white-space:normal; line-height:1.35; color:var(--ap-ink); }
+.em-finance .pp-table td:first-child small { white-space:normal; }
+.em-finance .pp-table td:first-child button:hover { color:var(--ap-accent); }
+.em-finance th button.ap-column-sort { max-width:104px; overflow-wrap:normal; line-height:1.35; }
+.em-finance .em-number { text-align:right; }
+.em-finance .em-number[data-amount="collected"],.em-settlement .em-paid { color:var(--ap-positive); }
+.em-finance .em-number [data-owed] { display:inline-block; border-radius:6px; font-weight:750; background:var(--ap-positive-bg); color:var(--ap-positive); padding:6px 10px; }
+.em-finance .em-number [data-owed=true] { background:var(--ap-danger-bg); color:var(--ap-danger); }
+.em-finance tfoot { position:sticky; bottom:0; background:var(--ap-info-bg); }
+.em-finance tfoot td { font-weight:780; }
+.em-finance tfoot .em-number [data-owed] { background:transparent; }
+.em-finance .ap-pagination > span { line-height:1.5; white-space:normal; }
+.em-workspace .em-directory .pp-table td .em-settlement > button { display:block; border:0; padding:4px 0; background:none; color:var(--ap-danger); font-size:13px; font-weight:750; text-align:left; white-space:nowrap; }
+.em-settlement > button:hover { text-decoration:underline; text-underline-offset:3px; }
+.em-settlement { color:var(--ap-muted); min-width:max-content; }
+.em-settlement small { font-weight:550; }
+.em-signoff form label { display:flex; align-items:center; gap:10px; }
+.em-signoff form label input { flex:none; }
+@container events (max-width:1160px) {
+  .em-finance-cards { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .em-finance-cards > div { padding:14px; gap:9px; }
+}
+@container events (max-width:920px) {
+  .em-finance .ap-filter-search { flex-basis:100%; }
+  .em-finance-filter { flex:1 1 140px; min-width:0; }
+  .em-finance .em-finance-filter .ap-searchable-select { width:100%; min-width:0; }
+}
+@container events (max-width:560px) {
+  .em-finance-cards { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .em-finance-cards > div { padding:11px; }
+  .em-finance-cards strong { font-size:19px; }
+  .em-finance-cards span { font-size:12px; gap:6px; }
+  .em-finance-filter { flex-basis:42%; }
+  .em-columns { margin-left:auto; }
+}
+
+
+/* Keep the event in view when the financial columns need horizontal scrolling. */
+.em-workspace .em-finance .pp-table :is(thead,tbody) tr > :first-child {
+  position:sticky; left:0; background:var(--ap-surface); box-shadow:1px 0 var(--ap-line);
+}
+.em-workspace .em-finance .pp-table thead tr > :first-child,
+.em-workspace .em-finance .pp-table tr:hover > td:first-child { background:var(--ap-surface-2); }
+.em-finance .pp-table tfoot tr > :first-child { position:sticky; left:0; }
+@container events (max-width:560px) {
+  .em-workspace .em-finance .pp-table :is(thead,tbody) tr > :first-child {
+    min-width:128px; max-width:128px; padding-left:10px; overflow-wrap:anywhere;
+  }
+  .em-finance .pp-table td:first-child button { font-size:13px; }
+}

@@ -85,6 +85,10 @@ test('Admin reconciles entry sales and records completed organiser transfers aga
         window.client = {
             auth: { getUser: async () => ({ data: { user: { id: 'actor', email: 'actor@example.test' } } }) },
             rpc(name) {
+                if (name === 'event_settlement_status') return { data: [{
+                    event_id: 42, stage: 'Complete', days: 2, sapa: true, hold: window.hold || null,
+                    signed_at: window.hold ? null : '2025-12-02T09:00:00Z',
+                }] };
                 if (name === 'event_finance_overview_source') return { data: structuredClone({
                     events: [event], registrations, payments, divisions: [], refunds,
                 }) };
@@ -134,6 +138,21 @@ test('Admin reconciles entry sales and records completed organiser transfers aga
     assert.equal(amounts['Final entry sales'], 'R9860,00');
     assert.equal(amounts['Total due to organiser before payments'], 'R9367,00');
     assert.match(await page.$eval('.ap-organiser-payments', node => node.innerText), /23 Nov 2025[\s\S]*Men’s division/);
+    // A linked SAPA event can lose its sign-off while a payment is being reviewed.
+    await page.type(form + ' [inputmode=decimal]', '100');
+    await page.click(form + ' button');
+    await page.evaluate(() => { window.hold = 'signoff'; });
+    await page.click('dialog [type=submit]');
+    await page.waitForSelector('dialog [role=alert]');
+    assert.match(await page.$eval('dialog [role=alert]', node => node.textContent), /sign off the SAPA results/);
+    assert.deepEqual(await page.evaluate(() => window.writes), []);
+    await page.keyboard.press('Escape');
+    await page.click('.ap-tab-heading button:last-child');
+    await page.waitForFunction(() => document.body.innerText.includes('sign off the SAPA results'));
+    assert.equal(await page.$(form), null);
+    await page.evaluate(() => { window.hold = null; });
+    await page.click('.ap-tab-heading button:last-child');
+    await page.waitForSelector(form);
     await page.type(form + ' [inputmode=decimal]', '0');
     assert.ok(await page.$eval(form + ' button', button => button.disabled));
     await page.keyboard.press('Backspace');

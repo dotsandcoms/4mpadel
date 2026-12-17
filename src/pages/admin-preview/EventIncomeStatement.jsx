@@ -254,7 +254,7 @@ export default function EventIncomeStatement({
                 </div>
                 <PayoutBreakdown event={data.event} settlement={settlement} platform={data.platform} />
                 {openPayouts && <div className="ap-settlement-actions">
-                    <p>{payoutRules.blockedReason || payoutRules.helperText}</p>
+                    {!data.hold && <p>{payoutRules.blockedReason || payoutRules.helperText}</p>}
                     {openPayouts}
                 </div>}
             </section>
@@ -264,7 +264,8 @@ export default function EventIncomeStatement({
                 {settlement.subaccountPayouts.length > 0 && <SubaccountPayoutCheck key={key}
                     client={client} session={session} scopeId={scopeId} eventId={eventId} />}
                 <OrganiserPayments settlement={settlement} disabled={exporting} onRemove={canRecordInterim ? reviewRemoval : undefined} />
-                {canRecordInterim && <EventInterimPayoutForm key={key} disabled={exporting}
+                {canRecordInterim && data.hold && <div className="ap-settlement-actions"><p role="status">{data.hold}</p></div>}
+                {canRecordInterim && !data.hold && <EventInterimPayoutForm key={key} disabled={exporting}
                     onReview={draft => setPayoutReview({ key, client, draft })} />}
             </section>
         </div>

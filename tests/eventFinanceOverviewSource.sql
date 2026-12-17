@@ -151,7 +151,7 @@ SELECT pg_temp.expect(NOT has_function_privilege('service_role','private.set_eve
 SELECT pg_temp.expect(NOT has_function_privilege('anon','public.event_finance_overview_source(bigint[])','EXECUTE'),'no anonymous summary source');
 SELECT pg_temp.expect(NOT has_function_privilege('service_role','public.event_finance_overview_source(bigint[])','EXECUTE'),'no worker bypass path');
 -- Exercise the upgrade on saved rates and a waived event.
-\ir ../supabase/migrations/20261217095600_event_refund_fees.sql
+\ir ../supabase/migrations/20261217101737_event_refund_fees.sql
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.as_user('manager@example.com');
 SELECT pg_temp.expect(public.event_finance_overview_source(ARRAY[103])#>'{events,0}' @>

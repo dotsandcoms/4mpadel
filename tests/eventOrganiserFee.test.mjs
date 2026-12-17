@@ -25,7 +25,7 @@ test('the statement previews, saves and reloads independent sales and refund fee
                 onRequestPayout={() => {}} download={payload => { window.report = payload; }} />);
             window.show('all', true);
             window.showImported = () => root.render(<Participants event={window.importedEvent} client={window.client}
-                session={session} scopeId="all" initialView="dashboard" canEditFee />);
+                session={session} scopeId="all" initialView="dashboard" canEditFee canManagePayments />);
         ` },
     });
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
@@ -44,7 +44,7 @@ test('the statement previews, saves and reloads independent sales and refund fee
         const payment = { id: 'p', reference: 'REGEV-42-p', event_id: 42, payment_type: 'event_entry_fee',
             status: 'success', amount: 4000, payment_method: 'paystack', metadata: { registration_id: entry.id, email: entry.email } };
         window.platform = true;
-        window.importedEvent = { ...event, is_manual: false, id: 43, event_name: 'Imported Cup' };
+        window.importedEvent = { ...event, organiser_interim_payments: [], is_manual: false, id: 43, event_name: 'Imported Cup' };
         const withdrawn = { ...entry, id: 'old', email: 'old@example.test', status: 'withdrawn', payment_status: 'refunded' };
         const oldPayment = { ...payment, id: 'old', reference: 'REGEV-42-old', amount: 1000,
             metadata: { registration_id: withdrawn.id, email: withdrawn.email } };
@@ -61,8 +61,11 @@ test('the statement previews, saves and reloads independent sales and refund fee
                 range: start => ({ abortSignal() { return this; }, data: table === 'tournament_participants' && !start
                     ? [{ ...entry, event_id: 43, class_name: entry.division, is_paid: true }] : table === 'payment_refunds' ? refunds : [] }),
                 single: () => ({ data: window.imported ? window.importedEvent : event }),
+                maybeSingle: () => ({ data: window.importedEvent }),
+                update(patch) { Object.assign(window.importedEvent, patch); return this; },
             }),
             rpc(name, args) {
+                if (name === 'event_settlement_status') return { data: [{ event_id: args.p_event_ids[0], stage: 'Complete', days: 2, sapa: !!window.hold, hold: window.hold || null }] };
                 if (name === 'event_finance_overview_source' && window.imported) return { abortSignal() { return this; }, data: {
                     events: [{ ...window.importedEvent, entry_fee: 4000, organiser_fee_bps: window.rate }],
                     payments: [{ ...payment, event_id: 43, metadata: { participant_id: entry.id } }],
@@ -117,6 +120,7 @@ test('the statement previews, saves and reloads independent sales and refund fee
     const ledger = await page.$eval('.ap-event-ledger', el => el.textContent);
     assert.match(ledger, /4M fee on entry sales \(3\.25%/);
     assert.match(ledger, /4M fee on refunds \(1\.75%/);
+    assert.equal(await page.evaluate(() => { window.hold = 'signoff'; return window.payoutLimit(); }), 0);
     await page.click('[aria-expanded=false]');
     await page.click('[aria-label="Excel reports"] button');
     await page.waitForFunction(() => window.report?.commissionBps === 325);
@@ -147,7 +151,7 @@ test('the statement previews, saves and reloads independent sales and refund fee
     await page.waitForFunction(() => document.querySelector('[aria-label="Payout calculation"]')
         && !document.body.innerText.includes('Edit 4M fee'));
     assert.equal(await amount(panel), 'R3900,00');
-    await page.evaluate(() => { window.imported = true; window.platform = true; window.rate = 500; window.showImported(); });
+    await page.evaluate(() => { window.hold = null; window.imported = true; window.platform = true; window.rate = 500; window.showImported(); });
     const dashboard = '.ap-imported-dashboard';
     await page.waitForSelector(dashboard + ' .ap-section-heading > button');
     assert.equal(await amount(dashboard), 'R3800,00');
@@ -158,5 +162,16 @@ test('the statement previews, saves and reloads independent sales and refund fee
     assert.equal(await amount(dashboard), 'R4000,00');
     assert.deepEqual(await page.evaluate(() => window.writes.at(-1)), { p_event_id: 43, p_expected_bps: 500, p_rate_bps: 0,
         p_expected_refund_bps: 0, p_refund_rate_bps: 0 });
+    await page.waitForFunction(() => document.body.innerText.includes('Record organiser payment'));
+    await page.evaluate(() => {
+        if (!crypto.randomUUID) crypto.randomUUID = () => 'fixture-id';
+        [...document.querySelectorAll('button')].find(b => b.textContent === 'Record organiser payment').click();
+    });
+    await page.waitForSelector('dialog [type=number]');
+    assert.equal(await page.$eval('dialog [type=number]', n => n.max), '4000');
+    await page.click('dialog [type=submit]');
+    await page.click('dialog [type=submit]');
+    await page.waitForSelector('dialog [role=status]');
+    assert.equal(await page.evaluate(() => window.importedEvent.organiser_interim_payments[0].amount), 4000);
     assert.deepEqual(errors, []);
 });
