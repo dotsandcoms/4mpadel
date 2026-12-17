@@ -42,7 +42,7 @@ import { findFinancePayment, buildFinanceAllocations, loadEventRefunds } from '.
 import { calculateEventSettlement, loadEventCashVerification, collectionBucket, collectionRecipient, eventPayoutRequestLimit } from '../../utils/eventSettlement';
 import { fetchAllRows } from '../../utils/fetchAllRows';
 import { downloadEventFinanceWorkbook } from '../../utils/eventFinanceExport';
-import { eventFeeBps, formatEventFee, registrationFinanceAmounts } from '../../utils/registrationFinance';
+import { eventFeeBps, eventRefundFeeBps, eventFeeLedgerRows, formatEventFee, registrationFinanceAmounts } from '../../utils/registrationFinance';
 import { buildEventReceiptReport } from '../../utils/eventReceiptReport';
 import { useAdminPermissions } from '../../hooks/useAdminPermissions';
 import { organisationBanking, formatBankingDestination } from '../../utils/organisationBanking';
@@ -307,7 +307,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [interimPayments, setInterimPayments] = useState([]);
     const [eventFee, setEventFee] = useState(null);
     const financeEvent = useMemo(() => eventFee && eventFee.id === event?.id
-        ? { ...event, organiser_fee_bps: eventFee.bps } : event, [event, eventFee]);
+        ? { ...event, organiser_fee_bps: eventFee.bps, organiser_refund_fee_bps: eventFee.refundBps } : event, [event, eventFee]);
     const interimSnapshot = useRef(event?.organiser_interim_payments ?? null);
     const [interimAmount, setInterimAmount] = useState('');
     const [interimDate, setInterimDate] = useState(() => new Date().toISOString().slice(0, 10));
@@ -472,13 +472,13 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             fetchAllRows(() => supabase.from('event_registrations').select('*').eq('event_id', event.id).order('id', { ascending: true })).then(data => ({ data })),
             fetchAllRows(() => supabase.from('payments').select('*').eq('event_id', event.id).order('id', { ascending: true })).then(data => ({ data })),
             fetchAllRows(() => supabase.from('tournament_divisions').select('*').eq('event_id', event.id).order('id', { ascending: true })).then(data => ({ data })),
-            supabase.from('calendar').select('organiser_interim_payments,event_organiser_fees(rate_bps)').eq('id', event.id).maybeSingle(),
+            supabase.from('calendar').select('organiser_interim_payments,event_organiser_fees(rate_bps,refund_rate_bps)').eq('id', event.id).maybeSingle(),
         ]);
         for (const result of [regRes, payRes, divRes, eventRes]) {
             if (result.error) throw new Error(result.error.message);
         }
         if (!eventRes.data) throw new Error('Event finances are unavailable. Reload the event.');
-        setEventFee({ id: event.id, bps: eventFeeBps(eventRes.data) });
+        setEventFee({ id: event.id, bps: eventFeeBps(eventRes.data), refundBps: eventRefundFeeBps(eventRes.data) });
         interimSnapshot.current = eventRes.data.organiser_interim_payments ?? null;
         setInterimPayments(eventRes.data.organiser_interim_payments || []);
         let regs = regRes.data || [];
@@ -2620,24 +2620,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 method: '—', reference: '', note });
         }
 
-        if (reportStats.commission > 0) {
-            rows.push({
-                id: 'platform-fee',
-                date: null,
-                description: `Platform Fee (${formatEventFee(reportStats.commissionBps)} of entry fees received by 4M)`,
-                category: 'Platform / commission fee',
-                bucket: '4M retained',
-                type: 'fee',
-                player: '—',
-                email: '',
-                division: '',
-                amount: -reportStats.commission,
-                status: 'processed',
-                method: '—',
-                reference: '',
-                note: `${formatEventFee(reportStats.commissionBps)} of current-entry funds allocated to 4M. Direct club / organiser payments earn no commission.`,
-            });
-        }
+        rows.push(...eventFeeLedgerRows(reportStats));
 
         if (reportStats.organiserRetained !== 0) rows.push({
             id: 'organiser-receipts-retained', date: null,
@@ -2782,7 +2765,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 fetchAllRows(() => supabase.from('event_registrations').select('*').eq('event_id', event.id).order('id', { ascending: true })),
                 fetchAllRows(() => supabase.from('payments').select('*').eq('event_id', event.id).order('id', { ascending: true })),
                 fetchAllRows(() => supabase.from('tournament_divisions').select('*').eq('event_id', event.id).order('id', { ascending: true })),
-                supabase.from('calendar').select('*, event_organiser_fees(rate_bps)').eq('id', event.id).single(),
+                supabase.from('calendar').select('*, event_organiser_fees(rate_bps,refund_rate_bps)').eq('id', event.id).single(),
             ]);
             if (latestEvent.error) throw latestEvent.error;
             const latestRefunds = await loadEventRefunds(supabase, latestRegistrations, latestPayments);
@@ -2940,6 +2923,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 eventDate,
                 summary,
                 commissionBps: reportStats.commissionBps,
+                refundFeeBps: reportStats.refundFeeBps, refundFeeBase: reportStats.refundFeeBase,
                 interimPaid: reportStats.interimPaid,
                 refundFundingAdjustment: reportStats.refundFundingAdjustment,
                 lineItems: buildIncomeStatementRows(reportStats),
@@ -3444,7 +3428,14 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                         <p className="text-xs text-gray-400">Paystack {fmtR(overviewStats.paystackCollected)} · EFT / manual {fmtR(overviewStats.collectedManual)}</p>
                                         <div className="flex items-center justify-between gap-4 text-sm">
                                             <span className="text-red-400">4M fee ({formatEventFee(overviewStats.commissionBps)} of payments to 4M)</span>
-                                            <span className="font-bold text-red-400 shrink-0">−{fmtR(overviewStats.commission)}</span>
+                                            <span className="font-bold text-red-400 shrink-0">−{fmtR(overviewStats.entryCommission)}</span>
+                                        </div>
+                                        <div className="flex items-center justify-between gap-4 text-sm text-red-400">
+                                            <span>4M fee on refunds ({formatEventFee(overviewStats.refundFeeBps)} of {fmtR(overviewStats.refundFeeBase)})</span>
+                                            <span className="font-bold shrink-0">−{fmtR(overviewStats.refundCommission)}</span>
+                                        </div>
+                                        <div className="flex items-center justify-between gap-4 text-sm font-bold text-red-400">
+                                            <span>Total 4M fees</span><span>−{fmtR(overviewStats.commission)}</span>
                                         </div>
                                         {overviewStats.organiserRetained > 0 && <p className="text-xs text-gray-400">Organiser entitlement including direct payments {fmtR(overviewStats.organiserEntitlement)}</p>}
                                         {overviewStats.entryFeesRefunded > 0 && <p className="text-xs text-gray-400">Completed entry refunds (cash history) {fmtR(overviewStats.entryFeesRefunded)}</p>}
@@ -3541,7 +3532,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                                 <p className="text-[10px] font-bold uppercase tracking-widest text-gray-400 mb-1">Balance due from 4M</p>
                                                 <span className="text-3xl font-black text-padel-green">{fmtR(overviewStats.dueToOrg)}</span>
                                                 <p className="text-[9px] text-gray-500 mt-1">
-                                                    Paid to 4M ({fmtR(overviewStats.collected4M)}) − 4M fee ({fmtR(overviewStats.commission)})
+                                                    Paid to 4M ({fmtR(overviewStats.collected4M)}) − total 4M fees ({fmtR(overviewStats.commission)})
                                                     {overviewStats.interimPaid > 0 ? ` − interim paid (${fmtR(overviewStats.interimPaid)})` : ''}
                                                     {overviewStats.refundFundingAdjustment !== 0 ? ` · refund funding adjustment ${fmtR(overviewStats.refundFundingAdjustment)}` : ''}
                                                     {' · '}licence fees excluded

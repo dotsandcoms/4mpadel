@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import FileSaver from 'file-saver';
+import { addEventFeeRows } from './eventFinanceFeeRows.js';
 import { summarizeRegistrationFinance } from './registrationFinance.js';
 
 const { saveAs } = FileSaver;
@@ -123,7 +124,10 @@ export function buildEventFinanceWorkbook(payload) {
         : !['withdrawn', 'cancelled'].includes(String(r.registrationStatus || '').toLowerCase());
     const exportedRegistrations = isOrganiserReport ? registrations.filter(isCurrent) : registrations;
     const currentRegistrations = exportedRegistrations.filter(isCurrent);
-    const current = summarizeRegistrationFinance(currentRegistrations, { interimPaid, refundFundingAdjustment, commissionBps: payload.commissionBps });
+    const current = summarizeRegistrationFinance(currentRegistrations, {
+        interimPaid, refundFundingAdjustment, commissionBps: payload.commissionBps, refundFeeBps: payload.refundFeeBps,
+        refundFeeBase: payload.refundFeeBase ?? (receiptReport?.receipts || []).reduce((sum, row) => sum + Number(row.refunded || 0), 0),
+    });
     const lastRegistrationRow = exportedRegistrations.length + 1;
     const registrationTotalsRow = lastRegistrationRow + 1;
     const wsSummary = workbook.addWorksheet('Summary');
@@ -160,9 +164,7 @@ export function buildEventFinanceWorkbook(payload) {
     if (outstanding > 0) paymentRow('Outstanding entry fees (excluded)', { formula: count('U'), result: currentRegistrations.filter(r => r.outstanding > 0).length }, { formula: link('U'), result: outstanding });
     const compedEntries = currentRegistrations.filter(r => r.comped).length;
     if (compedEntries > 0) paymentRow('Complimentary entries', { formula: count('N', 'Yes'), result: compedEntries }, 0);
-    const feeRow = paymentRow('4M fee', current.commissionBps / 10000, null);
-    feeRow.getCell(2).numFmt = current.commissionBps % 100 ? '0.00%' : '0%';
-    feeRow.getCell(3).value = { formula: `-ROUND(C${paid4MRow.number}*B${feeRow.number},2)`, result: -current.commission };
+    const feeRow = addEventFeeRows(paymentRow, paid4MRow, current, receiptReport?.receipts);
     const dueCells = [`C${paid4MRow.number}`, `C${feeRow.number}`];
     if (refundFundingAdjustment) dueCells.push(`C${paymentRow('Refund funding adjustment', null, refundFundingAdjustment).number}`);
     if (interimPaid) dueCells.push(`C${paymentRow('Already paid to organiser', null, -interimPaid).number}`);

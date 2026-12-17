@@ -11,10 +11,14 @@
 .ap-payment-dialog :is(select, .ap-select-trigger),.ap-payment-dialog textarea { width:100%; box-sizing:border-box; border:1px solid var(--ap-line-strong); border-radius:8px; background:transparent; color:inherit; padding:12px; font:inherit; }
 .ap-payment-dialog textarea { min-height:110px; resize:vertical; }
 .ap-fee-dialog input { min-width:0; width:100%; box-sizing:border-box; border:1px solid var(--ap-line-strong); border-radius:8px; background:transparent; color:inherit; padding:12px; font:inherit; }
-.ap-fee-field { display:flex; align-items:end; flex-wrap:wrap; gap:8px 16px; }
-.ap-fee-field label { width:9rem; }
-.ap-fee-field button { min-height:44px; font-size:13px; }
-.ap-fee-field + p { margin-top:-12px; }
+.ap-fee-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+.ap-fee-field { min-width:0; display:grid; align-content:start; gap:6px; }
+.ap-fee-field input { font-size:16px; }
+.ap-fee-field button { min-height:32px; padding:0; justify-self:start; font-size:13px; }
+.ap-fee-dialog form { gap:16px; }
+.ap-fee-dialog form > * { min-width:0; }
+.ap-fee-dialog .ap-finance-breakdown dd { white-space:nowrap; }
+@media (max-width:380px) { .ap-fee-fields { grid-template-columns:minmax(0,1fr); } }
 .ap-fee-dialog .ap-finance-breakdown { padding:0; }
 .ap-fee-dialog .ap-finance-breakdown :is(dt,dd) { font-size:14px; }
 .ap-fee-dialog .ap-finance-breakdown .is-total { margin-bottom:0; border-radius:8px; }

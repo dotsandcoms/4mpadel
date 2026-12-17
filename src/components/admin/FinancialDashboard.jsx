@@ -71,7 +71,7 @@ const FinancialDashboard = ({ allowedEvents = EMPTY_EVENTS, onSelectEvent }) => 
                     fetchAllRows(() => scope(supabase.from('payments').select('*')).order('id', { ascending: true })),
                     fetchAllRows(() => supabase.from('payment_refunds').select('*').order('id', { ascending: true })),
                     fetchAllRows(() => {
-                        const query = supabase.from('calendar').select('*, event_organiser_fees(rate_bps)').order('id', { ascending: true });
+                        const query = supabase.from('calendar').select('*, event_organiser_fees(rate_bps,refund_rate_bps)').order('id', { ascending: true });
                         return isRestricted ? query.in('id', allowedEvents) : query;
                     }),
                     fetchAllRows(() => scope(supabase.from('event_registrations').select('*')).order('id', { ascending: true })),

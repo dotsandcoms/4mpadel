@@ -65,7 +65,7 @@ export async function loadFinanceCollections(client, eventIds, signal) {
   const [payments, refunds, events, registrations, participants, divisions, commerce] = await Promise.all([
     read('payments', '*', 'event_id'),
     read('payment_refunds', '*'),
-    read('calendar', '*, event_organiser_fees(rate_bps)', 'id'),
+    read('calendar', '*, event_organiser_fees(rate_bps,refund_rate_bps)', 'id'),
     read('event_registrations', '*', 'event_id'),
     read('tournament_participants', '*, players(email)', 'event_id'),
     read('tournament_divisions', '*', 'event_id'),

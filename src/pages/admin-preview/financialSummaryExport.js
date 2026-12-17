@@ -1,3 +1,5 @@
+import { formatEventFee } from '../../utils/registrationFinance.js';
+
 export const eventColumns = ['Player', 'Email', 'Event', 'Division', 'Licence', 'Entry status', 'Billed (ZAR)', 'Net entry funds (ZAR)', 'Refunded (ZAR)', 'Refund reserve (ZAR)', 'Outstanding (ZAR)'];
 export const playerColumns = ['Player', 'Email', 'Licence', 'Registration status', 'Account setup', 'Gross receipts (ZAR)', 'Refunds and reserves (ZAR)', 'Net receipts (ZAR)'];
 const transactionColumns = ['Date', 'Entry', 'Reference', 'Player', 'Event', 'Type', 'Method', 'Amount (ZAR)', 'Status', 'Included in receipts basis'];
@@ -81,7 +83,10 @@ export async function buildFinancialSummaryWorkbook(data) {
     sheet.addRow([event.event_name || `Event ${event.id}`]).font = { bold: true, size: 14 };
     for (const [label, amount] of [
       ['Current entry funds', settlement.grossEntryFees], ['Recorded entry refunds', settlement.entryFeesRefunded],
-      ['Entry funds held for refunds', settlement.refundReserve], ['Platform fees', settlement.commission],
+      ['Entry funds held for refunds', settlement.refundReserve],
+      [`4M fee on entry sales (${formatEventFee(settlement.commissionBps)})`, settlement.entryCommission],
+      [`4M fee on refunds (${formatEventFee(settlement.refundFeeBps)})`, settlement.refundCommission],
+      ['Total 4M fees', settlement.commission],
       ['Interim payments', settlement.interimPaid], ['Balance due to organiser', settlement.dueToOrg],
     ]) sheet.addRow([label, amount]).getCell(2).numFmt = amountFormat;
     for (const issue of settlement.issues) sheet.addRow([issue]);

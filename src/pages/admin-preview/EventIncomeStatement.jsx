@@ -59,7 +59,10 @@ function PayoutBreakdown({ event, settlement, platform }) {
         <StatementAmount label="Paid to 4M" amount={settlement.collected4M} className="is-subtotal" />
         <StatementAmount label="Paystack" amount={settlement.paystackCollected} className="ap-statement-detail" />
         <StatementAmount label="EFT / manual" amount={settlement.collectedManual} className="ap-statement-detail" />
-        <StatementAmount label={`4M fee (${formatEventFee(settlement.commissionBps)} of payments to 4M)`} amount={0 - settlement.commission} />
+        <StatementAmount label={`4M fee on entry sales (${formatEventFee(settlement.commissionBps)})`} amount={0 - settlement.entryCommission} />
+        <StatementAmount label={`4M fee on refunds (${formatEventFee(settlement.refundFeeBps)})`} amount={0 - settlement.refundCommission}
+            detail={`Based on ${money(settlement.refundFeeBase)} in completed refunds of 4M receipts.`} />
+        <StatementAmount label="Total 4M fees" amount={0 - settlement.commission} className="is-subtotal" />
         {settlement.refundFundingAdjustment !== 0 && <StatementAmount label="Refund funding adjustment" amount={settlement.refundFundingAdjustment} />}
         {settlement.organiserRetained > 0 && <StatementAmount label="Organiser entitlement including direct payments" amount={settlement.organiserEntitlement} />}
         <StatementAmount label="Total due to organiser before payments" amount={settlement.dueBeforeInterim} className="is-subtotal" />

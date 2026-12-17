@@ -212,7 +212,9 @@ function ParticipantDashboard({ snapshot, finance, settlement, children }) {
   const breakdown = [
     ['Entry fees received by 4M', settlement?.collected4M], ['Entry fees received directly', settlement?.organiserRetained],
     ['Entry refunds', settlement?.entryFeesRefunded], ['Net entry income', settlement?.entryFeeBalance],
-    [settlement && `4M fee (${formatEventFee(settlement.commissionBps)} of payments to 4M)`, settlement?.commission], ['Interim payments', settlement?.interimPaid],
+    [settlement && `4M fee on entry sales (${formatEventFee(settlement.commissionBps)})`, settlement?.entryCommission],
+    [settlement && `4M fee on refunds (${formatEventFee(settlement.refundFeeBps)})`, settlement?.refundCommission],
+    ['Total 4M fees', settlement?.commission], ['Interim payments', settlement?.interimPaid],
     ['Unconfirmed payment recipient', settlement?.unconfirmedCollected], ['Balance due to organiser', settlement?.dueToOrg],
   ];
   return <div className="ap-imported-dashboard">
