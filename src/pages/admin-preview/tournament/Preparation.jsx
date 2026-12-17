@@ -10,6 +10,7 @@ import HostGroupQualification from './HostGroupQualification';
 import { GroupTieReview } from './GroupTieReview.jsx';
 import { GroupReopening } from './GroupReopening.jsx';
 import UnstartedDrawReopening from './UnstartedDrawReopening.jsx';
+import { TournamentDrawPublication } from '../DrawPublication.jsx';
 import DrawBracketPreview from './DrawBracketPreview';
 import AdminPlayerProfileModal from './PlayerProfile';
 import RegistrationLicenseBadge from './RegistrationLicenseBadge';
@@ -405,14 +406,17 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                         {canReviewPlayers && <button type="button" className="tm-button quiet" disabled={busy}
                             onClick={() => go('players', division.id)}>Review player list</button>}
                     </details>}
-                    <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />{rotationFormat ? 'I have checked the players and rotation.' : 'I have checked the entrants, byes and matchups.'}</label>
+                    {client.drawPublication ? <TournamentDrawPublication {...{ client, data, draw, division, busy, act }} /> :
+                        <label className="tm-check"><input type="checkbox" checked={reviewed} onChange={e => setReviewed(e.target.checked)} />{rotationFormat ? 'I have checked the players and rotation.' : 'I have checked the entrants, byes and matchups.'}</label>}
                     <div className="tm-actions">
-                        <button className="tm-button primary" disabled={busy || !reviewed || (hostPreparation && !data.event.is_visible)} onClick={() => act(() => client.publishDraw(data, draw), 'Draw published')}>Publish draw</button>
+                        {!client.drawPublication && <button className="tm-button primary" disabled={busy || !reviewed || (hostPreparation && !data.event.is_visible)} onClick={() => act(() => client.publishDraw(data, draw), 'Draw published')}>Publish draw</button>}
                         {canPlanCourts && <button className="tm-button quiet" onClick={() => go('schedule', division.id)}>{staleCourtPlan ? 'Review court bookings' : 'Plan courts privately'} <ArrowRight size={14} /></button>}
                     </div>
                     {staleCourtPlan && <p className="muted">Review the court bookings before publishing the timetable.</p>}
                     {hostPreparation && !data.event.is_visible && <p className="muted">Make the event public before publishing its draw.</p>}
                 </>}
+                {client.drawPublication && ['published', 'in_progress'].includes(draw?.status) &&
+                    <TournamentDrawPublication {...{ client, data, draw, division, busy, act }} />}
                 {locked && !hostRotation && <div className="tm-actions">
                     {data.capabilities.includes('schedule') && <button className="tm-button primary" onClick={() => go('schedule', division.id)}>Open schedule <ArrowRight size={14} /></button>}
                     {data.capabilities.some(c => ['results', 'corrections'].includes(c)) && <button className="tm-button quiet" onClick={() => go('results', division.id)}>Open results <ArrowRight size={14} /></button>}

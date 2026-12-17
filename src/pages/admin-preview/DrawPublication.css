@@ -1,0 +1,50 @@
+.draw-release, .draw-release-note {
+  margin: 0;
+  min-width: 0;
+  padding: 12px 16px 16px;
+  border: 0;
+  color: var(--ap-ink);
+  background: var(--ap-surface-2);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.draw-release { display: grid; gap: 10px; }
+.draw-release-switch, .draw-release-review { display: flex; align-items: center; gap: 12px; min-height: 44px; cursor: pointer; }
+.draw-release-switch { justify-content: space-between; }
+.draw-release-switch > span { display: grid; gap: 2px; }
+.draw-release-switch > span > span, .draw-release p { margin: 0; color: var(--ap-muted); font-size: 13px; }
+.draw-release-switch input[role="switch"] {
+  appearance: none;
+  box-sizing: border-box;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  padding: 3px;
+  border-radius: 20px;
+  border: 1px solid transparent;
+  background: var(--ap-muted);
+  cursor: pointer;
+}
+.draw-release-switch input[role="switch"]::before {
+  content: "";
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--ap-surface);
+}
+.draw-release-switch input[role="switch"]:checked { background: var(--ap-accent); }
+.draw-release-switch input[role="switch"]:checked::before { transform: translateX(18px); }
+.draw-release-switch:has(:disabled), .draw-release-switch input[role="switch"]:disabled { cursor: default; }
+.draw-release-review input { width: 18px; height: 18px; flex-shrink: 0; accent-color: var(--ap-accent); }
+.draw-release summary, .draw-release-note button { cursor: pointer; font-weight: 600; color: var(--ap-accent); }
+.draw-release-note button { text-decoration: underline; background: none; border: 0; }
+.draw-release ol { padding-inline-start: 22px; max-height: 230px; overflow-y: auto; }
+.draw-release li { padding-block: 4px; }
+.draw-release .ap-primary { white-space: normal; }
+@media (forced-colors: active) {
+  .draw-release-switch input[role="switch"] { appearance: auto; }
+  .draw-release-switch input[role="switch"]::before { display: none; }
+}

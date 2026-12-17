@@ -1,10 +1,10 @@
 -- Included only by live-admin-order.sql in its disposable rollback transaction.
 savepoint rotation_check;
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id)
-select i,'Fictional rotation',current_date,current_date,'Test venue','local-rotation-'||i,true,test_fixture.draw_object(101)
+select i,'Fictional rotation',current_date+1,current_date+1,'Test venue','local-rotation-'||i,true,test_fixture.draw_object(101)
 from generate_series(941001,941002) i;
 insert into public.event_play_days(event_id,play_date,start_time,end_time,courts_count,match_duration_minutes,minimum_break_minutes)
-select i,current_date,'08:00','19:00',2,30,5 from generate_series(941001,941002) i;
+select i,current_date+1,'08:00','19:00',2,30,5 from generate_series(941001,941002) i;
 insert into public.tournament_divisions(id,event_id,name,format,is_active)
 select test_fixture.draw_object(i-940000),i,'Rotation','americano',true from generate_series(941001,941002) i;
 insert into public.event_registrations(id,event_id,division_id,division,full_name,email,partner_name,partner_email,status,payment_status)
@@ -64,8 +64,19 @@ begin
     assert snap#>>'{matches,0,scheduled_start}' is null;
     assert public.tm_host_rotation_schedule(org,e,'read_draft_rotation_schedule',
       payload||jsonb_build_object('p_expected',draw->>'updated_at'))->>'hasPlan'='true';
-    perform public.tm_host_rotation_preparation(org,e,'publish_draw',jsonb_build_object(
-      'p_draw',draw->>'id','p_expected',draw->>'updated_at','p_draw_token',draw->>'_review_token'));
+    if to_regprocedure('public.tm_draw_publication(bigint,uuid,uuid,text,boolean)') is null then
+      perform public.tm_host_rotation_preparation(org,e,'publish_draw',jsonb_build_object(
+        'p_draw',draw->>'id','p_expected',draw->>'updated_at','p_draw_token',draw->>'_review_token'));
+    else
+      if e=941002 then perform test_fixture.claims(6,6); end if;
+      review:=public.tm_draw_publication(e,case when e=941001 then org end);
+      assert review#>>'{draws,0,pairings,0,one}' like 'Test 1%';
+      answer:=public.tm_draw_publication(e,case when e=941001 then org end,
+        (draw->>'id')::uuid,review#>>'{draws,0,review}',false);
+      assert answer#>>'{draws,0,status}'='published' and answer#>>'{draws,0,notify}'='false';
+      perform test_fixture.check_published_rotation(e,(draw->>'id')::uuid);
+      perform test_fixture.claims(1,1);
+    end if;
     snap:=public.tm_host_draw_preparation(org,e,'snapshot');
     assert snap#>>'{matches,0,scheduled_start}' is not null;
     result:=public.tm_host_rotation_result(org,e,'record_rotation_score',jsonb_build_object('p_draw',draw->>'id',
