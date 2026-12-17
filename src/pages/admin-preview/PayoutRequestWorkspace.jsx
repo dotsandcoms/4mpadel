@@ -9,6 +9,7 @@ import { financeDate } from './financeOverviewData';
 import { checkPayoutRequest, loadPayoutSettlement, loadPayoutWorkspace, payoutScope, PayoutSubmissionUnconfirmed, submitPayoutAction, verifyPayoutIdentity, verifyPayoutRetry } from './payoutOperations';
 import RecordLoading from './RecordLoading';
 import { Banknote, History, Landmark, LockKeyhole, RefreshCw } from 'lucide-react';
+import { payoutHold } from './settlementReview.js';
 import PendingPayouts from './PendingPayouts.jsx';
 import './PayoutRequestWorkspace.css';
 
@@ -97,7 +98,7 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
           <div key={field} data-field={field} data-overpaid={field === 'dueToOrg' && settlement[field] < 0}><dt>{title}</dt><dd>{rand(settlement[field])}</dd></div>)}
       </dl>
       <div className="po-guidance" data-blocked={pending || !data.banking.saved || Boolean(rules.blockedReason)}>
-        <p>{pending ? 'This event already has a pending payout request.' : rules.blockedReason || rules.helperText}</p>
+        <p>{reply.result.hold || (pending ? 'This event already has a pending payout request.' : rules.blockedReason || rules.helperText)}</p>
         {!data.banking.saved && !pending && <p>Add banking details before requesting a payout.</p>}
       </div>
       {canEnterAmount && <>
@@ -115,7 +116,7 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
           kind:'remove_interim', purpose:'remove this interim payment record', input:{eventId:Number(eventId), recordId:row.id, amount:Number(row.amount)},
         })}>Remove recorded payment</button>}
       </div>)}
-      <form onSubmit={event=>{
+      {!reply.result.hold && <form onSubmit={event=>{
         event.preventDefault();
         onReview({kind:'record_interim', purpose:'record this interim payment', input:{...manual, amount:Number(manual.amount), eventId:Number(eventId)}});
       }}>
@@ -125,7 +126,7 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
           <label className="lw-field"><span>Payout note</span><input value={manual.note} onChange={e=>setManual(value=>({...value,note:e.target.value}))}/></label>
         </div>
         <button type="submit" className="ap-secondary">Review recorded payment</button>
-      </form>
+      </form>}
     </details>}
   </section>;
 }
@@ -367,7 +368,8 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
           <td><span className={"ap-status ap-status--" + (request.status === 'pending' ? 'warning' : request.status === 'paid' ? 'positive' : 'neutral')}>{request.status}</span></td>
           {data.canProcess && <td>{request.status === 'pending' && <div className="fo-report-actions">
             <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'reveal', purpose: 'view banking details', input: { request_id: request.id } })}>Reveal</button>
-            <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'mark this payout paid', request, input: { request_id: request.id, status: 'paid' } })}>Mark paid</button>
+            {payoutHold(data.checks.get(Number(request.event_id))) ? <small>{payoutHold(data.checks.get(Number(request.event_id)))}</small>
+              : <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'mark this payout paid', request, input: { request_id: request.id, status: 'paid' } })}>Mark paid</button>}
             <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'cancel this payout request', input: { request_id: request.id, status: 'cancelled' } })}>Cancel request</button>
           </div>}</td>}</tr>)}</tbody></table></div>}
       {!data.requests.length && <p>No payout requests yet.</p>}

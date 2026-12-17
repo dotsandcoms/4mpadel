@@ -16,8 +16,13 @@ import ImportedParticipantBulkSyncDialog from './ImportedParticipantBulkSyncDial
 import CalendarRecordAction from './CalendarRecordAction.jsx';
 import { readRecent, remember, rememberEventSummary } from './eventManagerCache.js';
 
+import EventFinancialView from './EventFinancialView.jsx';
+import EventSettlementAction, { EventStage } from './EventSettlementAction.jsx';
+import { eventStages, financialRow, loadSettlementStates } from './settlementReview.js';
+import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
+
 const OPEN_EVENTS = 'Open events';
-const OPEN_STAGE_ORDER = { 'In progress': 0, Upcoming: 1, 'Awaiting completion': 2, Active: 3 };
+const OPEN_STAGE_ORDER = { Live: 0, Upcoming: 1, Complete: 2, 'Check dates': 3, Cancelled: 4 };
 
 function matchesPhase(event, phase) {
   return phase === OPEN_EVENTS ? !event.management_completed_at : event.managerStage === phase;
@@ -25,14 +30,18 @@ function matchesPhase(event, phase) {
 
 function compareOpenEvents(left, right) {
   const stageOrder = OPEN_STAGE_ORDER[left.managerStage] - OPEN_STAGE_ORDER[right.managerStage];
-  return stageOrder || (left.managerStage === 'Awaiting completion'
+  return stageOrder || (left.managerStage === 'Complete'
     ? compareEventDates(right, left) : compareEventDates(left, right));
 }
 
 const Badge = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 export default function EventManagerDashboard({ events, registrations, go, canOpenCalendar = false, canReadSnapshots = false, client = supabase,
   session, scopeId = 'all', canBulkSyncRankedin = false, canRemoveEvents = false, showBronzeEvents, onShowBronzeEvents, onRefresh,
-  cache, refreshingEvents = false }) {
+  cache, refreshingEvents = false, canViewFinance = false, financialView = false }) {
+  const platform = canViewFinance && scopeId === 'all' && canReadSnapshots && Boolean(session?.user?.id);
+  const financial = platform && financialView;
+  const financeEvents = useMemo(() => financial ? events.filter(event => event.finance_managed === true)
+    .sort((a, b) => compareEventDates(b, a)) : [], [financial, events]);
   const [query, setQuery] = useState('');
   const [phase, setPhase] = useState(OPEN_EVENTS);
   const [localBronze, setLocalBronze] = useState(false);
@@ -58,7 +67,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const completionKnown = !canReadSnapshots || Boolean(completionMap);
   const checkingCompletion = canReadSnapshots && !currentCompletion && !completionMap;
   useEffect(() => {
-    if (!canReadSnapshots || !listedEvents.length || refreshingEvents) return;
+    if (financial || !canReadSnapshots || !listedEvents.length || refreshingEvents) return;
     let active = true;
     const publish = (map, error) => {
       if (!active) return;
@@ -73,7 +82,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       publish(map, null);
     })().catch(error => publish(null, error.message));
     return () => { active = false; };
-  }, [client, userId, completionKey, canReadSnapshots, listedEvents, listedEventIds, accessToken, cache, refreshingEvents]);
+  }, [financial, client, userId, completionKey, canReadSnapshots, listedEvents, listedEventIds, accessToken, cache, refreshingEvents]);
   const now = new Date();
   const managedEvents = listedEvents.map(event => {
     const record = { ...event, management_completed_at: completionMap?.get(Number(event.id)) || null };
@@ -97,7 +106,8 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       const counts = canReadSnapshots ? snapshotFor(Number(row.id))?.licenses : null;
       return counts && [counts.full, counts.temp, counts.none];
     }, { pageOnly: true }],
-    ['Event status', 'managerStage'], [''],
+    ['Event status', 'managerStage'],
+    ...(platform ? [['Next action', event => rowFor(event).action.label, { pageOnly: true }]] : []), [''],
   ], { onChange: local => { if (!local) setPage(1); if (list.current) list.current.scrollTop = 0; } });
   const search = query.toLowerCase();
   const matching = managedEvents.filter(event => [event.event_name, event.venue, event.city, event.organisations?.name, event.organiser_name]
@@ -105,9 +115,9 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const phaseMatches = phase ? matching.filter(event => matchesPhase(event, phase)) : matching;
   // The date filter can surface useful candidates while explicit completion is unknown.
   // Leave their status neutral and keep rows openable even if no date falls in the phase.
-  const useProvisionalRows = !completionKnown && (phase === 'Completed' || !phaseMatches.length);
+  const useProvisionalRows = !completionKnown && (phase === 'Complete' || !phaseMatches.length);
   const filtered = [...(useProvisionalRows ? matching : phaseMatches)].sort(phase === OPEN_EVENTS ? compareOpenEvents : compareEventDates);
-  const canSyncRosters = canBulkSyncRankedin && scopeId === 'all' && Boolean(userId);
+  const canSyncRosters = !financial && canBulkSyncRankedin && scopeId === 'all' && Boolean(userId);
   const canRemove = canRemoveEvents && canReadSnapshots && scopeId === 'all' && Boolean(session?.user?.id);
   // Keep upcoming events as the default selection for the reviewed provider import.
   const bulkEvents = canSyncRosters && completionKnown ? bulkImportedRosterEvents(
@@ -120,33 +130,48 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   // Finance and licence summaries are loaded for these IDs only. Sorting those
   // columns must not change the set of IDs or restart the summary request.
   const pageEvents = table.orderBeforePaging(filtered).slice((current - 1) * 50, current * 50);
-  const pageKey = JSON.stringify(pageEvents.map(event => Number(event.id)));
-  const snapshotKey = JSON.stringify([userId, scopeId, pageKey, summaryRetry]);
+  // The financial tab totals, filters and sorts the entire ledger, including
+  // Bronze and untiered managed events, independently of the dashboard page.
+  const summaryEvents = financial ? financeEvents : pageEvents;
+  const pageKey = JSON.stringify(summaryEvents.map(event => Number(event.id)));
+  const snapshotKey = JSON.stringify([userId, scopeId, platform, financial, pageKey, summaryRetry]);
   const currentSnapshot = canReadSnapshots && snapshotState?.key === snapshotKey && snapshotState.client === client
     && snapshotState.events === listedEvents && snapshotState.cache === cache ? snapshotState : null;
-  const snapshotFor = id => currentSnapshot?.data.get(id)
-    || (!currentSnapshot?.error && readRecent(cache?.summaries.get(id)));
-  const loadedSummaries = canReadSnapshots ? pageEvents.filter(event => snapshotFor(Number(event.id))).length : 0;
-  const loadingSummaries = canReadSnapshots && loadedSummaries < pageEvents.length && !currentSnapshot?.error;
+  const snapshotFor = id => currentSnapshot?.data.get(id)?.stats
+    || (!financial && !currentSnapshot?.error && readRecent(cache?.summaries.get(id)));
+  const rowFor = event => financialRow(event, currentSnapshot?.data.get(Number(event.id)), currentSnapshot?.checks?.get(Number(event.id)));
+  const loadedSummaries = canReadSnapshots ? summaryEvents.filter(event => snapshotFor(Number(event.id))).length : 0;
+  const loadingSummaries = canReadSnapshots && loadedSummaries < summaryEvents.length && !currentSnapshot?.error;
   useEffect(() => {
     const eventIds = JSON.parse(pageKey);
     if (!canReadSnapshots || !eventIds.length || refreshingEvents) return;
     const controller = new AbortController();
     const summaries = new Map();
+    let checks, checkError;
     const publish = error => {
-      if (!controller.signal.aborted) setSnapshotState({ key: snapshotKey, client, events: listedEvents, cache, data: new Map(summaries), error });
+      if (!controller.signal.aborted) setSnapshotState({ key: snapshotKey, client, events: listedEvents, cache, data: new Map(summaries), checks, checkError, error });
     };
     (async () => {
-      const { data, error } = await client.auth.getUser(accessToken);
-      if (error || !userId || data?.user?.id !== userId) throw new Error('Sign in again to load event summaries.');
-      await loadFinanceOverviewSummaries(client, eventIds, rows => {
-        rows.forEach(row => {
-          const id = Number(row.id);
-          summaries.set(id, row.stats);
-          rememberEventSummary(cache, id, row.stats);
-        });
-        publish(null);
-      }, { signal: controller.signal, accessToken });
+      if (platform) {
+        await verifyCalendarPlatformActor({ client, expectedUserId: userId, scopeId, isCurrent: () => !controller.signal.aborted });
+      } else {
+        const { data, error } = await client.auth.getUser(accessToken);
+        if (error || !userId || data?.user?.id !== userId) throw new Error('Sign in again to load event summaries.');
+      }
+      await Promise.all([
+        platform && loadSettlementStates(client, eventIds, controller.signal)
+          .then(result => { checks = result; })
+          .catch(error => { checkError = error.message; }),
+        loadFinanceOverviewSummaries(client, eventIds, rows => {
+          rows.forEach(row => {
+            const id = Number(row.id);
+            summaries.set(id, row);
+            rememberEventSummary(cache, id, row.stats);
+          });
+          publish(null);
+        }, { signal: controller.signal, accessToken }),
+      ]);
+      publish(null);
     })().catch(error => {
       if (!controller.signal.aborted) {
         eventIds.filter(id => !summaries.has(id)).forEach(id => cache?.summaries.delete(id));
@@ -154,37 +179,53 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       }
     });
     return () => controller.abort();
-  }, [snapshotKey, pageKey, client, listedEvents, canReadSnapshots, userId, accessToken, cache, refreshingEvents]);
+  }, [platform, scopeId, snapshotKey, pageKey, client, listedEvents, canReadSnapshots, userId, accessToken, cache, refreshingEvents]);
   const filter = value => { setPhase(value); setPage(1); if (list.current) list.current.scrollTop = 0; };
-  const stats = [OPEN_EVENTS, 'In progress', 'Upcoming', 'Completed'].map(label => [label,
+  const stats = [OPEN_EVENTS, 'Live', 'Upcoming', 'Complete'].map(label => [label,
     completionKnown ? managedEvents.filter(event => matchesPhase(event, label)).length : null]);
+  const refresh = () => setSummaryRetry(value => value + 1);
+  const progress = <>
+    {loadingSummaries && <div className="em-totals-progress" role="status"><strong>Loading event totals…</strong>
+      <progress aria-label="Event totals loading" value={loadedSummaries} max={summaryEvents.length} />
+      <span>{loadedSummaries} of {summaryEvents.length} events updated</span></div>}
+    {currentSnapshot?.error && <p role="alert">{loadedSummaries ? 'Remaining event totals unavailable.' : 'Event totals unavailable.'} {currentSnapshot.error} <button className="ap-text-button" onClick={() => setSummaryRetry(value => value + 1)}>Retry totals</button></p>}
+    {platform && currentSnapshot?.checkError && <p role="alert">{currentSnapshot.checkError} <button className="ap-text-button" onClick={refresh}>Retry checks</button></p>}
+    {platform && !loadingSummaries && summaryEvents.length > 0 && !currentSnapshot?.checks && !currentSnapshot?.error && !currentSnapshot?.checkError &&
+      <p role="status">Checking settlement eligibility…</p>}
+  </>;
   return <div className="em-workspace">
-    <header className="ap-page-heading"><div><p className="ap-kicker">Operate / Event manager</p><h1>Event manager</h1><p>Registrations, playing days and match operations</p></div><div className="ap-heading-actions">
+    <header className="ap-page-heading"><div><p className="ap-kicker">Operate / Event manager</p><h1>Event manager</h1><p>{financial ? 'Entry fees, tournament reviews and organiser payments' : 'Registrations, playing days and match operations'}</p></div><div className="ap-heading-actions">
+      {financial && <button className="ap-secondary" disabled={loadingSummaries || refreshingEvents} onClick={onRefresh || refresh}><RefreshCw size={16} /> Refresh finances</button>}
       {canSyncRosters && <button type="button" data-tour="bulk-sync" className="ap-secondary" disabled={!bulkEvents.length} onClick={() => setBulk({ events: bulkEvents, client, userId: session.user.id })}><RefreshCw size={16} /> Bulk sync RankedIn rosters</button>}
       {canOpenCalendar && <button className="ap-primary" onClick={() => go('calendar')}><CalendarDays size={16} /> Calendar & setup <ArrowRight size={16} /></button>}
     </div></header>
-    <div className="em-stats">{stats.map(([value, count]) => <button key={value} className="ap-section" data-state={value} aria-pressed={phase === value} onClick={() => filter(value)}><span className="em-stat-label">{value}<span className="em-stat-icon" aria-hidden="true">{value === 'In progress' ? <Radio size={20} /> : value === 'Upcoming' ? <CalendarDays size={20} /> : value === 'Completed' ? <CircleCheck size={20} /> : <Layers size={20} />}</span></span><strong>{count == null ? '—' : <AnimatedCount value={count} />}</strong><small>{phase === value ? <>Showing events <Check size={14} /></> : <>View events <ArrowRight size={14} /></>}</small></button>)}</div>
+    {platform && <div className="ap-record-tabs" role="group" aria-label="Event Manager views">
+      <button type="button" aria-pressed={!financial} onClick={() => go('events')}>Dashboard</button>
+      <button type="button" aria-pressed={financial} onClick={() => go('events', { view: 'financial' })}>Financial view</button>
+    </div>}
+    {financial ? <EventFinancialView events={financeEvents} snapshots={currentSnapshot?.data} checks={currentSnapshot?.checks}
+      failed={Boolean(currentSnapshot?.error || currentSnapshot?.checkError)}
+      {...{ client, session, go, refresh, progress }} /> : <>
+    <div className="em-stats">{stats.map(([value, count]) => <button key={value} className="ap-section" data-state={value} aria-pressed={phase === value} onClick={() => filter(value)}><span className="em-stat-label">{value}<span className="em-stat-icon" aria-hidden="true">{value === 'Live' ? <Radio size={20} /> : value === 'Upcoming' ? <CalendarDays size={20} /> : value === 'Complete' ? <CircleCheck size={20} /> : <Layers size={20} />}</span></span><strong>{count == null ? '—' : <AnimatedCount value={count} />}</strong><small>{phase === value ? <>Showing events <Check size={14} /></> : <>View events <ArrowRight size={14} /></>}</small></button>)}</div>
     <section className="ap-section em-directory" aria-label="Event list">
     <div className="ap-filter-bar">
       <label className="ap-filter-search"><Search size={17} /><span className="ap-visually-hidden">Search events</span><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search event, organiser, venue or city" /></label>
       {canReadSnapshots && <label className="em-bronze-filter"><input type="checkbox" role="switch" checked={showBronze} onChange={event => { (onShowBronzeEvents || setLocalBronze)(event.target.checked); setPage(1); }} /> Show Bronze events</label>}
-      <label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option>{OPEN_EVENTS}</option><option value="">All statuses</option>{['Upcoming', 'In progress', 'Awaiting completion', 'Completed', 'Active'].map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label></div>
+      <label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option>{OPEN_EVENTS}</option><option value="">All statuses</option>{eventStages.map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label></div>
     {refreshingEvents && <p role="status" className="em-note">Refreshing event records…</p>}
     {checkingCompletion && listedEvents.length > 0 && <p role="status" className="em-note">Checking event status…{phase && (useProvisionalRows || phase === OPEN_EVENTS
       ? ' Showing all matching events until completion is verified.' : ' Showing date matches until completion is verified.')}</p>}
     {currentCompletion?.error && <p role="alert">Completion status unavailable. {currentCompletion.error} <button className="ap-text-button" onClick={() => setStatusRetry(value => value + 1)}>Retry status</button></p>}
 
-    {loadingSummaries && <div className="em-totals-progress" role="status"><strong>Loading event totals…</strong>
-      <progress aria-label="Event totals loading" value={loadedSummaries} max={pageEvents.length} />
-      <span>{loadedSummaries} of {pageEvents.length} events updated</span></div>}
-    {currentSnapshot?.error && <p role="alert">{loadedSummaries ? 'Remaining event totals unavailable.' : 'Event totals unavailable.'} {currentSnapshot.error} <button className="ap-text-button" onClick={() => setSummaryRetry(value => value + 1)}>Retry totals</button></p>}
+    {progress}
     <div ref={list} className="pp-table-wrap" tabIndex={0} role="region" aria-label="Event totals"><table className="pp-table em-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.orderPage(pageEvents).map(event => {
       const status = completionKnown ? event.managerStage : checkingCompletion ? 'Checking status…' : 'Status unavailable';
+      const row = platform ? rowFor(event) : null;
       const deadline = registrationCloseState(event.registration_closes_at);
       const snapshot = canReadSnapshots ? snapshotFor(Number(event.id)) : null;
       const pending = !canReadSnapshots ? 'Sign in to view' : currentSnapshot?.error ? 'Unavailable' : 'Loading…';
       const money = amount => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 }).format(amount);
-      return <tr key={event.id} className="pp-player-row" onClick={e => { if (!e.target.closest('button,a') && !globalThis.getSelection()?.toString()) go('event', { event }); }}>
+      return <tr key={event.id} className="pp-player-row" onClick={e => { if (!e.target.closest('button,a,dialog') && !globalThis.getSelection()?.toString()) go('event', { event }); }}>
         <td><button className="ap-text-button" onClick={() => go('event', { event })}>{event.event_name || 'Unnamed event'}</button><small>{event.organisations?.name || event.organiser_name || 'Organiser not recorded'}</small></td>
         <td>{dateLabel(event.start_date)}<small>{event.clubs?.short_name || event.clubs?.name || event.venue || event.city || 'Venue not recorded'}</small></td><td><Badge tone={tierTone(event.sapa_status)}>{event.sapa_status || 'Untiered'}</Badge></td>
         <td>{deadline.tone === 'positive' ? <><strong className="em-deadline-days">{deadline.value}</strong><small>{deadline.label}</small></>
@@ -194,7 +235,10 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
           : canReadSnapshots ? <small>{pending}</small> : <strong className="em-entries-total">{entries.get(String(event.id)) || 0}</strong>}</td>
         <td>{snapshot ? <><b className="em-money">{money(snapshot.collected)} / {money(snapshot.billed)}</b><small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>{money(snapshot.outstanding)} outstanding</small></> : <small>{pending}</small>}</td>
         <td>{snapshot ? snapshot.uniquePlayersCount ? <div className="em-licences"><span className="em-full"><b>{snapshot.licenses.full}</b><small>Full</small></span><span className="em-temp"><b>{snapshot.licenses.temp}</b><small>Temp</small></span><span className="em-none"><b>{snapshot.licenses.none}</b><small>None</small></span></div> : <small>No players</small> : <small>{pending}</small>}</td>
-        <td><Badge tone={status === 'In progress' ? 'positive' : status === 'Cancelled' ? 'danger' : status === 'Upcoming' ? 'info' : 'neutral'}>{status}</Badge></td>
+        <td><EventStage stage={row?.state?.stage || status} days={row?.state?.days} /></td>
+        {platform && <td>{currentSnapshot?.checks && currentSnapshot.data.has(Number(event.id))
+          ? <EventSettlementAction row={row} {...{ client, session, go, refresh }} />
+          : <small>{currentSnapshot?.checkError || currentSnapshot?.error ? 'Unavailable' : 'Checking…'}</small>}</td>}
         <td><div className="em-row-actions">
           <button type="button" className="ap-icon-button" aria-label={`Open ${event.event_name || 'event'}`} onClick={() => go('event', { event })}><ChevronRight size={16} aria-hidden="true" /></button>
           {canRemove && event.finance_managed === true && <button type="button" className="ap-icon-button" title="Remove from Event Manager"
@@ -209,12 +253,13 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     <details className="em-guide em-help">
       <summary><CircleHelp size={16} aria-hidden="true" />Inside each event</summary>
       <p>Open an event to review its overview, players and teams, registrations, draws, income statement and activity log.</p>
-      <p>Completed is an explicit Event Manager status, independent of calendar dates.</p>
+      <p>Open events stay on the dashboard until marked complete. The event status follows the playing dates. Payment has separate checks.</p>
       <p>Totals use the same calculation as the live Admin. Licence status counts unique players.</p>
     </details>
     {bulkOpen && <ImportedParticipantBulkSyncDialog client={client} session={session} scopeId={scopeId} events={bulk.events}
       onClose={outcome => { setBulk(null); if (outcome?.refresh) { setSummaryRetry(value => value + 1); onRefresh?.(); } }} />}
     {removalOpen && <CalendarRecordAction client={client} session={session} scopeId={scopeId} event={removal.event} action="finance"
       onClose={outcome => { setRemoval(null); if (outcome?.refresh) onRefresh?.(); }} />}
+    </>}
   </div>;
 }

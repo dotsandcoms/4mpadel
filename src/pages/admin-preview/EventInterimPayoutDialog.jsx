@@ -1,14 +1,14 @@
 import React, { useId, useState } from 'react';
 import { southAfricanToday } from '../../utils/licenseReporting.js';
-import { saveUnlinkedEventInterimPayout } from './payoutOperations.js';
+import { saveStatementPayout } from './payoutOperations.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
 
 const money = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
 
-export default function EventInterimPayoutDialog({ client, session, scopeId, event, payout, onClose }) {
+export default function EventInterimPayoutDialog({ client, session, scopeId, event, payout, maxAmount, onClose }) {
     const titleId = useId();
-    const [draft, setDraft] = useState({ amount: '', paidAt: southAfricanToday(), note: '' });
+    const [draft, setDraft] = useState({ amount: maxAmount ?? '', paidAt: southAfricanToday(), note: '' });
     const [review, setReview] = useState(payout ? { amount: Number(payout.amount), paidAt: payout.paid_at, note: payout.note } : null);
     const { bindDialog, close, run, result, busy, error } = useEventOperation({ client, session, scopeId, event, onClose });
     const title = payout ? 'Remove recorded payment' : review ? 'Review interim payment' : 'Record interim payment';
@@ -19,7 +19,7 @@ export default function EventInterimPayoutDialog({ client, session, scopeId, eve
             return;
         }
         const action = payout ? { kind: 'remove_interim', input: { recordId: payout.id } } : { kind: 'record_interim', input: review };
-        run(checks => saveUnlinkedEventInterimPayout({ client, session, scopeId, event, action, ...checks }));
+        run(checks => saveStatementPayout({ client, session, scopeId, event, action, ...checks }));
     };
     return <dialog ref={bindDialog} className="ap-payment-dialog ap-interim-payment-dialog" aria-labelledby={titleId}
         onCancel={cancelEvent => { cancelEvent.preventDefault(); close(); }}>
@@ -34,7 +34,7 @@ export default function EventInterimPayoutDialog({ client, session, scopeId, eve
                 {error && <p role="alert">{error}</p>}
             </> : <>
                 <p>Enter the details of a payment already made to the organiser.</p>
-                <label>Amount (R)<input required type="number" min="0.01" step="0.01" value={draft.amount}
+                <label>Amount (R)<input required type="number" min="0.01" max={maxAmount} step="0.01" value={draft.amount}
                     onChange={change => setDraft({ ...draft, amount: change.target.value })} /></label>
                 <label>Date paid<input required type="date" value={draft.paidAt}
                     onChange={change => setDraft({ ...draft, paidAt: change.target.value })} /></label>

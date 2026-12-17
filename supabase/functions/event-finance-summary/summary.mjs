@@ -850,6 +850,7 @@ var SUMMARY_FIELDS = [
   "interimPaid",
   "organiserRetained",
   "entryFeesRefunded",
+  "refundReserve",
   "dueToOrg",
   "issues"
 ];
