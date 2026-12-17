@@ -1,3 +1,5 @@
+-- Safe to run again after manual installation in the SQL Editor.
+-- Only skip a patch if the entire replacement is already present.
 -- The preset uses the existing one-set storage and winner routing. Keep existing
 -- draws untouched and patch only the reviewed validation/projection points.
 do $invitational$
@@ -5,6 +7,8 @@ declare
     change record;
     definition text;
     signature regprocedure;
+    original_definition text;
+    updated_count integer := 0;
     check_preset constant text := $check$
         if p_payload ? 'match_format' and (
             not (p_payload @> '{"format":"group_knockout","match_format":"invitational","sets_to_win":1}'::jsonb)
@@ -49,10 +53,17 @@ begin
  ELSIF d.format='americano' THEN$new$)
     ) as changes(proc,anchor,replacement) loop
         definition:=pg_get_functiondef(change.proc);
+        if strpos(definition,change.replacement)>0 then
+            continue;
+        end if;
+        if strpos(definition,'invitational')>0 then
+            raise exception 'Unexpected existing Invitational rules in %',change.proc using errcode='55000';
+        end if;
         if length(definition)-length(replace(definition,change.anchor,''))<>length(change.anchor) then
             raise exception 'Unexpected draw preparation or scoring definition in %',change.proc using errcode='55000';
         end if;
         execute replace(definition,change.anchor,change.replacement);
+        updated_count:=updated_count+1;
     end loop;
 
     -- Apply the same game limits to reviewed scores and Current Admin, before
@@ -61,7 +72,8 @@ begin
         'private.tm_score_store_fixed_pair(public.draws,public.draw_matches,jsonb)'::regprocedure,
         'public.native_record_draw_result(uuid,timestamptz,jsonb)'::regprocedure
     ] loop
-        definition:=pg_get_functiondef(signature);
+        original_definition:=pg_get_functiondef(signature);
+        definition:=original_definition;
         for change in select * from (values
             ('target integer; complete boolean;', 'target integer; games_target integer; complete boolean;'),
             ($old$IF jsonb_array_length(p_result->'sets')>target*2-1$old$,
@@ -81,12 +93,26 @@ begin
             ('CASE WHEN match_tb THEN hi<10 OR hi-lo<2 ELSE hi<=6 END',
              'CASE WHEN games_target IS NOT NULL THEN hi<games_target WHEN match_tb THEN hi<10 OR hi-lo<2 ELSE hi<=6 END')
         ) as changes(anchor,replacement) loop
+            if strpos(definition,change.replacement)>0 then
+                continue;
+            end if;
+            if strpos(original_definition,'invitational')>0 then
+                raise exception 'Unexpected existing Invitational scoring in %',signature using errcode='55000';
+            end if;
             if length(definition)-length(replace(definition,change.anchor,''))<>length(change.anchor) then
                 raise exception 'Unexpected score validation in % at %',signature,change.anchor using errcode='55000';
             end if;
             definition:=replace(definition,change.anchor,change.replacement);
         end loop;
-        execute definition;
+        if definition is distinct from original_definition then
+            execute definition;
+            updated_count:=updated_count+1;
+        end if;
     end loop;
+    if updated_count=0 then
+        raise notice 'Invitational match format is already installed. No changes made.';
+    else
+        raise notice 'Invitational match format installed. Updated % functions.',updated_count;
+    end if;
 end;
 $invitational$;

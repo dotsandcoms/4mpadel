@@ -1,5 +1,15 @@
 -- Run only inside the rollback transaction in live-admin-order.sql.
 \ir ../../supabase/migrations/20261217073636_invitational_match_format.sql
+-- A second manual run must leave all six installed functions untouched.
+create temporary table invitational_installed as
+select oid,ctid as row_version,prosrc from pg_proc
+where proname in ('tm_confirm','tm_fixed_draw_confirm','tm_snapshot','tm_record_result',
+                  'tm_score_store_fixed_pair','native_record_draw_result') and prosrc like '%invitational%';
+\ir ../../supabase/migrations/20261217073636_invitational_match_format.sql
+do $$ begin
+  assert (select count(*)=6 from invitational_installed i join pg_proc p on p.oid=i.oid
+          where p.ctid=i.row_version and p.prosrc=i.prosrc), 'Re-running changed an installed function';
+end $$;
 savepoint invitational;
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id)
 values (941101,'Invitational fixture',current_date,current_date,'Local','test-invitational',true,test_fixture.draw_object(101));
