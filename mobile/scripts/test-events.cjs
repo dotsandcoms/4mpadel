@@ -26,7 +26,7 @@ test('quick event cards display saved SAPA points without using unranked default
   }
 });
 
-test('Invitational points are visible and announced on native Calendar and Home cards', () => {
+test('Calendar and Home cards show SAPA points and independent Pro Tour badges', () => {
   const jsx = (type, props) => ({ type, props });
   const modules = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
@@ -35,6 +35,8 @@ test('Invitational points are visible and announced on native Calendar and Home 
     '@/theme/sapa': { lightSapaTone: () => ({}), sapaLabel: tier => tier },
     '@/lib/event-rules': load('src/lib/event-rules.ts'),
     '@/lib/quick-event-points': { quickEventSapaPoints },
+    './sapa-pro-tour-badge': { SapaProTourBadge: 'SapaProTourBadge' },
+    './events/sapa-pro-tour-badge': { SapaProTourBadge: 'SapaProTourBadge' },
     '@/lib/home': {
       eventCardTags: () => [],
       eventDayParts: () => ({ day: '19', month: 'Dec' }),
@@ -45,7 +47,7 @@ test('Invitational points are visible and announced on native Calendar and Home 
     },
   };
   const { CalendarEventCard } = load('src/components/events/calendar-event-card.tsx', modules);
-  const { SpotlightRail, UpcomingEntries } = load('src/components/home-feed.tsx', modules);
+  const { SpotlightRail, UpcomingEntries, LocalNowRail, LocalResults } = load('src/components/home-feed.tsx', modules);
   const event = { ...base, event_name: 'The Invitational', is_quick_event: true, sapa_status: 'Bronze', points: 300 };
   const actions = { onPress() {}, onSave() {}, onOpen() {}, onAction() {} };
   function pressables(node) {
@@ -53,15 +55,35 @@ test('Invitational points are visible and announced on native Calendar and Home 
     if (!node?.props) return [];
     return [...(node.type === 'Pressable' ? [node.props.accessibilityLabel] : []), ...pressables(node.props.children)];
   }
-  for (const render of [
+  const cards = [
     row => CalendarEventCard({ event: row, ...actions, saved: false }),
     row => UpcomingEntries({ events: [row], ...actions }),
     row => SpotlightRail({ events: [row], ...actions }).props.renderCard(row),
-  ]) {
+  ];
+  for (const render of cards) {
     const rendered = render(event);
     assert.match(JSON.stringify(rendered), /"children":"300 points"/);
     assert.match(pressables(rendered).join(' '), /The Invitational.*300 points/);
     assert.doesNotMatch(JSON.stringify(render({ ...event, sapa_status: 'None', points: 1000 })), /1000 points/);
+  }
+  cards.push(
+    row => LocalNowRail({ events: [row], ...actions }).props.renderCard(row),
+    row => {
+      const card = LocalResults({ events: [row], ...actions }).props.renderCard(row);
+      return card.type(card.props);
+    },
+  );
+  function badgePositions(node) {
+    if (Array.isArray(node)) return node.flatMap(badgePositions);
+    if (!node?.props) return [];
+    const items = [node.props.children].flat().filter(Boolean);
+    const index = items.findIndex(child => child.type === 'SapaProTourBadge');
+    return [...(index < 0 ? [] : [index]), ...items.flatMap(badgePositions)];
+  }
+  for (const render of cards) {
+    const marked = render({ ...event, sapa_status: 'Silver', is_sapa_pro_tour: true });
+    assert.deepEqual(badgePositions(marked), [0], 'SPT must be the first tag in its row');
+    assert.doesNotMatch(JSON.stringify(render({ ...event, sapa_status: 'Gold' })), /SapaProTourBadge|SAPA Pro Tour/);
   }
 });
 
@@ -88,10 +110,10 @@ test('calendar includes multi-day ongoing events and filters combined fields', (
 });
 test('event tiers include untiered events in All and My schedule', () => {
   const events = ['Major', ' Super Gold ', 'S Gold', 'Gold', 'Silver', 'Bronze', null, 'None']
-    .map((sapa_status, i) => ({ ...base, id: i + 1, sapa_status }));
+    .map((sapa_status, i) => ({ ...base, id: i + 1, sapa_status, is_sapa_pro_tour: i === 2 || i === 4 }));
   const filters = { search: '', timing: 'upcoming', city: '' };
   const ids = tier => Array.from(filterEvents(events, { ...filters, tier }, [], now), event => event.id);
-  assert.deepEqual(ids('sapa-pro-tour'), [1, 2, 3, 4]);
+  assert.deepEqual(ids('sapa-pro-tour'), [3, 5]);
   assert.deepEqual(ids('silver-bronze'), [5, 6]);
   assert.deepEqual(ids(''), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(ids('Gold'), [4]);

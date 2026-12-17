@@ -21,6 +21,13 @@ scripts/reports
 *.log
 *.pem
 mobile/*
+!mobile/assets/
+mobile/assets/*
+!mobile/assets/images/
+mobile/assets/images/*
+!mobile/assets/images/events/
+mobile/assets/images/events/*
+!mobile/assets/images/events/sapa-pro-tour.svg
 !mobile/src/
 mobile/src/*
 !mobile/src/lib/

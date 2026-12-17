@@ -1,5 +1,6 @@
 import { trackWebEvent, trackWebPaymentConfirmed } from '../lib/web-analytics.js';
 import LicensePaymentModal from '../components/LicensePaymentModal';
+import SapaProTourBadge from '../components/SapaProTourBadge';
 import { legacyEventCheckout } from '../utils/legacyEventCheckout';
 import { eventPaymentReference } from '../utils/eventPaymentReference';
 import { eventLicense } from '../utils/licenses';
@@ -3993,14 +3994,17 @@ const EventDetails = () => {
                         <div className="max-w-5xl mx-auto px-5 w-full relative">
                             <div className="w-full flex flex-col mt-2">
                                 <div className="w-full flex flex-col gap-1">
-                                {event.sapa_status && event.sapa_status !== 'None' && (
-                                    <span
-                                        className="inline-flex self-start items-center px-2 py-0.5 mb-1.5 rounded-full border text-[8px] sm:text-[9px] font-bold uppercase tracking-[0.12em] bg-black/50 backdrop-blur-sm shadow-md"
-                                        style={{ color: theme.fill, borderColor: theme.fill }}
-                                    >
-                                        {event.sapa_status === 'Major' ? 'Major Event' : event.sapa_status}
-                                    </span>
-                                )}
+                                <div className="flex items-center flex-wrap gap-2 mb-1.5 empty:hidden">
+                                    {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                                    {event.sapa_status && event.sapa_status !== 'None' && (
+                                        <span
+                                            className="inline-flex items-center px-2 py-0.5 rounded-full border text-[8px] sm:text-[9px] font-bold uppercase tracking-[0.12em] bg-black/50 backdrop-blur-sm shadow-md"
+                                            style={{ color: theme.fill, borderColor: theme.fill }}
+                                        >
+                                            {event.sapa_status === 'Major' ? 'Major Event' : event.sapa_status}
+                                        </span>
+                                    )}
+                                </div>
 
                                 <EventHeroBranding
                                     event={event}

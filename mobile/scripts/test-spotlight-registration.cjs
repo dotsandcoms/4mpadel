@@ -108,11 +108,19 @@ test('an open promotion list updates at South African midnight and cancels its t
   assert.equal(scheduled, undefined);
 });
 
-test('spotlight tags show active division ages and the configured series once', () => {
+test('Spotlight only labels an age shared by every active division and keeps the series', () => {
   const division = (age_category, is_active = true) => ({ age_category, is_active });
+  for (const category of ['Open', '50+', 'None', '', null]) {
+    assert.deepEqual(Array.from(eventCardTags({
+      tournament_tag: 'SA Grand',
+      tournament_divisions: [division('40+'), division(category)],
+    })), ['SA Grand']);
+  }
   assert.deepEqual(Array.from(eventCardTags({
     tournament_tag: 'SA Grand',
-    tournament_divisions: [division('40+'), division(' 40+ '), division('Open'), division('50+', false)],
+    tournament_divisions: [division('40+'), division(' 40+ '), division('Open', false), division('50+', false)],
   })), ['40+', 'SA Grand']);
+  assert.deepEqual(Array.from(eventCardTags({ tournament_divisions: [division('Open')] })), []);
+  assert.deepEqual(Array.from(eventCardTags({ tournament_divisions: [division('40+', false)] })), []);
   assert.deepEqual(Array.from(eventCardTags({ tournament_tag: 'SAPA', sapa_status: 'Gold' })), []);
 });

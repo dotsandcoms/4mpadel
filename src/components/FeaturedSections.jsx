@@ -6,6 +6,7 @@ import { useRankedin } from '../hooks/useRankedin';
 import { supabase } from '../supabaseClient';
 import { Calendar, ChevronLeft, ChevronRight, ChevronDown, Play, PlayCircle, Trophy, GitBranch, Users, X, MapPin, Shield, ArrowRight, BarChart2, Search, User, HelpCircle } from 'lucide-react';
 import VideoModal from './VideoModal';
+import SapaProTourBadge from './SapaProTourBadge';
 import { getYoutubeEmbedUrl } from '../utils/youtube';
 import { getEventImage, getDefaultEventBackground } from '../utils/imageUtils';
 import CommunityCtaBanner from './CommunityCtaBanner';
@@ -234,7 +235,7 @@ const renderBrollTitle = (title, tag) => {
 
 // VideoModal is now shared from ./VideoModal.jsx
 
-const TournamentCard = ({ index, title, label, date = null, image, linkPath, drawPath = null, isLive = false, youtubeUrl = null, livePlayers = null, nextMatch = null, onWatchLive = null, buttonLabel = "VIEW DETAILS", status = 'Gold', registeredPlayers = null, rankedinId = null, venue = null, organiserName = null, city = null }) => {
+const TournamentCard = ({ index, title, label, isProTour, date = null, image, linkPath, drawPath = null, isLive = false, youtubeUrl = null, livePlayers = null, nextMatch = null, onWatchLive = null, buttonLabel = "VIEW DETAILS", status = 'Gold', registeredPlayers = null, rankedinId = null, venue = null, organiserName = null, city = null }) => {
     const navigate = useNavigate();
     const { getTournamentClasses } = useRankedin();
     const [hasDraw, setHasDraw] = useState(false);
@@ -351,7 +352,8 @@ const TournamentCard = ({ index, title, label, date = null, image, linkPath, dra
 
                 {/* Content */}
                 <div className="p-3 sm:p-4 flex flex-col flex-1 min-w-0 justify-center">
-                    <div className="flex items-center gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
+                        {isProTour && <SapaProTourBadge />}
                         <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest ${badgeColor} backdrop-blur-md shadow-lg border border-white/5`}>
                             {label || status}
                         </span>
@@ -414,7 +416,7 @@ const TournamentCard = ({ index, title, label, date = null, image, linkPath, dra
 
 
 
-const RecentResultCard = ({ title, label, startDateStr, linkPath, status, winnerName, venue, city }) => {
+const RecentResultCard = ({ title, label, isProTour, startDateStr, linkPath, status, winnerName, venue, city }) => {
     const statusColors = getStatusColors(status);
 
     // Extracting emojis if title has trophy
@@ -448,9 +450,12 @@ const RecentResultCard = ({ title, label, startDateStr, linkPath, status, winner
                 )}
 
                 <div className="flex-1 min-w-0">
-                    <span className={`px-2 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent inline-block mb-2`}>
-                        {label || status}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2 mb-2">
+                        {isProTour && <SapaProTourBadge />}
+                        <span className={`px-2 py-0.5 rounded-full text-[8px] sm:text-[9px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
+                            {label || status}
+                        </span>
+                    </div>
                     <h3 className="text-sm sm:text-base font-bold text-white mb-1.5 uppercase tracking-tight leading-tight group-hover:text-padel-green transition-colors truncate">
                         {cleanTitle} {hasTrophy && '🏆'}
                     </h3>
@@ -477,7 +482,7 @@ const RecentResultCard = ({ title, label, startDateStr, linkPath, status, winner
     );
 };
 
-const UpcomingEventListItem = ({ title, label, startDateStr, linkPath, status, venue, city, registeredPlayers }) => {
+const UpcomingEventListItem = ({ title, label, isProTour, startDateStr, linkPath, status, venue, city, registeredPlayers }) => {
     const statusColors = getStatusColors(status);
 
     // Always show the tournament's start date only (day/month/weekday), never a range
@@ -508,9 +513,12 @@ const UpcomingEventListItem = ({ title, label, startDateStr, linkPath, status, v
                 </div>
 
                 <div className="flex-1 min-w-0 pr-2 sm:pr-4">
-                    <span className={`hidden sm:inline-block px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent mb-1.5`}>
-                        {label || status}
-                    </span>
+                    <div className="hidden sm:flex flex-wrap items-center gap-2 mb-1.5">
+                        {isProTour && <SapaProTourBadge />}
+                        <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
+                            {label || status}
+                        </span>
+                    </div>
                     <h3 className="text-xs sm:text-sm font-bold text-white mb-1.5 uppercase tracking-tight truncate group-hover:text-padel-green transition-colors">
                         {title}
                     </h3>
@@ -533,6 +541,7 @@ const UpcomingEventListItem = ({ title, label, startDateStr, linkPath, status, v
                 </div>
 
                 <div className="flex items-center gap-2 sm:gap-0 shrink-0 pl-2">
+                    {isProTour && <SapaProTourBadge className="sm:hidden" />}
                     <span className={`sm:hidden px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
                         {label || status}
                     </span>
@@ -742,6 +751,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                         key={t.id || t.eventId}
                         title={t.event_name || t.eventName}
                         label={t.sapa_status || t.sapaStatus || 'Tournament'}
+                        isProTour={t.is_sapa_pro_tour}
                         startDateStr={t.start_date}
                         linkPath={t.customLink || (t.event_name ? `/calendar/${t.slug || t.id}` : `/draws/${t.eventId}`)}
                         status={t.sapa_status || t.sapaStatus || 'Gold'}
@@ -779,6 +789,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                         key={t.id || t.eventId}
                         title={t.event_name || t.eventName}
                         label={t.sapa_status || t.sapaStatus || 'Tournament'}
+                        isProTour={t.is_sapa_pro_tour}
                         startDateStr={t.start_date || null}
                         linkPath={t.customLink || (t.event_name ? `/calendar/${t.slug || t.id}` : `/draws/${t.eventId}`)}
                         status={t.sapa_status || t.sapaStatus || 'Gold'}
@@ -810,6 +821,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
                             index={i}
                             title={t.event_name || t.eventName}
                             label={t.sapa_status || t.sapaStatus || 'Tournament'}
+                            isProTour={t.is_sapa_pro_tour}
                             date={t.start_date ? formatTournamentDate(t.start_date, t.end_date) : t.date}
                             image={getEventImage(t) || t.image || `https://rankedin-prod-cdn-adavg8d3dwfegkbd.z01.azurefd.net/images/upload/tournament/${t.eventId}.png`}
                             linkPath={t.customLink || (t.event_name ? `/calendar/${t.slug || t.id}` : `/draws/${t.eventId}`)}
@@ -894,6 +906,7 @@ const FeaturedSectionBlock = ({ data, index, liveTournaments, featuredTournament
 
             <div className="flex flex-col h-full p-8 md:p-10 lg:p-12 pt-32 md:pt-36 z-20 pointer-events-none flex-grow">
                 <h3 className={`text-xl md:text-2xl lg:text-3xl font-medium text-white leading-tight mb-8 group-hover:${statusColors.text} transition-all duration-500 tracking-tight`}>
+                    {data.is_sapa_pro_tour && <SapaProTourBadge className="mr-2" />}
                     {renderBrollTitle(data.cardTitle || data.title, data.tournament_tag || data.cardLabel)}
                 </h3>
 
@@ -1180,15 +1193,18 @@ const FeaturedEventSlide = ({ event, cta, onCta }) => {
 
             <div className="relative z-10 flex flex-col justify-start gap-2 min-h-[170px] md:min-h-[195px] lg:min-h-[210px] px-3.5 pt-3.5 pb-2 sm:px-4 sm:pt-4 sm:pb-2.5 md:px-5 md:pt-5 md:pb-3 lg:px-6 lg:pt-6 lg:pb-3 md:pr-28 lg:pr-32">
                 <div className="md:max-w-[55%] lg:max-w-[48%] flex flex-col gap-2">
-                    <div className="flex items-start justify-between gap-2 md:justify-start">
-                        {(event.sapa_status || event.tournament_tag) && (
-                            <span
-                                className="inline-flex w-fit px-2 py-0.5 rounded-full border text-[8px] sm:text-[9px] font-black uppercase tracking-widest bg-black/40"
-                                style={{ color: accent, borderColor: accent }}
-                            >
-                                {event.sapa_status || event.tournament_tag}
-                            </span>
-                        )}
+                    <div className="flex flex-wrap items-start justify-between gap-2 md:justify-start">
+                        <div className="flex flex-wrap items-center gap-2">
+                            {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                            {(event.sapa_status || event.tournament_tag) && (
+                                <span
+                                    className="inline-flex w-fit px-2 py-0.5 rounded-full border text-[8px] sm:text-[9px] font-black uppercase tracking-widest bg-black/40"
+                                    style={{ color: accent, borderColor: accent }}
+                                >
+                                    {event.sapa_status || event.tournament_tag}
+                                </span>
+                            )}
+                        </div>
                         {badgeText && (
                             <p className="text-[9px] sm:text-[10px] font-black uppercase tracking-wide text-right md:text-left shrink-0 md:hidden">
                                 {badgeText.split(/\s+/).map((word, i) => {
@@ -1581,6 +1597,7 @@ const FeaturedSections = ({ session = null }) => {
                         start_date: t.start_date,
                         customLink: `/calendar/${t.slug || t.id}`,
                         sapaStatus: t.sapa_status,
+                        is_sapa_pro_tour: t.is_sapa_pro_tour,
                         registeredPlayers: t.registered_players,
                         venue: t.venue || t.clubName,
                         organiserName: t.organiser_name,
@@ -1644,6 +1661,7 @@ const FeaturedSections = ({ session = null }) => {
                                 newData[featuredIndex] = {
                                     ...newData[featuredIndex],
                                     cardTitle: singleEvent.event_name,
+                                    is_sapa_pro_tour: singleEvent.is_sapa_pro_tour,
                                     cardLabel: singleEvent.sapa_status || 'Major Event',
                                     date: formatTournamentDate(singleEvent.start_date, singleEvent.end_date),
                                     image: getEventImage(singleEvent) || newData[featuredIndex].image,
@@ -1690,6 +1708,7 @@ const FeaturedSections = ({ session = null }) => {
                                 newData[liveIndex] = {
                                     ...newData[liveIndex],
                                     cardTitle: singleEvent.event_name,
+                                    is_sapa_pro_tour: singleEvent.is_sapa_pro_tour,
                                     cardLabel: singleEvent.sapa_status || 'Live Event',
                                     highlight: singleEvent.live_youtube_url ? 'Streaming Now' : 'Starting Soon',
                                     date: formatTournamentDate(singleEvent.start_date, singleEvent.end_date),

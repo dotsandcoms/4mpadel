@@ -3,6 +3,7 @@ import { motion, useScroll, useTransform, AnimatePresence, useMotionValue, useSp
 import { useNavigate } from 'react-router-dom';
 import heroBg from '../assets/herobg.jpeg';
 import AuthModal from './AuthModal';
+import SapaProTourBadge from './SapaProTourBadge';
 import { supabase } from '../supabaseClient';
 import { PlayCircle, Calendar, ChevronLeft, ChevronRight, ChevronDown, CheckCircle2, ExternalLink, Trophy, MapPin, Swords, Star, BarChart2, CreditCard, User } from 'lucide-react';
 import VideoModal from './VideoModal';
@@ -399,7 +400,7 @@ const Hero = () => {
 
                 if (uniqueEvents.length > 0) {
                     const [dbEventsRes, paidParticipantsRes] = await Promise.all([
-                        supabase.from('calendar').select('id, slug, rankedin_url, sapa_status, entry_fee, category_fees, venue, city, is_manual, allow_payments'),
+                        supabase.from('calendar').select('id, slug, rankedin_url, sapa_status, is_sapa_pro_tour, entry_fee, category_fees, venue, city, is_manual, allow_payments'),
                         playerData.id || playerData.email
                             ? supabase.from('tournament_participants').select('event_id')
                                 .or([
@@ -426,6 +427,7 @@ const Hero = () => {
                                 e.db_id = match.id;
                                 e.slug = match.slug;
                                 e.sapa_status = match.sapa_status;
+                                e.is_sapa_pro_tour = match.is_sapa_pro_tour;
                                 e.entry_fee = match.entry_fee;
                                 e.category_fees = match.category_fees;
                                 e.venue = match.venue;
@@ -836,8 +838,11 @@ const Hero = () => {
                                     <p className="text-white text-sm font-bold uppercase truncate min-w-0 flex-1">
                                         {event.event_name}
                                     </p>
-                                    <span className={`shrink-0 px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
-                                        {event.sapa_status || 'SAPA'}
+                                    <span className="flex flex-wrap items-center justify-end gap-1 max-w-[50%]">
+                                        {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                                        <span className={`shrink-0 px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
+                                            {event.sapa_status || 'SAPA'}
+                                        </span>
                                     </span>
                                 </div>
                                 {location && (
