@@ -1,3 +1,4 @@
+import { SAPA_STATUSES, SAPA_LICENSE_TIERS, sapaTierFields } from './eventSapaTier.js';
 import DivisionLatePayments from './DivisionLatePayments.jsx';
 import { useTableSort } from '../../pages/admin-preview/useTableSort.jsx';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
@@ -53,8 +54,6 @@ const DIVISION_GROUPS = [
 const STANDARD_DIVISIONS = DIVISION_GROUPS.flatMap((g) => g.items);
 
 const FORMATS = ['TBC','Knockout', 'Groups', 'Groups + Knockout', 'Round Robin', 'Americano', 'Mexicano'];
-const SAPA_STATUSES = ['None', 'Bronze', 'Silver', 'Gold', 'Super Gold', 'Major'];
-const SAPA_LICENSE_TIERS = new Set(['Gold', 'Super Gold', 'Major']);
 const PAYMENT_METHODS = [
     { value: 'platform', label: 'Collect through 4M Event Manager' },
     { value: 'eft', label: 'EFT / direct bank deposit' },
@@ -625,15 +624,6 @@ const SOCIAL_DEFAULTS = {
     cut_off_times: `<p>Registration closes at the time shown on the event card. Late entries may not be accepted once the session is full.</p>`,
 };
 
-const SAPA_DEFAULTS = {
-    description: `<p>This SAPA-sanctioned tournament forms part of the official SAPA tournament calendar and offers players the opportunity to compete for SAPA ranking points in a structured, competitive event.</p><p>The tournament will include multiple divisions to cater for different playing levels, subject to the final number of entries received. Spaces in each division may be limited, and players are encouraged to register early.</p><p>All event information, registration, payment, SAPA Player License checks and event updates will be managed through the 4M Padel platform.</p><h3>Registration</h3><p>Registration must be completed through the 4M Padel website before the official closing date and time listed on the event card. Late entries may not be accepted once registration has closed.</p><p>Entry is only confirmed once the player has completed registration, paid the applicable entry fee, and holds a valid SAPA Player License.</p><h3>SAPA Player License</h3><p>For the 2026 season, a valid SAPA Player License is mandatory for all players entering SAPA Gold, Super Gold and Major events. SAPA Bronze and Silver events do not require a SAPA Player License, unless specifically stated on the event card.</p><p>Where a SAPA Player License is required, players may use either:</p><ul><li>Annual SAPA Player License — R450</li><li>Temporary SAPA Player License — R120, valid for one event only</li></ul><p>SAPA Player Licenses can be purchased through the 4M Padel website during the registration process.</p><p>Players entering a Gold, Super Gold or Major event without a valid SAPA Player License will not be eligible to compete, and may be removed from the entry list or draw.</p><h3>Divisions</h3><p>The tournament may include one or more divisions such as:</p><ul><li>Men’s Open</li><li>Men’s Advanced</li><li>Men’s Intermediate</li><li>Ladies Open</li><li>Ladies Advanced</li><li>Ladies Intermediate</li><li>Mixed or additional divisions, where applicable</li></ul><p>Suggested playing levels may be provided for each division to help players enter the most appropriate category.</p><p>Players may be permitted to enter more than one division, but SAPA ranking points will only be awarded in accordance with SAPA rules, usually in the highest eligible division entered.</p><p>The Tournament Director and SAPA Tournament Committee reserve the right to move or remove players from a division where their level is considered inappropriate for that division or unfair to the rest of the draw.</p><h3>Format</h3><p>The Men’s Open and Ladies Open divisions will be played as knockout draws with a back draw. All Men’s Open and Ladies Open matches will be played as best of three full sets, with Star Point used in all rounds and all matches.</p><p>Other divisions may follow the same knockout format, or may be played as group stages leading into knockout rounds, plate draws or another format determined by the final number of entries. The final format for each division will be confirmed once entries have closed and will be published on the event card and/or final tournament fact sheet.</p><p>Star Point is the default sudden-death scoring format for SAPA events. Silver Point may be used in divisions other than Men’s Open and Ladies Open, where approved by the Tournament Director and/or SAPA Tournament Committee.</p><h3>Seeding</h3><p>From 1 July 2026, seeding for SAPA-sanctioned events will be determined according to SAPA ranking points. Seedings will be calculated in accordance with the applicable SAPA tournament rules and the official SAPA rankings at the time of the draw.</p><p>The SAPA Tournament Committee may review seedings where required to ensure they are correctly applied in line with SAPA rules. The SAPA Tournament Committee’s decision on seeding is final.</p><h3>Draws, Fixtures and Results</h3><p>Draws and fixtures will be published after registration closes and once seedings, withdrawals and substitutions have been finalised. Players are responsible for checking their scheduled match times and ensuring that they are available from their first scheduled match.</p><p>Results may be published on the official tournament platform and/or the 4M Padel website.</p><h3>Player Availability</h3><p>Players must be available to play at their scheduled match times. Depending on the size of the draw, matches may begin on the evening before the main tournament dates, particularly where divisions are full or additional playing windows are required.</p><p>Players are responsible for checking their own fixtures and ensuring that they know the correct date, time, venue and court for each match. Any player or team arriving late for a scheduled match may be disqualified, and a walkover may be awarded to the opposing team.</p><p>Players should remain available for the full duration of the tournament, or until they have been eliminated from all applicable draws.</p><h3>Player Conduct</h3><p>All players are expected to conduct themselves in a respectful and sportsmanlike manner at all times. Bad conduct, abusive behaviour, unsportsmanlike behaviour or disrespect towards opponents, officials, organisers, venues or spectators will not be tolerated.</p><p>All SAPA regulations, the SAPA Code of Conduct and any applicable disciplinary framework will apply.</p><h3>Entry Fee</h3><p>The entry fee for the event will be listed on the event card. The entry fee generally includes participation in the tournament, court fees and official match balls, unless otherwise stated.</p><p>Additional inclusions, such as refreshments, player gifts, parking or venue access, may vary from event to event.</p><h3>Venues</h3><p>Matches may be played at one or more host venues. Players should carefully check the venue information and match location for each fixture.</p><p>Where multiple venues are used, players are responsible for ensuring that they arrive at the correct venue on time.</p><h3>Important Notes</h3><p>Tournament dates, playing windows, formats, divisions, venues and schedules may be adjusted depending on entries, weather, court availability or operational requirements. The Tournament Director and SAPA Tournament Committee reserve the right to make changes where necessary to ensure the fair and efficient running of the event.</p><h3>Assistance</h3><p>For registration, payment or SAPA Player License assistance, players may contact 4M Padel via WhatsApp on 0837909091. For venue-specific queries, players should contact the relevant host venue or tournament organiser.</p><p>Players are encouraged to read all event information carefully before registering.</p>`,
-    points_breakdown: `<p>SAPA ranking points will be awarded according to the official SAPA points structure for the relevant event tier. Points breakdowns are available on the 4M Padel website.</p><p>The number of points available may depend on the tournament category, the size of the draw, the strength of the draw, the division entered and the player’s final finishing position. SAPA reserves the right to grade or re-grade a tournament based on the strength and size of the draw.</p><p>Final ranking points calculations are completed after the conclusion of the draw and once all results have been accurately submitted. Where final positions are played for, points will be allocated according to the position achieved by the player or team.</p><p>If a player or team is required to play in a back draw, plate draw, position play-off or any other match used to determine final position, they must play that match in order to be eligible for ranking points. A player or team that does not play in the back draw, plate draw or required position play-off will not earn SAPA ranking points for that event.</p><p>Where a player enters more than one division, ranking points will generally only be awarded in one division, being the highest eligible division entered.</p><p>It is the tournament organiser’s responsibility to enter all results accurately and completely into the approved tournament management system. If results are not entered properly, SAPA reserves the right to withhold ranking points, amend the points allocation, or withdraw the sanctioning of the event.</p>`,
-    sanctioning_details: `<p>This event is officially sanctioned by SAPA and forms part of the SAPA tournament calendar. The event will be run in accordance with the applicable SAPA tournament rules, regulations, code of conduct and disciplinary framework.</p><p>SAPA ranking points will be awarded to eligible players in accordance with the tournament tier and the official SAPA points structure. All players must hold a valid SAPA Player License in order to participate, unless otherwise stated for the specific event.</p><p>Seedings, draw approval, player eligibility and any exceptional tournament decisions may be reviewed by the SAPA Tournament Committee. The Tournament Director, Tournament Referee and SAPA Tournament Committee reserve the right to make any decisions necessary to ensure the event is run fairly, consistently and in line with SAPA standards.</p>`,
-    rules_regs: `<p>All players must comply with the rules and regulations published for this event, together with the applicable SAPA tournament rules, code of conduct and disciplinary framework.</p><p>Event-specific rules, including match format, scoring, player eligibility, withdrawals, substitutions, late arrivals, seeding, ranking points and scheduling requirements, will be confirmed on the event card and/or final tournament fact sheet.</p><p>By entering the event, players acknowledge that they have read and accepted these rules and agree to follow all instructions from the Tournament Director, Tournament Referee and SAPA Tournament Committee.</p>`,
-    withdrawal_substitution: `<p>Players may withdraw from an event before the official registration closing date and time.</p><p>Once registration has closed, all pairs are considered confirmed and the draw process may begin. After this point, substitutions will only be considered in exceptional circumstances, such as a genuine injury, medical issue or other valid reason accepted by the Tournament Director and/or SAPA Tournament Committee.</p><p>Any substitution must be approved in writing before the player may compete. The replacement player must hold a valid SAPA Player License and must not materially increase the strength of the pair or compromise the fairness of the draw.</p><p>No substitutions will be allowed once the draw has been published, unless specifically approved by the SAPA Tournament Committee in exceptional circumstances.</p><p>If a player withdraws after registration closes and no approved substitution is granted, the pair may be removed from the draw and may forfeit their entry fee.</p><p>SAPA, the Tournament Director and the Tournament Referee reserve the right to make the final decision on all withdrawals, substitutions and related draw changes.</p>`,
-    cut_off_times: `<p>Registration closes strictly on the Monday of event week at 17:00.</p><p>A team’s entry is only confirmed once both partners have completed registration and paid the full event registration fee. Players who have not completed payment by the registration deadline may be removed from the entry list or excluded from the draw.</p><p>Registration for divisions other than Men’s Open and Ladies Open may be extended slightly at the discretion of the Tournament Director and/or SAPA Tournament Committee, depending on entries, court availability and event requirements.</p><p>No late entries will be accepted after the final registration deadline unless specifically approved by the Tournament Director and/or SAPA Tournament Committee.</p>`,
-};
-
 // Monday of the week the event starts in, at 17:00 local time — the default
 // registration deadline (e.g. event starts Fri 31 July → closes Mon 27 July 17:00).
 const mondayCloseFor = (startDateStr) => {
@@ -775,8 +765,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     const [form, setForm] = useState(blankForm);
     const [divisions, setDivisions] = useState([emptyDivision()]);
     const [rawTiers, setRankingTiers] = useState([]);
-    const { rankingTiers, winnerPoints: SAPA_WINNER_POINTS, categories: rankingDivisions, badge: sapaBadgeText } =
-        useMemo(() => sapaBuilderSchedule(rawTiers, form.start_date), [rawTiers, form.start_date]);
+    const sapaSchedule = useMemo(() => sapaBuilderSchedule(rawTiers, form.start_date), [rawTiers, form.start_date]);
+    const { rankingTiers, categories: rankingDivisions, badge: sapaBadgeText } = sapaSchedule;
     const [federations, setFederations] = useState([]);
     const [adminEmail, setAdminEmail] = useState(null);
     const [removedDivisionIds, setRemovedDivisionIds] = useState([]);
@@ -1112,8 +1102,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             regCloseTouchedRef.current = false;
             regOpenTouchedRef.current = false;
             pointsTouchedRef.current = false;
-            // New events start with the standard SAPA content pre-filled (editable per event).
-            const base = { ...blankForm, ...SAPA_DEFAULTS, is_weekly: false, weekly_count: 8, is_league: initialTeamLeague,
+            const base = { ...blankForm, is_weekly: false, weekly_count: 8, is_league: initialTeamLeague,
                 ...(initialDate && { start_date: initialDate, end_date: initialDate }) };
             // Org portal mode: prefill organiser identity from the organisation
             setForm(organisation ? {
@@ -1323,7 +1312,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
 
     /**
      * Enable/disable weekly social occurrence mode and apply non-SAPA defaults.
-     * Turning OFF restores standard SAPA starter content for new events only.
+     * Turning off weekly mode restores an unranked event.
      * @param {boolean} enabled
      */
     const setWeeklyMode = (enabled) => {
@@ -1333,15 +1322,13 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                 if (isEditing) {
                     return { ...prev, is_weekly: false };
                 }
-                // Restore the normal EventBuilder defaults so toggling weekly
-                // on/off does not leave Social-only content on a SAPA draft.
                 return {
                     ...prev,
-                    ...SAPA_DEFAULTS,
+                    ...Object.fromEntries(Object.keys(SOCIAL_DEFAULTS).map(key => [key, blankForm[key]])),
                     is_weekly: false,
                     weekly_count: Math.min(26, Math.max(2, Number(prev.weekly_count) || 8)),
                     weekly_payment_policy: 'pay_now',
-                    sapa_status: prev.sapa_status === 'None' ? 'None' : (prev.sapa_status || 'None'),
+                    sapa_status: 'None',
                     tournament_tag: prev.tournament_tag === 'Social' ? 'None' : (prev.tournament_tag || 'None'),
                     partner_requirement: 'Required',
                     allow_temporary_license: true,
@@ -1455,58 +1442,40 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         });
     };
 
-    const handleSapaStatusChange = (v) => {
-        const shouldApplyLicense = SAPA_LICENSE_TIERS.has(v)
-            && !SAPA_LICENSE_TIERS.has(form.sapa_status)
+    const handleSapaStatusChange = (tier) => {
+        if (tier === 'None') pointsTouchedRef.current = false;
+        const pointsTouched = pointsTouchedRef.current;
+        const requiresLicense = SAPA_LICENSE_TIERS.has(tier);
+        const changeLicense = requiresLicense !== SAPA_LICENSE_TIERS.has(form.sapa_status)
             && !licenseDefaultTouchedRef.current;
-        setForm((prev) => {
-            const next = { ...prev, sapa_status: v };
-            if (!isEditing || !prev.points) {
-                if (!pointsTouchedRef.current) {
-                    next.points = SAPA_WINNER_POINTS[v] ?? '';
-                }
-            }
-            // Always pre-populate the public badge text from the selected SAPA tier.
-            next.organiser_badge_text = sapaBadgeText(v);
-            const wasAutomaticTier = SAPA_LICENSE_TIERS.has(prev.sapa_status);
-            const isAutomaticTier = SAPA_LICENSE_TIERS.has(v);
-            if (isAutomaticTier && !wasAutomaticTier && !licenseDefaultTouchedRef.current) {
-                next.license_required_default = true;
-            } else if (!isAutomaticTier && wasAutomaticTier && !licenseDefaultTouchedRef.current) {
-                next.license_required_default = false;
-            }
-            return next;
-        });
-        if (shouldApplyLicense) {
-            setDivisions((prev) => prev.map((division) => ({ ...division, license_required: true })));
+        setForm((prev) => ({
+            ...prev,
+            ...sapaTierFields(prev, tier, sapaSchedule, { isEditing, pointsTouched }),
+            ...(changeLicense && { license_required_default: requiresLicense }),
+        }));
+        // A new draft can revert the automatic licence without changing saved
+        // division rules or an organiser's explicit choice.
+        if (changeLicense && (requiresLicense || !isEditing)) {
+            setDivisions((prev) => prev.map((division) => division._licenseOverride
+                ? division : { ...division, license_required: requiresLicense }));
         }
     };
 
     const handleSanctionRequestedChange = (requested) => {
+        if (!requested) handleSapaStatusChange('None');
         setForm((prev) => ({
             ...prev,
             sanction_requested: requested,
             federation_sanction_status: requested ? 'pending' : 'not_requested',
             federation_id: requested ? (prev.federation_id || organisation?.federation_id || null) : null,
-            ...(!requested ? {
-                sapa_status: 'None',
-                organiser_badge_text: '',
-            } : {}),
         }));
     };
 
     const handleFederationChange = (federationId) => {
         const selectedFederation = federations.find((f) => String(f.id) === String(federationId));
         const isSapa = /\bsapa\b/i.test(`${selectedFederation?.short_name || ''} ${selectedFederation?.name || ''}`);
-        setForm((prev) => ({
-            ...prev,
-            federation_id: federationId || null,
-            ...(!isSapa ? {
-                sapa_status: 'None',
-                organiser_badge_text: '',
-                license_required_default: false,
-            } : {}),
-        }));
+        if (!isSapa) handleSapaStatusChange('None');
+        setField('federation_id', federationId || null);
     };
 
     const handleCourtTypeChange = (v) => {
@@ -1514,7 +1483,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     };
 
     const updateDivision = (key, patch) =>
-        setDivisions((prev) => prev.map((d) => (d._key === key ? { ...d, ...patch } : d)));
+        setDivisions((prev) => prev.map((d) => (d._key === key ? {
+            ...d, ...patch,
+            ...(Object.hasOwn(patch, 'license_required') && { _licenseOverride: true }),
+        } : d)));
 
     const addDivision = () => {
         const d = emptyDivision(form.license_required_default, form.scoring_point || 'golden');
@@ -1558,7 +1530,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     };
 
     const applyLicenseToAll = () => {
-        setDivisions((prev) => prev.map((d) => ({ ...d, license_required: !!form.license_required_default })));
+        setDivisions((prev) => prev.map((d) => ({ ...d, license_required: !!form.license_required_default, _licenseOverride: true })));
         toast.success('License rule applied to all divisions');
     };
 
@@ -1580,7 +1552,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
 
     const buildDivisionFromName = (name) => {
         const status = form.sapa_status || 'None';
-        const forceLicense = ['Major', 'Super Gold', 'Gold'].includes(status);
+        const forceLicense = SAPA_LICENSE_TIERS.has(status);
         const license = forceLicense ? true : !!form.license_required_default;
         return {
             ...emptyDivision(license, form.scoring_point || 'golden'),
@@ -2072,11 +2044,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             if (!/^https?:\/\//i.test(form.external_payment_url || '')) errors.push('Enter a complete external payment URL beginning with http:// or https://');
             warnings.push('External-payment registrations stay pending until an event admin confirms payment');
         }
-        if (!nativeTournamentOnly && !form.is_weekly && form.sanction_requested) {
-            if (!form.federation_id) errors.push('Select a federation for sanctioning');
-            if (selectedFederationIsSapa && (!form.sapa_status || form.sapa_status === 'None')) {
-                errors.push('Select the SAPA event tier');
-            }
+        if (!nativeTournamentOnly && !form.is_weekly && form.sanction_requested && !form.federation_id) {
+            errors.push('Select a federation for sanctioning');
         }
         if (!form.is_weekly) {
             const named = divisions.filter((d) => d.name.trim());
@@ -2093,7 +2062,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             });
         }
         if (!form.custom_image_url) {
-            warnings.push(form.is_weekly
+            warnings.push(form.is_weekly || form.sapa_status === 'None'
                 ? 'No custom poster uploaded — a default hero will be used'
                 : 'No custom poster uploaded — SAPA tier default hero will be used on the site');
         }
@@ -2927,7 +2896,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         showCancelConfirm, setShowCancelConfirm, cancellationReason, setCancellationReason,
         cancelling, handleCancelEvent,
         options: { DIVISION_GROUPS, STANDARD_DIVISIONS, FORMATS, GENDERS, AGE_CATEGORIES,
-            SAPA_STATUSES, SAPA_WINNER_POINTS, PAYMENT_METHODS, PLAYER_GIFTS, SCORING_POINTS, TOURNAMENT_TAGS },
+            SAPA_STATUSES, SAPA_WINNER_POINTS: sapaSchedule.winnerPoints, PAYMENT_METHODS, PLAYER_GIFTS, SCORING_POINTS, TOURNAMENT_TAGS },
     });
 
     return (
@@ -4660,8 +4629,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                         </div>
                                                         {selectedFederationIsSapa && (
                                                             <div>
-                                                                <label className={labelClass}>SAPA tier *</label>
-                                                                <SelectMenu searchable={previewTheme} value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES.filter((tier) => tier !== 'None')} />
+                                                                <label className={labelClass}>SAPA tier</label>
+                                                                <SelectMenu searchable={previewTheme} value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES} />
+                                                                {form.sapa_status === 'None' && <p className="mt-1 text-xs text-gray-400">No SAPA ranking points.</p>}
                                                                 {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                                             </div>
                                                         )}
