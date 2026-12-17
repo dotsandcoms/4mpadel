@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
 import { createElement, useEffect, useMemo, useRef, useState } from 'react';
@@ -156,6 +157,13 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
 }
 
 export default function PlayersWorkspace({ session, client = supabase, scopeId, permissions, canManageLicences, playerWorkspace }) {
+  const table = useTableSort([
+    ['Player', 'name'], ['Licence', player => directoryLicense(player).label],
+    ['Visibility', player => isPublicPlayer(player) ? 'Visible' : 'Hidden'],
+    ['Registered / last login', player => [Date.parse(player.created_at), Date.parse(player.last_login)]],
+    ['Category / region', player => [player.category, player.region]], ['Home club', 'home_club'],
+    ['Points', player => player.points == null ? null : Number(player.points)], [''],
+  ], { onChange: () => update({ p: '' }) });
   const { canManageAccounts: accountAccess, canEditProfile } = playerAccess(permissions, scopeId);
   const canManageAccounts = accountAccess && !playerWorkspace?.current;
   const [params, setParams] = useSearchParams();
@@ -190,8 +198,8 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const page = Math.min(pageCount, Math.max(1, Math.floor(Number(params.get('p'))) || 1));
   const recentlyRegistered = useMemo(() => filterPlayers(players, {}).slice(0, 6), [players]);
-  const currentRows = view === 'dashboard' ? recentlyRegistered
-    : view === 'directory' ? filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
+  const currentRows = view === 'dashboard' ? table.order(recentlyRegistered)
+    : view === 'directory' ? table.order(filtered).slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE) : [];
   const stats = useMemo(() => playerStats(players), [players]);
   const selected = players.find(p => String(p.id) === params.get('player'));
   // Back exits testing mode. Keep the selected record and authority in memory only.
@@ -228,7 +236,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   async function exportPlayers() {
     const { signal } = directoryRequest.current || {};
     if (!signal || signal.aborted) return;
-    const exportRows = view === 'licences' ? players : filtered;
+    const exportRows = view === 'licences' ? players : view === 'directory' ? table.order(filtered) : filtered;
     setExporting(true); setNotice('');
     try {
       const [paymentDates, { default: ExcelJS }] = await Promise.all([
@@ -290,8 +298,8 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       {view === 'dashboard' && <><div className="pp-dashboard-grid"><Distribution title="Players by region" values={distribution(players, 'region')} total={players.length} onPick={region => filter({ region: region === 'Unassigned' ? '__unassigned' : region })} /><Distribution title="Playing categories" values={distribution(players, 'category')} total={players.length} onPick={category => filter({ category: category === 'Unassigned' ? '__unassigned' : category })} tone="info" /><Distribution title="Gender" values={distribution(players, 'gender')} total={players.length} tone="info" /><Distribution title="New profiles by month" values={distribution(players.filter(p => p.created_at), 'created_at').reduce((acc, [date, count]) => { const month = date.slice(0, 7); const found = acc.find(a => a[0] === month); if (found) found[1] += count; else acc.push([month, count]); return acc; }, []).sort((a, b) => b[0].localeCompare(a[0]))} total={players.length} /></div><div className="pp-section-title"><h2>Recently registered</h2><button className="ap-text-button" onClick={() => update({ view: 'directory' })}>All players <ArrowRight size={16} /></button></div></>}
       {view === 'licences' && <section className="ap-section"><h2>Licences have moved to the register</h2><p>View annual coverage, purchase dates, temporary event licences and full change history in the dedicated module.</p><Link className="ap-primary" to="/admin/licenses">Open licence register <ArrowRight size={16}/></Link></section>}
       {view !== 'licences' && <div className="ap-section pp-directory">
-      {view === 'directory' && <div className="pp-filters"><label className="pp-search"><Search size={17} /><span className="ap-visually-hidden">Search players</span><input placeholder="Name, email, phone, club or player ID…" value={filters.q} onChange={e => update({ q: e.target.value, p: '' }, true)} /></label><label>Licence<SearchableDropdown value={filters.licence} onChange={e => update({ licence: e.target.value, p: '' })}><option value="">All licences</option><option value="full">Full</option><option value="temporary">Temporary</option><option value="unpaid">Unpaid / none</option><option value="unknown">Needs checking</option></SearchableDropdown></label><label>Visibility<SearchableDropdown value={filters.visibility} onChange={e => update({ visibility: e.target.value, p: '' })}><option value="">All profiles</option><option value="visible">Visible</option><option value="hidden">Hidden</option></SearchableDropdown></label>{['region', 'category'].map(field => <label key={field}>{field}<SearchableDropdown value={filters[field]} onChange={e => update({ [field]: e.target.value, p: '' })}><option value="">All {field === 'region' ? 'regions' : 'categories'}</option><option value="__unassigned">Unassigned</option>{distribution(players, field).filter(([name]) => name !== 'Unassigned').sort((a, b) => a[0].localeCompare(b[0])).map(([name]) => <option key={name}>{name}</option>)}</SearchableDropdown></label>)}<label>Sort<SearchableDropdown value={filters.sort} onChange={e => update({ sort: e.target.value, p: '' })}><option value="">Newest first</option><option value="name">Name A–Z</option><option value="points">Points: highest</option></SearchableDropdown></label><button className="ap-text-button" onClick={() => update({ q: '', licence: '', visibility: '', category: '', region: '', sort: '', p: '' })}>Clear filters</button></div>}
-      <div className="pp-table-wrap" role="region" aria-label="Player list" tabIndex={0}><table className="pp-table"><thead><tr>{['Player', 'Licence', 'Visibility', 'Registered / last login', 'Category / region', 'Home club', 'Points', ''].map((h, i) => <th key={i} scope="col">{h}</th>)}</tr></thead><tbody>{currentRows.map(player => { const licence = directoryLicense(player); const paidAt = membershipResult?.dates?.get(String(player.id)); return <tr key={player.id} className="pp-player-row" onClick={event => {
+      {view === 'directory' && <div className="pp-filters"><label className="pp-search"><Search size={17} /><span className="ap-visually-hidden">Search players</span><input placeholder="Name, email, phone, club or player ID…" value={filters.q} onChange={e => update({ q: e.target.value, p: '' }, true)} /></label><label>Licence<SearchableDropdown value={filters.licence} onChange={e => update({ licence: e.target.value, p: '' })}><option value="">All licences</option><option value="full">Full</option><option value="temporary">Temporary</option><option value="unpaid">Unpaid / none</option><option value="unknown">Needs checking</option></SearchableDropdown></label><label>Visibility<SearchableDropdown value={filters.visibility} onChange={e => update({ visibility: e.target.value, p: '' })}><option value="">All profiles</option><option value="visible">Visible</option><option value="hidden">Hidden</option></SearchableDropdown></label>{['region', 'category'].map(field => <label key={field}>{field}<SearchableDropdown value={filters[field]} onChange={e => update({ [field]: e.target.value, p: '' })}><option value="">All {field === 'region' ? 'regions' : 'categories'}</option><option value="__unassigned">Unassigned</option>{distribution(players, field).filter(([name]) => name !== 'Unassigned').sort((a, b) => a[0].localeCompare(b[0])).map(([name]) => <option key={name}>{name}</option>)}</SearchableDropdown></label>)}<label>Sort<SearchableDropdown value={table.label ? 'column' : filters.sort} onChange={e => { table.reset(); update({ sort: e.target.value, p: '' }); }}>{table.label && <option value="column" disabled>{table.description}</option>}<option value="">Newest first</option><option value="name">Name A–Z</option><option value="points">Points: highest</option></SearchableDropdown></label><button className="ap-text-button" onClick={() => { table.reset(); update({ q: '', licence: '', visibility: '', category: '', region: '', sort: '', p: '' }); }}>Clear filters</button></div>}
+      <div className="pp-table-wrap" role="region" aria-label="Player list" tabIndex={0}><table className="pp-table"><thead><tr>{table.headers}</tr></thead><tbody>{currentRows.map(player => { const licence = directoryLicense(player); const paidAt = membershipResult?.dates?.get(String(player.id)); return <tr key={player.id} className="pp-player-row" onClick={event => {
         if (event.target.closest('button, a, input, select, textarea')) return;
         if (window.getSelection()?.toString()) return;
         update({ player: player.id, detail: '' });

@@ -1,13 +1,17 @@
+import { useTableSort } from './useTableSort.jsx';
 import React, { useRef, useState } from 'react';
 import { CheckCircle2, Trophy } from 'lucide-react';
 import './QuickEventAwards.css';
 
 function PlacementList({ awards }) {
+  const table = useTableSort([
+    ['Place', 'place'], ['Player', 'name'], ['Points', 'points'],
+  ], { grid: 'table' });
   return <div className="ap-places" role="table" aria-label="SAPA points by player">
     <div role="row">
-      {['Place', 'Player', 'Points'].map(label => <span key={label} role="columnheader">{label}</span>)}
+      {table.headers}
     </div>
-    {awards.map(player => <div role="row" key={player.id}>
+    {table.order(awards).map(player => <div role="row" key={player.id}>
       <span role="cell">{player.place}</span>
       <span role="cell">{player.name} <small>#{player.id}</small></span>
       <strong role="cell">{player.points ?? '—'}</strong>

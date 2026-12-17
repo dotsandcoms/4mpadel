@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -16,6 +17,12 @@ import RecordLoading from './RecordLoading.jsx';
 import DatePicker from './DatePicker.jsx';
 import './FinanceOverview.css';
 
+const gatewayColumns = [
+  ['Date', row => Date.parse(row.createdAt)], ['Reference', 'reference'],
+  ['Player / event in 4M', row => [row.link?.playerName, row.link?.eventName, gatewayLinkLabel(row.link)], { pageOnly: true }],
+  ['Status', 'status'], ['4M comparison', row => [row.link?.comparison?.state, row.channel], { pageOnly: true }],
+  ['Amount', 'amountMinor'],
+];
 const STAGING_URL = 'https://cefmzkwabdqqoagxhekc.supabase.co';
 const PER_PAGE = 10;
 const ago = days => new Date(Date.now() - days * 86400000).toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
@@ -27,6 +34,9 @@ export default function PaystackGateway({ client, session, permissions, scopeId,
   const [mode, setMode] = useState(staging ? 'test' : 'live');
   const [filters, setFilters] = useState(() => baseFilters(staging));
   const [page, setPage] = useState(1);
+  const { headers, orderBeforePaging, orderPage } = useTableSort(gatewayColumns, {
+    pageOnly: staging, onChange: local => { if (!local) setPage(1); },
+  });
   const [reload, setReload] = useState(0);
   const [records, setRecords] = useState(null);
   const [linked, setLinked] = useState(null);
@@ -128,10 +138,10 @@ export default function PaystackGateway({ client, session, permissions, scopeId,
     if (!rows) return null;
     const pageCount = Math.ceil(rows.length / PER_PAGE);
     const currentPage = Math.min(page, Math.max(1, pageCount));
-    return { environment: mode, transactions: rows.slice((currentPage - 1) * PER_PAGE, currentPage * PER_PAGE), pagination: {
+    return { environment: mode, transactions: orderBeforePaging(rows).slice((currentPage - 1) * PER_PAGE, currentPage * PER_PAGE), pagination: {
       page: currentPage, perPage: PER_PAGE, total: rows.length, pageCount, hasMore: currentPage < pageCount,
     } };
-  }, [response, query, staging, matchingRows, mode, page]);
+  }, [response, query, staging, matchingRows, mode, page, orderBeforePaging]);
   const resultKey = JSON.stringify([missingKey, missingEnabled]);
   const linkKey = JSON.stringify([resultKey, screen?.pagination.page, screen?.transactions.map(row => row.reference)]);
   useEffect(() => {
@@ -155,7 +165,7 @@ export default function PaystackGateway({ client, session, permissions, scopeId,
   if (!allowed) return <section className="ap-section"><h2>Paystack gateway</h2><p>Platform Paystack access is required.</p></section>;
 
   const result = missingEnabled && screen ? { data:screen } : linked?.key === linkKey ? linked : null;
-  const data = result?.data;
+  const data = result?.data && { ...result.data, transactions: orderPage(result.data.transactions) };
   const activePage = data?.pagination.page || 1;
   const pageCount = Math.max(1, data?.pagination.pageCount || 0);
   const visiblePages = [...new Set([1, activePage - 1, activePage, activePage + 1, pageCount])]
@@ -286,7 +296,7 @@ export default function PaystackGateway({ client, session, permissions, scopeId,
       <div className="fo-actions fo-report-actions"><p role="status">{data.pagination.total.toLocaleString()} matching {mode} transactions</p>{!staging && mode === 'live' && <button className="ap-secondary" disabled={!eligible.length || action?.busy || backfillBusy || bulkLookup?.busy || Boolean(backfillReview)} onClick={() => { setBackfill(null); setReview(eligible); }}>Review page reconciliation</button>}
         {canLookup && <button className="ap-secondary" disabled={backfillBusy || action?.busy || bulkLookup?.busy || Boolean(backfillReview)}
           onClick={reviewAllMissing}>{bulkLookup?.busy ? 'Checking ledger matches…' : 'Review all missing receipts'}</button>}</div>
-      <div className="fo-table-scroll" role="region" aria-label="Paystack gateway transactions" tabIndex={0}><table className="fo-detail-table"><thead><tr><th>Date</th><th>Reference</th><th>Player / event in 4M</th><th>Status</th><th>4M comparison</th><th>Amount</th>{!staging && mode === 'live' && <th>Actions</th>}</tr></thead>
+      <div className="fo-table-scroll" role="region" aria-label="Paystack gateway transactions" tabIndex={0}><table className="fo-detail-table"><thead><tr>{headers}{!staging && mode === 'live' && <th scope="col">Actions</th>}</tr></thead>
         <tbody>{data.transactions.map(row => <tr key={row.reference}><td>{financeDate(row.createdAt) || 'Not provided'}</td><td>{row.reference}</td>
           <td><div className="fo-player-copy">{row.link?.state === 'matched' && <><span className="fo-player-name">{row.link.playerName || 'Player details unavailable'}</span><small>{row.link.eventName || 'Event details unavailable'}</small></>}<small>{gatewayLinkLabel(row.link)}</small></div></td>
           <td><span className={`ap-status ap-status--${financeStatusTone(row.status)}`}>{row.status}</span></td><td>{row.channel && <small>{row.channel}</small>}<GatewayComparisonCell link={row.link}/></td>

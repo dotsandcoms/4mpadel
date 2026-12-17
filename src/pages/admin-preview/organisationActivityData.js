@@ -15,7 +15,7 @@ async function requireAuditAccess(client, context) {
   if (!access.superAdmin) throw new Error('Organisation activity requires current platform super-admin access.');
 }
 
-export async function loadOrganisationActivity(client, context, category, page) {
+export async function loadOrganisationActivity(client, context, category, page, sort) {
   if ((category && !Object.hasOwn(categories, category)) || !Number.isSafeInteger(page) || page < 1) {
     throw new Error('Choose a valid organisation activity filter and page.');
   }
@@ -24,7 +24,8 @@ export async function loadOrganisationActivity(client, context, category, page) 
   const readPage = organisationColumn => {
     let query = client.from('org_audit_log').select(`${summaryFields},${organisationColumn}`);
     if (category) query = query.in('entity_type', categories[category]);
-    query = query.order('created_at', { ascending: false }).order('id', { ascending: false })
+    const field = ['action', 'actor_email', 'created_at'].includes(sort?.field) ? sort.field : 'created_at';
+    query = query.order(field, { ascending: sort?.ascending === true, nullsFirst: false }).order('id', { ascending: false })
       .range(start, start + organisationActivityPageSize);
     return context.signal ? query.abortSignal(context.signal) : query;
   };

@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
 import { pendingHostEvents } from '../../utils/organiserApproval.js';
 import { useEffect, useState } from 'react';
@@ -11,6 +12,14 @@ import OrganisationSanctionRevocationDialog from './OrganisationSanctionRevocati
 import WeeklyEventDraftsDialog from './WeeklyEventDraftsDialog.jsx';
 import { loadOrganisationHosts } from './organisationHostEvents.js';
 
+function publicStatus(event) {
+  if (event.event_status === 'cancelled') return 'Cancelled';
+  if (event.sanction_status === 'pending') return 'Under review by 4M';
+  if (event.sanction_status === 'rejected') return 'Declined by 4M';
+  if (event.sanction_status === 'draft') return 'Draft';
+  return event.is_visible === false || event.sanction_status !== 'approved' ? 'Hidden' : 'Visible';
+}
+
 const sanctionStatus = event => {
   if (!event.sanction_requested) return 'Not requested';
   const status = event.federation_sanction_status;
@@ -20,6 +29,10 @@ const sanctionStatus = event => {
 export default function OrganisationHostEventsWorkspace({
   client, session, scopeId, organisation, onBack, Editor = OrganisationHostEventEditor,
 }) {
+  const table = useTableSort([
+    ['Event', 'event_name'], ['Date and venue', row => [Date.parse(row.start_date), row.venue]],
+    ['Public status', publicStatus], ['Federation', sanctionStatus], ['Actions'],
+  ]);
   const [records, setRecords] = useState(null);
   const [error, setError] = useState('');
   const [editor, setEditor] = useState(null);
@@ -55,8 +68,8 @@ export default function OrganisationHostEventsWorkspace({
     {!records && !error && <RecordLoading label="Loading the organisation’s events…"/>}
     {records && <OrganiserReviewBanner events={pendingHostEvents(records.events, organisationId)} />}
     {records && <section className="ap-section of-table"><table>
-      <thead><tr><th>Event</th><th>Date and venue</th><th>Public status</th><th>Federation</th><th>Actions</th></tr></thead>
-      <tbody>{records.events.map(event => {
+      <thead><tr>{table.headers}</tr></thead>
+      <tbody>{table.order(records.events).map(event => {
         const editable = event.is_manual && event.event_status !== 'cancelled';
         const league = editable && event.is_league === true && !event.is_weekly && !event.is_quick_event;
         const approved = event.sanction_status === 'approved';
@@ -66,11 +79,7 @@ export default function OrganisationHostEventsWorkspace({
         return <tr key={event.id}>
           <td><strong>{event.event_name}</strong><small>{event.is_league ? 'League' : event.is_quick_event ? 'Quick event' : event.is_weekly ? 'Weekly series' : 'Event'}</small></td>
           <td>{dateLabel(event.start_date)}<small>{event.venue || 'Venue not recorded'}</small></td>
-          <td>{event.event_status === 'cancelled' ? 'Cancelled'
-            : event.sanction_status === 'pending' ? <strong>Under review by 4M</strong>
-            : event.sanction_status === 'rejected' ? 'Declined by 4M'
-            : event.sanction_status === 'draft' ? 'Draft'
-            : event.is_visible === false || !approved ? 'Hidden' : 'Visible'}
+          <td>{event.sanction_status === 'pending' && event.event_status !== 'cancelled' ? <strong>{publicStatus(event)}</strong> : publicStatus(event)}
             {feedback && <p className="of-rejection-feedback"><strong>Rejection feedback</strong><br />{feedback}</p>}</td>
           <td>{sanctionStatus(event)}</td>
           <td><div className="of-decision-actions">

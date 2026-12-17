@@ -1,3 +1,4 @@
+import { useTableSort } from '../useTableSort.jsx';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -81,6 +82,19 @@ export default function Preparation({ data, workspace, selectedDivision, client,
 }
 
 function DivisionPanel({ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go, hostEvent, reopenedDrawId, onDrawReopened }) {
+    const drawTable = useTableSort([
+      ['Round', 'round_label'], ['Team 1', row => row.entry_one?.team_name], ['Team 2', row => row.entry_two?.team_name],
+    ]);
+    const seedsTable = useTableSort([
+      ['Seed', 'index'], ['Team', row => row.entry.team_name], ['Ranking points', row => row.entry.seeding_value], ['Move team'],
+    ]);
+    const playersTable = useTableSort([
+      ['Include', row => !review.excluded.includes(row.id)], ['Player', 'full_name'], ['Partner', 'partner_name'],
+      ['Payment', 'payment_status'], ['License', row => licenceRequired
+        ? [row.email, row.partner_email].map(email => formatRegistrationLicenseLabel(email, data.event.id, profiles.get(email?.trim().toLowerCase())))
+        : 'Not required'],
+      ['Checks / exception reason', row => [registrationIssues(row, profiles, data.event, division).join(' · ') || 'Verified', review.exceptions[row.id]]],
+    ], { onChange: () => setPage(0) });
     const [review, setReview] = useState(confirmation?.review || { excluded: [], exceptions: {}, seeds: [] });
     const savedSource = confirmation?.configuration?.ranking_source || draw?.scoring_rules?.ranking_source || division.seeding_ranking_source || 'active';
     const [config, setConfig] = useState({ format: 'knockout', groups: 1, group_seeding: 'snake', advancers: 2, points: 24, sets_to_win: 2, courts: 1, plate_mode: 'none', playoff_mode: 'none', ...(draw ? { ...draw.scoring_rules, format: draw.scoring_rules?.americano?.variant === 'team' ? 'team_americano' : draw.format, groups: draw.group_count || 1, advancers: draw.advancers_per_group || 2 } : {}), ...confirmation?.configuration, ranking_source: savedSource });
@@ -251,7 +265,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                         : <Link className="tm-button primary" to={addHostEntryHref}>Add player / team</Link>)}
                 </div>
                 <div className="tm-between"><input className="tm-input tm-search" aria-label="Search players" placeholder="Search player, partner or email…" value={query} onChange={e => { setQuery(e.target.value); setPage(0); }} /><label className="tm-check"><input type="checkbox" checked={issuesOnly} onChange={e => { setIssuesOnly(e.target.checked); setPage(0); }} />Needs attention only</label></div>
-                <div className="tm-table-wrap tm-player-table"><table><thead><tr><th>Include</th><th>Player</th><th>Partner</th><th>Payment</th><th>License</th><th>Checks / exception reason</th>{canEditRegistrations && <th>Actions</th>}</tr></thead><tbody>{filteredRows.slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(r => {
+                <div className="tm-table-wrap tm-player-table"><table><thead><tr>{playersTable.headers}{canEditRegistrations && <th scope="col">Actions</th>}</tr></thead><tbody>{playersTable.order(filteredRows).slice(currentPage * pageSize, (currentPage + 1) * pageSize).map(r => {
                     const issues = registrationIssues(r, profiles, data.event, division);
                     return <tr key={r.id}><td><input type="checkbox" aria-label={'Include ' + r.full_name} disabled={locked || busy} checked={!review.excluded.includes(r.id)} onChange={e => setReview(old => ({ ...old, excluded: e.target.checked ? old.excluded.filter(id => id !== r.id) : [...old.excluded, r.id] }))} /></td><td>{canEditRegistrations ? <button className="tm-table-link" onClick={() => setProfile(r)}>{r.full_name}</button>
                         : hostEvent && !busy ? <Link className="tm-table-link" to={manageTournamentEntryHref(data.event.id, division.id, r.id)}
@@ -330,8 +344,8 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                         <p className="muted">Confirm seeds saves the team order, ranking source and seeded-team count together.</p>
                     </>}
                     <div className="tm-table-wrap"><table>
-                        <thead><tr><th scope="col">Seed</th><th scope="col">Team</th><th scope="col">Ranking points</th><th scope="col">Move team</th></tr></thead>
-                        <tbody>{entries.map((entry, index) => <tr key={entry.id}>
+                        <thead><tr>{seedsTable.headers}</tr></thead>
+                        <tbody>{seedsTable.order(entries.map((entry, index) => ({ entry, index }))).map(({ entry, index }) => <tr key={entry.id}>
                             <td><SearchableDropdown className="tm-input" aria-label={'Seed for ' + entry.team_name} value={index}
                                 disabled={seedControlsDisabled} onChange={event => changeSeed(index, Number(event.target.value))}>
                                 {entries.map((_, index) => <option key={index} value={index}>{index + 1}</option>)}
@@ -381,7 +395,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {canSwapSaved && <EditSavedOpeningPositions matches={previewMatches} busy={busy} hasCourtPlan={Boolean(data.schedule)}
                     loadReview={() => client.reviewOpeningPairing(data, draw)}
                     onSave={(review, first, second) => act(() => client.swapOpeningPairing(data, draw, review, first, second), 'Opening positions saved in the private draw.')} />}
-                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr><th>Round</th><th>Team 1</th><th>Team 2</th></tr></thead><tbody>{previewMatches.filter(m => m.stage !== 'knockout').map(m => <tr key={m.id}><td>{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
+                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><table><thead><tr>{drawTable.headers}</tr></thead><tbody>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{m.round_label}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</tbody></table></div></>}
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
                 {draw?.status === 'draft' && !preview && (!ready || needsFreshDraft) && <p className="muted">Save a fresh preview after confirming the current setup to publish this draw.</p>}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
@@ -500,6 +514,9 @@ function OpeningChoice({ label, value, onChange, disabled, placeholder, options 
 }
 
 function EditSavedOpeningPositions({ matches, busy, hasCourtPlan, loadReview, onSave }) {
+    const table = useTableSort([
+      ['Position', 'position'], ['Before', row => teamName(row)], ['After', row => teamName(afterSwap(row))],
+    ]);
     const [state, setState] = useState(null);
     const [from, setFrom] = useState('');
     const [to, setTo] = useState('');
@@ -519,6 +536,7 @@ function EditSavedOpeningPositions({ matches, busy, hasCourtPlan, loadReview, on
     if (!state) return <div><button type="button" className="tm-button" disabled={busy} onClick={open}>Edit saved positions</button></div>;
 
     const teamName = slot => slot.entry?.team_name || 'Bye';
+    const afterSwap = slot => slot === swap[0] ? swap[1] : swap[0];
     const options = slots.map(slot => ({ id: String(slot.position), label: `${slot.position} · ${teamName(slot)}` }));
     const validate = () => {
         const first = slots.find(slot => String(slot.position) === from);
@@ -543,8 +561,8 @@ function EditSavedOpeningPositions({ matches, busy, hasCourtPlan, loadReview, on
         {state.error && <><p className="tm-notice" role="alert">{state.error}</p><div><button type="button" className="tm-button" disabled={busy} onClick={open}>Retry review</button></div></>}
         {state.review && <>
             {swap ? <>
-                <div className="tm-table-wrap"><table><caption className="tm-sr-only">Opening positions before and after the swap</caption><thead><tr><th>Position</th><th>Before</th><th>After</th></tr></thead>
-                    <tbody>{swap.map((slot, index) => <tr key={slot.position}><th scope="row">{slot.position}</th><td>{teamName(slot)}</td><td>{teamName(swap[1 - index])}</td></tr>)}</tbody></table></div>
+                <div className="tm-table-wrap"><table><caption className="tm-sr-only">Opening positions before and after the swap</caption><thead><tr>{table.headers}</tr></thead>
+                    <tbody>{table.order(swap).map(slot => <tr key={slot.position}><th scope="row">{slot.position}</th><td>{teamName(slot)}</td><td>{teamName(afterSwap(slot))}</td></tr>)}</tbody></table></div>
                 <p className="muted">Seed numbers stay with their teams. Swapping positions can change which seeds meet. Byes update with the swap.</p>
                 {hasCourtPlan && <p className="tm-notice">Review the court bookings after saving this swap.</p>}
                 <div className="tm-actions"><button type="button" className="tm-button quiet" disabled={busy} onClick={() => setSwap(null)}>Change positions</button>
@@ -625,8 +643,11 @@ function RegistrationDialog({ registration, busy, saving, error, onClose, onSave
     </form></dialog>;
 }
 function RotationPreview({ state }) {
+    const table = useTableSort([
+      ['Round', 'round'], ['Pair 1', row => row.one.map(id => names.get(id))], ['Pair 2', row => row.two.map(id => names.get(id))],
+    ]);
     const names = new Map(state.players.map(p => [p.id, p.name]));
-    return <div className="tm-table-wrap"><table><thead><tr><th>Round</th><th>Pair 1</th><th>Pair 2</th></tr></thead><tbody>{state.fixtures.map(f => <tr key={f.id}><td>{f.round}</td><td>{f.one.map(id => names.get(id)).join(' / ')}</td><td>{f.two.map(id => names.get(id)).join(' / ')}</td></tr>)}</tbody></table></div>;
+    return <div className="tm-table-wrap"><table><thead><tr>{table.headers}</tr></thead><tbody>{table.order(state.fixtures).map(f => <tr key={f.id}><td>{f.round}</td><td>{f.one.map(id => names.get(id)).join(' / ')}</td><td>{f.two.map(id => names.get(id)).join(' / ')}</td></tr>)}</tbody></table></div>;
 }
 
 function DivisionColourPicker({ name, color, busy, onSave }) {

@@ -1,20 +1,24 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useState } from 'react';
 
 const pageSize = 25;
 
 export default function SapaEditionStandings({ rows: standings, busy, unknownMovement = false }) {
+  const table = useTableSort([
+    ['Rank', 'rank'], ['Player', 'name'], ['Points', 'points'], ['Movement', 'change'],
+  ], { onChange: () => setPage(0) });
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const search = query.trim().toLowerCase();
   const rows = search ? standings.filter(row => `${row.name} ${row.playerId}`.toLowerCase().includes(search)) : standings;
   const start = page * pageSize;
-  const visible = rows.slice(start, start + pageSize);
+  const visible = table.order(rows).slice(start, start + pageSize);
   return <>
     <label className="ap-sapa-search">Find a player<input type="search" value={query} disabled={busy}
       onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
     <div className="of-table ap-sapa-table"><table>
       <caption className="ap-visually-hidden">Players in the reviewed edition</caption>
-      <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Points</th><th scope="col">Movement</th></tr></thead>
+      <thead><tr>{table.headers}</tr></thead>
       <tbody>{visible.map(row => <tr key={row.playerId}>
         <td>{row.rank}</td><th scope="row">{row.name}<small>{row.playerId}</small></th><td>{row.points}</td>
         <td>{row.change == null ? unknownMovement ? 'Unknown' : 'New' : row.change === 0 ? 'Unchanged' : `${Math.abs(row.change)} ${row.change > 0 ? 'up' : 'down'}`}</td>

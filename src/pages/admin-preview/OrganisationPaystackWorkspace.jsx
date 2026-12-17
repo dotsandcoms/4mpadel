@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
@@ -29,6 +30,9 @@ async function callPaystack(client, expectedUserId, scopeId, action, input, sign
 }
 
 function OrganisationRouting({ organisation, settings, request, busy, onBusy }) {
+  const table = useTableSort([
+    ['Tournament', 'name'], ['Status', row => statusLabels[row.status]], ['Checkout'],
+  ]);
   const [snapshot, setSnapshot] = useState(null);
   const [revision, setRevision] = useState(0);
   const [code, setCode] = useState('');
@@ -146,8 +150,8 @@ function OrganisationRouting({ organisation, settings, request, busy, onBusy }) 
       {!settings.canEnable && <p>Live routing requires Paystack confirmation that refunds are funded by the organisation.</p>}
       {snapshot.events.length === 0 ? <p>No upcoming tournaments available for routing.</p> :
         <div className="fo-table-scroll" role="region" aria-label="Tournament routing" tabIndex={0}>
-          <table className="fo-detail-table"><thead><tr><th scope="col">Tournament</th><th scope="col">Status</th><th scope="col">Checkout</th></tr></thead>
-            <tbody>{snapshot.events.map(event => {
+          <table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead>
+            <tbody>{table.order(snapshot.events).map(event => {
               const enabled = event.status === 'enabled';
               const action = enabled ? 'Pause checkout' : event.status === 'paused' ? 'Resume routing' : 'Enable routing';
               return <tr key={event.id}>

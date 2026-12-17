@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, FileSpreadsheet, Search } from 'lucide-react';
 import { checkEventSubaccountPayouts, loadEventIncomeStatement, prepareEventIncomeWorkbook } from './eventIncomeStatementData.js';
@@ -70,6 +71,10 @@ export default function EventIncomeStatement({
     client, session, scopeId, eventId, onRequestPayout, onRegistration, canManagePayments = false, includeClubFees = false,
     read = loadEventIncomeStatement, prepare = prepareEventIncomeWorkbook, download = downloadWorkbook,
 }) {
+    const table = useTableSort([
+      ['Date', row => Date.parse(row.date)], ['Player / division', row => [row.player, row.division]],
+      ['Description', ledgerDescription], ['Method', 'method'], ['Status', 'status'], ['Amount', 'amount'],
+    ], { onChange: () => setPage(1) });
     const userId = session?.user?.id;
     const [revision, setRevision] = useState(0), [response, setResponse] = useState(null);
     const [query, setQuery] = useState(''), [page, setPage] = useState(1);
@@ -223,11 +228,8 @@ export default function EventIncomeStatement({
             </header>
             <div role="region" aria-label="Income statement payment ledger">
                 {rows.length ? <table aria-label="Payment ledger">
-                    <thead><tr>
-                        <th scope="col">Date</th><th scope="col">Player / division</th><th scope="col">Description</th>
-                        <th scope="col">Method</th><th scope="col">Status</th><th scope="col">Amount</th>
-                    </tr></thead>
-                    <tbody>{rows.slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => {
+                    <thead><tr>{table.headers}</tr></thead>
+                    <tbody>{table.order(rows).slice((currentPage - 1) * pageSize, currentPage * pageSize).map(row => {
                         const registration = selectable && data.registrations.find(record => record.id === row.registrationId);
                         const receipt = reviewableReceipts.get(row.paymentId);
                         const payout = canRecordInterim && row.payoutId ? settlement.payoutRows.find(record => record.id === row.payoutId) : null;

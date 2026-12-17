@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { AnimatePresence, motion as Motion } from 'framer-motion';
@@ -68,7 +69,16 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
     : view?.client === client && view.revision === revision ? view : null;
   const { rows = [], divisions = [], ledger, canOperate = false } = current?.record || {};
   const programEvent = current?.record?.event;
-  const { visible, counts } = ledger ? registrationWorkspaceView(rows, filters, divisions, ledger) : { visible: [] };
+  const table = useTableSort([
+    ['Player / team', row => [registrationName(row), row.partner_name]],
+    ['Division', row => registrationDivisionLabel(row, divisions)],
+    ['Submitted', row => Date.parse(row.created_at)],
+    ['Payment', row => PAYMENT[registrationPaymentState(row, ledger.payments.get(String(row.id)), ledger.refunds.get(String(row.id)))][0]],
+    ['Licence', row => (LICENCE[row._licenseCategory] || LICENCE.unknown)[0]],
+    ['Status', row => row.status || 'submitted'], [''],
+  ], { grid: true, onChange: () => setPage(1) });
+  const { visible: matches, counts } = ledger ? registrationWorkspaceView(rows, filters, divisions, ledger) : { visible: [] };
+  const visible = table.order(matches);
   const pageCount = Math.max(1, Math.ceil(visible.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const pageRows = visible.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -85,7 +95,7 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
   const imported = programEvent?.is_manual === false;
   const showFilters = Boolean(programEvent) && !imported;
   const filtered = filters.query || filters.licence || filters.payment || filters.division || filters.quick !== 'All states';
-  const reset = () => { setFilters(EMPTY_FILTERS); setPage(1); };
+  const reset = () => { table.reset(); setFilters(EMPTY_FILTERS); setPage(1); };
   return <>
     <div className="ap-page-heading">
       <div><p className="ap-eyebrow">Operate / {imported ? 'RankedIn' : 'Events'}</p><h1>Registrations</h1></div>
@@ -123,7 +133,8 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
             </SearchableDropdown>
           </label>
           <label><span>Sort by</span>
-            <SearchableDropdown value={filters.sort} onChange={change => changeFilter('sort', change.target.value)} aria-label="Sort registrations">
+            <SearchableDropdown value={table.label ? 'column' : filters.sort} onChange={change => { table.reset(); changeFilter('sort', change.target.value); }} aria-label="Sort registrations">
+              {table.label && <option value="column" disabled>{table.description}</option>}
               <option value="division">Division</option><option value="name">Player name</option><option value="recent">Most recent</option>
             </SearchableDropdown>
           </label>
@@ -159,7 +170,7 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
         <section className="ap-section ap-registration-table">
           <div className="ap-registration-row ap-registration-head">
             <span><input type="checkbox" aria-label="Select all registrations on this page" checked={!!pageRows.length && pageRows.every(row => selectedIds.has(String(row.id)))} onChange={change => updateSelected(pageRows.map(row => String(row.id)), change.target.checked)} /></span>
-            <span>Player / team</span><span>Division</span><span>Submitted</span><span>Payment</span><span>Licence</span><span>Status</span><span />
+            {table.headers}
           </div>
           {pageRows.map(row => {
             const name = registrationName(row);

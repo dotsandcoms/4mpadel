@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useId, useState } from 'react';
 import { X } from 'lucide-react';
 import { reviewClubLifecycle, saveClubLifecycle } from './clubLifecycle.js';
@@ -7,9 +8,13 @@ const counters = [['players', 'Players'], ['events', 'Events'], ['members', 'Mem
   ['claims', 'Claim requests'], ['invitations', 'Invitations'], ['favourites', 'App favourites'], ['places', 'Places matches']];
 
 function Impact({ source, target }) {
+  const table = useTableSort([
+    ['Linked records', row => row[1]], [source.name, ([key]) => source[key]],
+    ...(target ? [[target.name, ([key]) => target[key]]] : []),
+  ]);
   return <table className="fo-detail-table">
-    <thead><tr><th scope="col">Linked records</th><th scope="col">{source.name}</th>{target && <th scope="col">{target.name}</th>}</tr></thead>
-    <tbody>{counters.map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{source[key]}</td>{target && <td>{target[key]}</td>}</tr>)}</tbody>
+    <thead><tr>{table.headers}</tr></thead>
+    <tbody>{table.order(counters).map(([key, label]) => <tr key={key}><th scope="row">{label}</th><td>{source[key]}</td>{target && <td>{target[key]}</td>}</tr>)}</tbody>
   </table>;
 }
 

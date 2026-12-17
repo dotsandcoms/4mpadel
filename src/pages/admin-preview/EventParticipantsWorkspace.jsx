@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Download, ExternalLink, LifeBuoy, MessageSquare, RefreshCw, Search } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -38,6 +39,11 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
   const [action, setAction] = useState(null);
   const [busy, setBusy] = useState(false);
   const [writeAccess, setWriteAccess] = useState(false);
+  const table = useTableSort([
+    ['Participant', participantName], ['Profile', row => linkedParticipant(row) ? row.players?.name || 'Linked' : 'Unlinked'],
+    ['Division', 'class_name'], ['Recorded payment', 'is_paid'], ['Licence', row => participantLicence(row, event.id)],
+    ['WhatsApp group', 'whatsapp_added'], ...(writeAccess ? [['Actions']] : []),
+  ]);
   const [completion, setCompletion] = useState({ loading: true });
   const [finance, setFinance] = useState({ loading: true });
   const [view, setView] = useState(initialView === 'dashboard' ? 'dashboard' : 'table');
@@ -162,9 +168,8 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
           </div>
           <section className="ap-section pp-table-wrap">
             <table className="pp-table">
-              <thead><tr><th scope="col">Participant</th><th scope="col">Profile</th><th scope="col">Division</th><th scope="col">Recorded payment</th>
-                <th scope="col">Licence</th><th scope="col">WhatsApp group</th>{writeAccess && <th scope="col">Actions</th>}</tr></thead>
-              <tbody>{rows.map(row => <tr key={row.id}>
+              <thead><tr>{table.headers}</tr></thead>
+              <tbody>{table.order(rows).map(row => <tr key={row.id}>
                 <td><b>{participantName(row)}</b><small>{row.email || row.players?.email || 'Email not recorded'}</small></td>
                 <td>{linkedParticipant(row) ? row.players?.name || 'Linked' : 'Unlinked'}</td>
                 <td>{row.class_name || 'Division not recorded'}</td>

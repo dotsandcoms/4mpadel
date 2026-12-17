@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import { helpRequestApi } from './reviewHelpRequests.js';
@@ -17,6 +18,11 @@ const statusTone = { resolved: 'positive', waiting_on_player: 'warning', open: '
 const HelpStatus = ({ value }) => <span className={`ap-status ap-status--${statusTone[value] || 'neutral'}`}>{helpStatusText[value] || '—'}</span>;
 
 function HelpQueue({ controller }) {
+  const table = useTableSort([
+    ['Ticket', 'reference'], ['From', row => [row.requester.name || 'Player', row.requester.email]],
+    ['Event / topic', row => [row.eventName, helpTopicText[row.topic]]], ['Status', 'status'],
+    ['Team', 'recipient'], ['Updated', row => Date.parse(row.updatedAt)],
+  ], { pageOnly: true });
   const { rows, loading, query, changeQuery, status, changeStatus, team, changeTeam, open, cursors, setCursors, next } = controller;
   const empty = loading ? 'Loading requests…' : query || status || team ? 'No requests match these filters.' : 'No help requests yet.';
   return <>
@@ -39,9 +45,9 @@ function HelpQueue({ controller }) {
     <div className="ap-comms-table-scroll">
       <table className="ap-comms-table" aria-busy={loading}>
         <caption className="ap-visually-hidden">Help requests</caption>
-        <thead><tr>{['Ticket', 'From', 'Event / topic', 'Status', 'Team', 'Updated'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <thead><tr>{table.headers}</tr></thead>
         <tbody>
-          {rows.map(row => <tr key={row.id} className={row.unread ? 'ap-comms-recent' : undefined}>
+          {table.order(rows).map(row => <tr key={row.id} className={row.unread ? 'ap-comms-recent' : undefined}>
             <td>
               <button type="button" className="ap-comms-row-button" onClick={() => void open(row.id)} aria-label={`Open ${row.reference} from ${row.requester.name || row.requester.email || 'player'}`}>{row.reference}{row.unread ? ` (${row.unread})` : ''}</button>
               {row.preview && <small>{row.preview}</small>}

@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import { clubReviewSplit } from './adminReviewData.js';
 import SearchableDropdown from "../../components/SearchableDropdown";
@@ -25,6 +26,10 @@ function ClubLogo({ club }) {
 const flagLabel = (value, yes, no) => value === true ? yes : value === false ? no : 'Not recorded';
 
 export default function ClubsWorkspace({ queue, onReviewed, session, permissions, scopeId, client = supabase, refreshRevision = 0 }) {
+  const table = useTableSort([
+    ['Club', 'name'], ['Location', row => [row.city, row.province, row.country]],
+    ['Club status', row => clubStatusLabel(row.status)], ['Verification', 'verified'], ['SAPA registration', 'sapa_registered'],
+  ], { onChange: () => setPage(1) });
   const allowed = canReadClubDirectory(session, permissions, scopeId);
   const platform = permissions?.role === 'super_admin' && scopeId === 'all';
   const [state, setState] = useState({ loading: true });
@@ -101,7 +106,7 @@ export default function ClubsWorkspace({ queue, onReviewed, session, permissions
   const currentFilters = showClaimStatus ? filters : { ...filters, claim: '' };
   const reviewing = platform && view === 'applications';
   const directoryRows = reviewing ? all.filter(row => ['pending', 'in_review'].includes(row.status)) : all;
-  const rows = filterClubDirectory(directoryRows, currentFilters, claimStatuses);
+  const rows = table.order(filterClubDirectory(directoryRows, currentFilters, claimStatuses));
   const summary = clubDirectorySummary(all);
   const pages = Math.max(1, Math.ceil(rows.length / 10)), current = Math.min(page, pages);
   const update = (key, value) => { setFilters(previous => ({ ...previous, [key]: value })); setPage(1); };
@@ -152,13 +157,13 @@ export default function ClubsWorkspace({ queue, onReviewed, session, permissions
             disabled={!claimStatuses} value={filters.claim} onChange={e => update('claim', e.target.value)}>
             <option value="">All claims</option>{Object.entries(clubClaimLabels).map(([value,label]) => <option value={value} key={value}>{label}</option>)}
           </SearchableDropdown></label>}
-          <button className="ap-secondary" onClick={() => { setFilters(emptyFilters); setPage(1); }}>Reset filters</button>
+          <button className="ap-secondary" onClick={() => { table.reset(); setFilters(emptyFilters); setPage(1); }}>Reset filters</button>
         </div>
         {claimError && <p className="fo-note" role="status">{claimError} <button className="ap-text-button" onClick={() => refreshClaims(value => value + 1)}>Retry claim status</button></p>}
         {showClaimStatus && !claimStatuses && !claimError && all.length > 0 && <p className="fo-note" role="status">Checking claim status…</p>}
-        <p className="fo-note" role="status">{rows.length} matching clubs · Sorted by name</p>
+        <p className="fo-note" role="status">{rows.length} matching clubs · Sorted by {table.description || 'name'}</p>
         {rows.length > 0 && <p className="fo-note clubs-scroll-hint">Swipe or scroll the table sideways to see location and status details →</p>}
-        {rows.length ? <div className="fo-table-scroll" role="region" aria-label="Club directory" tabIndex={0}><table className="fo-detail-table clubs-table"><colgroup>{[32, 23, 18, 13, 14].map(width => <col key={width} style={{ width: `${width}%` }}/>)}</colgroup><thead><tr><th scope="col">Club</th><th scope="col">Location</th><th scope="col">Club status</th><th scope="col">Verification</th><th scope="col">SAPA registration</th></tr></thead><tbody>{rows.slice((current - 1) * 10, current * 10).map(club => <tr key={club.id} className="clubs-open-row" onClick={event => { if (!event.target.closest('button,a,input,select')) setSelected({ club, context }); }}>
+        {rows.length ? <div className="fo-table-scroll" role="region" aria-label="Club directory" tabIndex={0}><table className="fo-detail-table clubs-table"><colgroup>{[32, 23, 18, 13, 14].map(width => <col key={width} style={{ width: `${width}%` }}/>)}</colgroup><thead><tr>{table.headers}</tr></thead><tbody>{rows.slice((current - 1) * 10, current * 10).map(club => <tr key={club.id} className="clubs-open-row" onClick={event => { if (!event.target.closest('button,a,input,select')) setSelected({ club, context }); }}>
           <td><div className="fo-player"><ClubLogo key={`${club.id}-${club.logo_url}`} club={club}/><div className="fo-player-copy"><button className="fo-type-link" aria-label={`View club details for ${club.name || 'Unnamed club'}`} onClick={() => setSelected({ club, context })}>{club.name || 'Unnamed club'} →</button>{club.short_name && club.short_name !== club.name && <small>{club.short_name}</small>}<small>{club.club_type || 'Club type not recorded'}</small></div></div></td>
           <td>{[club.city, club.province].filter(Boolean).join(', ') || 'Location not recorded'}<small>{club.country || 'Country not recorded'}</small>
             {canEditClubProfile(permissions, scopeId, club.id) && <button type="button" className="ap-text-button"

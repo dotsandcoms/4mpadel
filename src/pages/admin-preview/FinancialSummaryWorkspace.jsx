@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -21,6 +22,10 @@ function Summary({ client, expectedUserId, scopeKey, eventHref }) {
   const [view, setView] = useState('events');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
+  const table = useTableSort([
+    ...(view === 'events' ? eventColumns : playerColumns).map((label, index) =>
+      [label, row => (view === 'events' ? eventReportRow(row) : playerReportRow(row))[index]]),
+  ], { onChange: () => setPage(1) });
   const [exportState, setExportState] = useState(null);
   const exporting = exportState?.client === client && exportState.revision === revision ? exportState.format : '';
   const [feedback, setFeedback] = useState(null);
@@ -39,7 +44,7 @@ function Summary({ client, expectedUserId, scopeKey, eventHref }) {
   }, [client, expectedUserId, scopeKey, revision]);
 
   if (scopeKey === 'null') return <section className="ap-section ap-live-loading"><h2>Finance report access is required</h2></section>;
-  const filtered = data ? filteredFinancialSummary(data, view, query) : [];
+  const filtered = data ? table.order(filteredFinancialSummary(data, view, query)) : [];
   const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const currentPage = Math.min(page, pageCount);
   const rows = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
@@ -104,7 +109,7 @@ function Summary({ client, expectedUserId, scopeKey, eventHref }) {
       {feedback?.error && <p role="alert">{feedback.error}</p>}
       <p className="fo-note">CSV follows this search across all pages. The consolidated workbook covers every event and player in {data.scope.label}.</p>
       <div className="fo-table-scroll" role="region" aria-label={eventView ? 'Event entries' : 'Player receipts'} tabIndex={0}>
-        <table className="fo-detail-table"><thead><tr>{(eventView ? eventColumns : playerColumns).map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+        <table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.id}>{(eventView ? eventReportRow(row) : playerReportRow(row)).map((value, index) =>
             <td key={index}>{eventView && index === 2 ? <Link className="fo-type-link" to={eventHref(row.eventId)}>{value}</Link>
               : typeof value === 'number' ? formatter.format(value) : value || '—'}</td>)}</tr>)}</tbody>

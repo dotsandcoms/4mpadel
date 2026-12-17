@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { Fragment, useEffect, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, History, RefreshCw } from 'lucide-react';
 import { Dialog } from './PlayersWorkspace.jsx';
@@ -43,21 +44,24 @@ function ActivityDetails({ client, userId, scopeId, id }) {
 }
 
 export default function OrganisationActivityLog({ client, session, scopeId, onClose }) {
+  const { headers, serverOrder } = useTableSort([
+    ['Activity', 'action'], ['Changed by', 'actor_email'], ['Date and time', 'created_at'], ['Details'],
+  ], { server: true, onChange: () => changePage(1) });
   const userId = session?.user?.id;
   const [category, setCategory] = useState('');
   const [page, setPage] = useState(1);
   const [revision, reload] = useState(0);
   const [result, setResult] = useState(null);
   const [expanded, setExpanded] = useState(null);
-  const requestKey = `${category}:${page}:${revision}`;
+  const requestKey = JSON.stringify([category, page, revision, serverOrder]);
 
   useEffect(() => {
     const controller = new AbortController();
-    loadOrganisationActivity(client, { userId, scopeId, signal: controller.signal }, category, page)
+    loadOrganisationActivity(client, { userId, scopeId, signal: controller.signal }, category, page, serverOrder)
       .then(log => { if (!controller.signal.aborted) setResult({ ...log, requestKey }); })
       .catch(error => { if (!controller.signal.aborted) setResult({ error: error.message, requestKey }); });
     return () => controller.abort();
-  }, [client, userId, scopeId, category, page, requestKey]);
+  }, [client, userId, scopeId, category, page, requestKey, serverOrder]);
 
   const current = result?.requestKey === requestKey ? result : null;
   const changePage = next => { setExpanded(null); setPage(next); };
@@ -74,7 +78,7 @@ export default function OrganisationActivityLog({ client, session, scopeId, onCl
       </button>
     </div>
     <div className="of-audit-body" key={requestKey}>
-      {!current ? <RecordLoading label="Loading organisation activity…" detail="The most recent changes appear first." />
+      {!current ? <RecordLoading label="Loading organisation activity…" detail={serverOrder ? undefined : "The most recent changes appear first."} />
         : current.error ? <div className="of-audit-message" role="alert">
           <strong>Couldn’t load activity</strong><p>{current.error}</p>
           <button type="button" className="ap-secondary" onClick={refresh}>Try again</button>
@@ -84,7 +88,7 @@ export default function OrganisationActivityLog({ client, session, scopeId, onCl
           {category && <p>Choose another record type to see more activity.</p>}
         </div> :
         <table aria-label="Organisation activity">
-          <thead><tr><th scope="col">Activity</th><th scope="col">Changed by</th><th scope="col">Date and time</th><th scope="col">Details</th></tr></thead>
+          <thead><tr>{headers}</tr></thead>
           <tbody>{current.rows.map(row => {
             const open = expanded === row.id;
             const subject = [row.event_name, row.division_name].filter(Boolean).join(' · ') || row.name || row.entity_id || row.organisation_id;

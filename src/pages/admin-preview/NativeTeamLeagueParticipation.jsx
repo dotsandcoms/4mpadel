@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download } from 'lucide-react';
 import RecordLoading from './RecordLoading.jsx';
@@ -10,6 +11,11 @@ function ParticipationPair({ team, players }) {
 }
 
 export default function NativeTeamLeagueParticipation({ context, season, onBack }) {
+  const table = useTableSort([
+    ...(season.pools?.length ? [['Pool', 'poolName']] : []), ['Round', 'round'], ['Game', 'gameNumber'],
+    ['Home team and players', row => [row.homeTeamName, row.homePlayers.map(player => player.name)]], ['Away team and players', row => [row.awayTeamName, row.awayPlayers.map(player => player.name)]],
+    ['Sets (home–away)', 'sets'], ['Winner', row => row.winner === 'home' ? row.homeTeamName : row.awayTeamName],
+  ], { pageOnly: true });
   const [offset, setOffset] = useState(0);
   const [retry, setRetry] = useState(0);
   const [view, setView] = useState(null);
@@ -83,9 +89,8 @@ export default function NativeTeamLeagueParticipation({ context, season, onBack 
     {page?.rows.length > 0 && <>
       <p role="status">Games {page.offset + 1}–{page.offset + page.rows.length} of {page.totalGames} · {page.fixtureCount} {page.fixtureCount === 1 ? 'fixture' : 'fixtures'}</p>
       <div className="ap-league-table"><table aria-label="Recorded doubles games">
-        <thead><tr>{pooled && <th scope="col">Pool</th>}<th scope="col">Round</th><th scope="col">Game</th>
-          <th scope="col">Home team and players</th><th scope="col">Away team and players</th><th scope="col">Sets (home–away)</th><th scope="col">Winner</th></tr></thead>
-        <tbody>{page.rows.map(row => <tr key={`${row.fixtureId}:${row.gameNumber}`}>
+        <thead><tr>{table.headers}</tr></thead>
+        <tbody>{table.order(page.rows).map(row => <tr key={`${row.fixtureId}:${row.gameNumber}`}>
           {pooled && <td>{row.poolName}</td>}<td>{row.round}</td><td>{row.gameNumber}</td>
           <td><ParticipationPair team={row.homeTeamName} players={row.homePlayers} /></td>
           <td><ParticipationPair team={row.awayTeamName} players={row.awayPlayers} /></td>

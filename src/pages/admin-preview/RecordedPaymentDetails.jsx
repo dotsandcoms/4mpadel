@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
 import {X} from 'lucide-react';
 import {loadRecordedRefunds,recordedRefundReason} from './paymentsData.js';
@@ -7,6 +8,11 @@ import PaymentMetadataReview from './PaymentMetadataReview.jsx';
 
 const money=value=>value!=null && String(value).trim()!=='' && Number.isFinite(Number(value)) ? new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(Number(value)):'Not recorded';
 export default function RecordedPaymentDetails({payment,client,session,permissions,scopeId,onClose}) {
+  const table = useTableSort([
+    ['Refund / references', 'id'], ['Reason', row => recordedRefundReason(row.reason)],
+    ['Created', row => Date.parse(row.created_at)], ['Processed', row => Date.parse(row.processed_at)],
+    ['Status', row => financeStatusKey(row.status)], ['Recorded amount', 'amount'],
+  ], { onChange: () => setPage(1) });
   const drawer=useRef(null),heading=useRef(null),titleId=useId();
   const [state,setState]=useState({loading:true}),[retry,setRetry]=useState(0),[page,setPage]=useState(1);
   useEffect(()=>{
@@ -47,7 +53,7 @@ export default function RecordedPaymentDetails({payment,client,session,permissio
       <PaymentMetadataReview paymentId={payment.id} client={client} session={session} permissions={permissions} scopeId={scopeId}/>
       <h3>Recorded refund history</h3><p className="fo-note">All recorded statuses for this payment, across all dates. Pending or failed refunds are not confirmed money returned. This is not a gateway reconciliation or refundable-balance calculation.</p>
       {state.loading ? <p role="status">Loading refund history…</p>:state.error ? <div role="alert"><p>Refund history unavailable: {state.error}</p><button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}>Try again</button></div>:!rows.length ? <p>No refund records returned for this payment.</p>:<>
-        <div className="fo-table-scroll" role="region" aria-label="Payment refund history" tabIndex={0}><table className="fo-detail-table"><thead><tr><th>Refund / references</th><th>Reason</th><th>Created</th><th>Processed</th><th>Status</th><th>Recorded amount</th></tr></thead><tbody>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.id}><td style={{overflowWrap:'anywhere'}}><strong>{row.id}</strong><small style={{display:'block'}}>Paystack refund: {row.paystack_refund_id || 'Not recorded'}</small><small style={{display:'block'}}>Original transaction: {row.paystack_reference || 'Not recorded'}</small></td><td>{recordedRefundReason(row.reason)}</td><td>{financeDate(row.created_at) || 'Not recorded'}</td><td>{financeDate(row.processed_at) || 'Not recorded'}</td><td><span className={`ap-status ap-status--${financeStatusTone(row.status)}`}>{financeStatusKey(row.status)}</span></td><td>{money(row.amount)}</td></tr>)}</tbody></table></div>
+        <div className="fo-table-scroll" role="region" aria-label="Payment refund history" tabIndex={0}><table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.order(rows).slice((current-1)*10,current*10).map(row=><tr key={row.id}><td style={{overflowWrap:'anywhere'}}><strong>{row.id}</strong><small style={{display:'block'}}>Paystack refund: {row.paystack_refund_id || 'Not recorded'}</small><small style={{display:'block'}}>Original transaction: {row.paystack_reference || 'Not recorded'}</small></td><td>{recordedRefundReason(row.reason)}</td><td>{financeDate(row.created_at) || 'Not recorded'}</td><td>{financeDate(row.processed_at) || 'Not recorded'}</td><td><span className={`ap-status ap-status--${financeStatusTone(row.status)}`}>{financeStatusKey(row.status)}</span></td><td>{money(row.amount)}</td></tr>)}</tbody></table></div>
         <nav className="fo-pagination" aria-label="Refund history pages"><span>{rows.length} refund records · Page {current} of {pages}</span><button className="ap-secondary" disabled={current===1} onClick={()=>setPage(current-1)}>Previous</button><button className="ap-secondary" disabled={current===pages} onClick={()=>setPage(current+1)}>Next</button></nav>
       </>}
     </div>

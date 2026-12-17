@@ -1,3 +1,4 @@
+import { useTableSort } from '../useTableSort.jsx';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -387,11 +388,16 @@ function RankingSetupNotice({ event, rows, onEdit, disabled }) {
 }
 
 function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
+    const progress = ['Players', 'Format', 'Seeds', 'Draw', 'Results'];
+    const table = useTableSort([
+      ['Division', row => row.division.name], ['Entries', row => canPrepare ? entryCount(row) : null],
+      ...progress.map((label, index) => [label, ['players', 'format', 'seeds', 'published', 'finalised'][index]]), ['Open division'],
+    ]);
     const colours = divisionColorMap(data.divisions, data.settings.divisionColors);
     const published = workflow.rows.filter(r => r.published).length;
-    const progress = ['Players', 'Format', 'Seeds', 'Draw', 'Results'];
     const available = new Set(tabs.map(([id]) => id));
     const registrationRows = data.registrations || [];
+    const entryCount = row => registrationRows.filter(r => r.division_id === row.division.id && r.status !== 'withdrawn').length;
     const divisionWorkspace = ['players', 'divisions', 'draws'].find(id => available.has(id));
     const canPrepare = Boolean(divisionWorkspace);
     const nextForDivision = row => {
@@ -428,7 +434,7 @@ function Overview({ data, workflow, go, canAwardPoints, host, tabs }) {
             <button className="tm-button primary" onClick={() => go(next.workspace, next.divisionId ?? null)}>{next.action} <ArrowRight size={15} /></button>
         </section>}
         <div className="tm-stats">{[['Divisions', workflow.rows.length], ['Registered entries', canPrepare || data.capabilities.includes('finance') ? registrationRows.length : '—'], ['Draws published', published + ' / ' + workflow.rows.length], ['Matches resolved', workflow.rows.reduce((n, r) => n + r.resolved, 0)]].map(([label, value]) => <div key={label} className="tm-stat"><span>{label}</span><strong>{value}</strong></div>)}</div>
-        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr><th>Division</th><th>Entries</th>{progress.map(p => <th key={p}>{p}</th>)}<th><span className="tm-sr-only">Open division</span></th></tr></thead><tbody>{workflow.rows.map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? registrationRows.filter(r => r.division_id === row.division.id && r.status !== 'withdrawn').length : '—'}</td>{[row.players, row.format, row.seeds, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(divisionWorkspace, row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
+        <section className="tm-panel"><div className="tm-panel-head"><h2>Division progress</h2><small>All divisions · one shared schedule</small></div><div className="tm-table-wrap"><table className="tm-progress-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.order(workflow.rows).map(row => <tr key={row.division.id}><td><span className="tm-dot" style={{ background: colours.get(row.division.id)?.color }} />{row.division.name}</td><td>{canPrepare ? entryCount(row) : '—'}</td>{[row.players, row.format, row.seeds, row.published, row.finalised].map((done, i) => <td key={i}><span className={'tm-progress-mark ' + (done ? 'done' : '')} title={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')} aria-label={progress[i] + ': ' + (done ? 'Complete' : 'Not complete')}>{done ? <Check size={12} strokeWidth={3} /> : <Circle size={15} />}</span></td>)}<td>{canPrepare && <button className="tm-button tm-icon-button quiet" aria-label={'Open ' + row.division.name} onClick={() => go(divisionWorkspace, row.division.id)}><ChevronRight size={16} /></button>}</td></tr>)}</tbody></table></div></section>
 
         {!host && <Activity data={data} compact />}
     </div>;
@@ -512,5 +518,9 @@ function Access({ data, client, act, busy }) {
     </section><section className="tm-panel"><h2>Assigned staff</h2>{data.access.map(person => <div key={person.user_id} className="tm-list-item"><div><strong>{person.email}</strong><p className="muted">{person.capabilities.map(c => CAPABILITIES[c]).join(', ') || 'No tournament access'}</p>{person.inheritedAccess && <p className="tm-notice">This account also has broader inherited access.</p>}</div><button className="tm-button quiet" onClick={() => { setEmail(person.email); setCaps(person.capabilities); }}>Edit</button></div>)}{!data.access.length && <p className="muted" style={{ marginTop: 12 }}>No additional staff assigned. Super admins retain access.</p>}</section></div>;
 }
 function Finances({ data }) {
-    return <section className="tm-panel tm-stack"><h2>Entry payments</h2><p className="muted">Registration payment status is shared with Event Manager. Settlement and refund processing continue through the existing finance workflow.</p><div className="tm-table-wrap"><table><thead><tr><th>Registration</th><th>Division</th><th>Status</th></tr></thead><tbody>{data.registrations.map(r => <tr key={r.id}><td>{r.full_name}</td><td>{data.divisions.find(d => d.id === r.division_id)?.name}</td><td><span className={'tm-status ' + (r.payment_status === 'paid' ? 'done' : 'warn')}>{r.payment_status || 'Unknown'}</span></td></tr>)}</tbody></table></div></section>;
+    const table = useTableSort([
+      ['Registration', 'full_name'], ['Division', row => data.divisions.find(division => division.id === row.division_id)?.name],
+      ['Status', 'payment_status'],
+    ]);
+    return <section className="tm-panel tm-stack"><h2>Entry payments</h2><p className="muted">Registration payment status is shared with Event Manager. Settlement and refund processing continue through the existing finance workflow.</p><div className="tm-table-wrap"><table><thead><tr>{table.headers}</tr></thead><tbody>{table.order(data.registrations).map(r => <tr key={r.id}><td>{r.full_name}</td><td>{data.divisions.find(d => d.id === r.division_id)?.name}</td><td><span className={'tm-status ' + (r.payment_status === 'paid' ? 'done' : 'warn')}>{r.payment_status || 'Unknown'}</span></td></tr>)}</tbody></table></div></section>;
 }

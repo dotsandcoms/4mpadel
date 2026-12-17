@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Dialog } from './PlayersWorkspace.jsx';
 import RecordLoading from './RecordLoading.jsx';
@@ -16,13 +17,17 @@ function download(event, matches, bookings, label) {
 }
 
 function BookingTable({ bookings, matches }) {
+    const table = useTableSort([
+      ['Division', row => label.get(`${row.classId}:${row.matchId}`) || row.classId], ['Match', 'matchId'],
+      ['Start (SAST)', 'startSast'], ['Court', 'court'],
+    ], { onChange: () => setPage(0) });
     const [page, setPage] = useState(0);
     const start = page * pageSize;
     const label = new Map(matches.map(match => [`${match.classId}:${match.matchId}`, match.division]));
     return <>
         <div className="emr-timetable-table" role="region" aria-label="Timetable bookings" tabIndex={0}>
-            <table><thead><tr><th scope="col">Division</th><th scope="col">Match</th><th scope="col">Start (SAST)</th><th scope="col">Court</th></tr></thead>
-                <tbody>{bookings.slice(start, start + pageSize).map(booking => {
+            <table><thead><tr>{table.headers}</tr></thead>
+                <tbody>{table.order(bookings).slice(start, start + pageSize).map(booking => {
                     const slot = `${booking.classId}:${booking.matchId}`;
                     return <tr key={slot}><td>{label.get(slot) || booking.classId}</td><td>{booking.matchId}</td>
                         <td>{booking.startSast}</td><td>{booking.court}</td></tr>;

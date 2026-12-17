@@ -277,14 +277,10 @@
     .ap-tournament .tm-rotation-matches { overflow:visible; }
     .ap-tournament .tm-rotation-matches table,
     .ap-tournament .tm-rotation-matches tbody { display:block; }
-    .ap-tournament .tm-rotation-matches thead {
-        position:absolute;
-        width:1px;
-        height:1px;
-        overflow:hidden;
-        clip-path:inset(50%);
-        white-space:nowrap;
-    }
+    .ap-tournament .tm-rotation-matches thead { display: block; }
+    .ap-tournament .tm-rotation-matches thead tr { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px; }
+    .ap-tournament .tm-rotation-matches thead tr th:nth-child(n) { padding: 0; border: 0; width: auto; }
+    .ap-tournament .tm-rotation-matches thead th:not(:has(button)) { display: none; }
     .ap-tournament .tm-rotation-matches tbody tr {
         display:grid;
         grid-template-columns:repeat(2,minmax(0,1fr));

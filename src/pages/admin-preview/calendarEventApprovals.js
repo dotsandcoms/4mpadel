@@ -16,12 +16,12 @@ function reviewedEvent(row) {
   return { ...row, id };
 }
 
-export async function loadCalendarEventApprovals({ client, userId, scopeId, requestedEventId, page, signal }) {
+export async function loadCalendarEventApprovals({ client, userId, scopeId, requestedEventId, page, sort, signal }) {
   const isCurrent = () => !signal.aborted;
   await verifyCalendarPlatformActor({ client, expectedUserId: userId, scopeId, isCurrent });
 
   const requested = exactEventApprovalId(requestedEventId);
-  const query = () => pendingOrganisationEvents(client, projection).is('cancelled_at', null);
+  const query = () => pendingOrganisationEvents(client, projection, sort).is('cancelled_at', null);
   const first = (page - 1) * calendarApprovalPageSize;
   const [list, target] = await Promise.all([
     query().range(first, first + calendarApprovalPageSize - 1).abortSignal(signal),

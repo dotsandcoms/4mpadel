@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useId, useRef, useState } from 'react';
 import { ChevronRight, Filter, Search } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -10,6 +11,10 @@ const summary = row => row.summary || row.action || 'Event update';
 const actor = (row, includePrivate) => (includePrivate && row.actor_email) || row.actor_role || 'System';
 
 export default function EventActivityLog({ event, activity, includePrivate = false }) {
+  const table = useTableSort([
+    ['Date', row => Date.parse(row.created_at)], ['Change', summary],
+    ['Actor', row => actor(row, includePrivate)], ['Area', row => row.category || 'System'], [''],
+  ], { grid: true, onChange: () => setPage(1) });
   const filtersId = useId();
   const heading = useRef(null);
   const [options, setOptions] = useState(false);
@@ -50,8 +55,8 @@ export default function EventActivityLog({ event, activity, includePrivate = fal
     </div>
     {!filtered.length ? <p className="ap-data-notice" role="status">{records.length ? 'No activity matches these filters.' : 'No activity recorded for this event.'}</p> :
       <section className="ap-section ap-activity-table" aria-label="Event activity records">
-        <div className="ap-activity-row ap-event-demo-head" aria-hidden="true"><span>Date</span><span>Change</span><span>Actor</span><span>Area</span><span /></div>
-        {filtered.slice(offset, offset + pageSize).map(row => <button type="button" className="ap-activity-row" key={row.id}
+        <div className="ap-activity-row ap-event-demo-head">{table.headers}</div>
+        {table.order(filtered).slice(offset, offset + pageSize).map(row => <button type="button" className="ap-activity-row" key={row.id}
           onClick={() => setSelectedId(row.id)}>
           <span><b>{formatAuditDate(row.created_at)}</b></span><span><b>{summary(row)}</b></span>
           <span>{actor(row, includePrivate)}</span>

@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { localDay } from './tournament/utils/tournament/scheduling.js';
 
 const statuses = { pending: 'Pending review', approved: 'Approved', declined: 'Declined', withdrawn: 'Withdrawn' };
@@ -17,6 +18,26 @@ function reversalBlocker(request, teams, savedTeams) {
   return '';
 }
 
+function RequestRows({ rows, teams, season, onReview }) {
+  const table = useTableSort([
+    ['Player', 'name'], ['Requested team', 'teamName'], ['Status', row => statuses[row.status]], ['Action'],
+  ]);
+  return <div className="ap-league-table"><table><thead><tr>{table.headers}</tr></thead>
+    <tbody>{table.order(rows).map(request => {
+      const needsReview = request.status === 'pending';
+      const canReverse = request.status === 'approved';
+      const blocker = needsReview ? approveBlocker(request, teams, season.teams) : canReverse ? reversalBlocker(request, teams, season.teams) : '';
+      return <tr key={request.id}><th scope="row">{request.name}</th><td>{request.teamName}</td><td>{statuses[request.status]}</td>
+        <td>{needsReview && <div className="ap-league-filters">
+          <button type="button" className="ap-secondary" disabled={Boolean(blocker)} onClick={() => onReview('approve', request)}>Approve</button>
+          <button type="button" className="ap-text-button" onClick={() => onReview('decline', request)}>Decline</button>
+        </div>}{canReverse && <button type="button" className="ap-secondary" disabled={Boolean(blocker)}
+          onClick={() => onReview('decline', request)}>Reverse approval</button>}
+          {blocker && <p>{blocker}</p>}
+        </td></tr>;
+    })}</tbody></table></div>;
+}
+
 export default function NativeTeamLeagueRegistration({ event, season, teams, signup, setupDirty, onSetup, onReview, onRetry, onRefresh, onFixtures }) {
   const saved = signup?.data;
   const requests = saved?.requests || [];
@@ -33,23 +54,6 @@ export default function NativeTeamLeagueRegistration({ event, season, teams, sig
       : event.sanction_status && event.sanction_status !== 'approved' ? 'The event needs approval before opening signup.'
         : eventEnded ? 'Check the event’s dates and status before opening signup.'
           : pastDeadline ? 'The event’s registration deadline has passed. Update the deadline to reopen signup.' : '';
-
-  function requestRows(rows) {
-    return <div className="ap-league-table"><table><thead><tr><th>Player</th><th>Requested team</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody>{rows.map(request => {
-        const needsReview = request.status === 'pending';
-        const canReverse = request.status === 'approved';
-        const blocker = needsReview ? approveBlocker(request, teams, season.teams) : canReverse ? reversalBlocker(request, teams, season.teams) : '';
-        return <tr key={request.id}><th scope="row">{request.name}</th><td>{request.teamName}</td><td>{statuses[request.status]}</td>
-          <td>{needsReview && <div className="ap-league-filters">
-            <button type="button" className="ap-secondary" disabled={Boolean(blocker)} onClick={() => onReview('approve', request)}>Approve</button>
-            <button type="button" className="ap-text-button" onClick={() => onReview('decline', request)}>Decline</button>
-          </div>}{canReverse && <button type="button" className="ap-secondary" disabled={Boolean(blocker)}
-            onClick={() => onReview('decline', request)}>Reverse approval</button>}
-            {blocker && <p>{blocker}</p>}
-          </td></tr>;
-      })}</tbody></table></div>;
-  }
 
   return <section className="ap-section ap-league-panel" aria-label="League player signup">
     <header><div><h3>Player signup</h3><p>{saved?.open ? 'Open for requests during the event’s registration window.'
@@ -74,8 +78,8 @@ export default function NativeTeamLeagueRegistration({ event, season, teams, sig
         {readyToMoveOn && <button type="button" className={saved.configured ? 'ap-primary' : 'ap-secondary'} onClick={onFixtures}>
           {saved.configured ? 'Go to fixture readiness' : 'Skip signup and check fixtures'}</button>}
       </footer>
-      {saved && <>{pending.length ? requestRows(pending) : <p>No pending signup requests.</p>}
-        {reviewed.length > 0 && <details className="ap-league-planner"><summary>Reviewed requests ({reviewed.length})</summary>{requestRows(reviewed)}</details>}
+      {saved && <>{pending.length ? <RequestRows rows={pending} {...{ teams, season, onReview }} /> : <p>No pending signup requests.</p>}
+        {reviewed.length > 0 && <details className="ap-league-planner"><summary>Reviewed requests ({reviewed.length})</summary>{<RequestRows rows={reviewed} {...{ teams, season, onReview }} />}</details>}
       </>}
     </>}
   </section>;

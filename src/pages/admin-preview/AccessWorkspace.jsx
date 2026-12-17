@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { createElement, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { animate, motion as Motion, useReducedMotion } from 'framer-motion';
@@ -220,6 +221,14 @@ export default function AccessWorkspace({ session, permissions, onRefreshPermiss
     const timer = setTimeout(() => searchAccessUsers(client, search, controller.signal).then(rows => { if (!controller.signal.aborted) setUsers({ loading: false, rows, error: '' }); }).catch(error => { if (!controller.signal.aborted) setUsers({ loading: false, rows: [], error: error.message }); }), 300);
     return () => { clearTimeout(timer); controller.abort(); };
   }, [allowed, lookup, search, client]);
+  const table = useTableSort([
+    ['User', row => row.profile?.name || row.email], ['Role', 'role'],
+    ['Direct modules', row => row.role === 'super_admin' ? 'All modules' : (row.allowed_tabs || [])
+      .map(id => ACCESS_MODULES.find(module => module[0] === id)?.[1] || id).join(', ') || 'No direct modules'],
+    ['Event Manager access', row => row.role === 'super_admin' ? 'All events'
+      : row.module_permissions?.['event-mgmt']?.allowedEvents?.length || (row.allowed_tabs?.includes('event-mgmt') ? 'Default event access' : 'No direct event grant')],
+    ['Record created', row => Date.parse(row.created_at)], [''],
+  ], { grid: true, onChange: () => setPage(1) });
   if (!allowed) return <section className="ap-section ax-block"><ShieldCheck size={28} /><h2>Access management requires a super admin</h2></section>;
   const rows = state.rows.filter(row => `${row.email} ${row.profile?.name || ''}`.toLowerCase().includes(query.toLowerCase()) && (role === 'all' || (role === 'super_admin' ? row.role === role : row.role !== 'super_admin')));
   const pages = Math.max(1, Math.ceil(rows.length / pageSize)), current = Math.min(page, pages);
@@ -244,8 +253,8 @@ export default function AccessWorkspace({ session, permissions, onRefreshPermiss
     {state.loading ? <section className="ax-block" role="status">Loading permission records…</section> : state.error ? <section className="ax-block" role="alert"><h2>Permission records could not be loaded</h2><p>{state.error}</p><button className="ap-secondary" onClick={() => setRefresh(value => value + 1)}>Try again</button></section> : <>
       {pagination('top')}
       <div className="ax-directory">
-        <div className="ax-directory-head" aria-hidden="true"><span>User</span><span>Role</span><span>Direct modules</span><span>Event Manager access</span><span>Record created</span><span /></div>
-        {rows.slice((current - 1) * pageSize, current * pageSize).map(row => {
+        <div className="ax-directory-head">{table.headers}</div>
+        {table.order(rows).slice((current - 1) * pageSize, current * pageSize).map(row => {
           const isSuper = row.role === 'super_admin';
           const modules = (row.allowed_tabs || []).map(id => ACCESS_MODULES.find(module => module[0] === id)?.[1] || id);
           const count = row.module_permissions?.['event-mgmt']?.allowedEvents?.length || 0;

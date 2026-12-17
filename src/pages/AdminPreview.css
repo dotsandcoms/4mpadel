@@ -203,9 +203,10 @@
 .ap-person-cell:hover b { text-decoration: underline; text-underline-offset: 3px; }
 @container (max-width: 890px) {
   .ap-registration-row { grid-template-columns: 18px repeat(3,minmax(0,1fr)) 30px; gap: 12px 8px; padding: 14px; }
-  .ap-registration-head { grid-template-columns: 18px 1fr; }
-  .ap-registration-head > span:not(:first-child) { display: none; }
-  .ap-registration-head::after { content: "Select all on this page"; }
+  .ap-registration-head { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .ap-registration-head > span:first-child { display: flex; flex-basis: 100%; gap: 8px; align-items: center; }
+  .ap-registration-head > span:first-child::after { content: "Select all on this page"; }
+  .ap-registration-head > span:last-child { display: none; }
   .ap-registration-row .ap-person-cell { grid-column: 2 / 5; }
   .ap-registration-row .ap-icon-button { grid-column: 5; grid-row: 1; }
   .ap-registration-row > span:nth-child(3) { grid-column: 2 / 4; }

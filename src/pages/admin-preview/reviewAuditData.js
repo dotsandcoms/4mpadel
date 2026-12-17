@@ -35,7 +35,10 @@ export async function loadAuditPage(client, options) {
     const literal = search.trim().slice(0, 120).replace(/[\\%_*]/g, '\\$&');
     query = query.ilike('summary', `%${literal}%`);
   }
-  query = query.order('created_at', { ascending: false }).order('id').range(offset, offset + auditPageSize - 1);
+  const { sort } = options;
+  const field = sort?.field === 'actor' ? (allowAll ? 'actor_email' : 'actor_role')
+    : sort?.field === 'summary' ? 'summary' : 'created_at';
+  query = query.order(field, { ascending: sort?.ascending === true, nullsFirst: false }).order('id').range(offset, offset + auditPageSize - 1);
   if (signal) query = query.abortSignal(signal);
   const { data, count, error } = await query;
   if (error) throw error;
