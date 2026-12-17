@@ -1,3 +1,5 @@
+import { Fragment } from 'react';
+import { DrawPublication, useDrawPublications } from './DrawPublication.jsx';
 import { ChevronRight, ExternalLink, RefreshCw, Trophy } from 'lucide-react';
 import { eventRankedinId } from './rankedinSync.js';
 import { publishedNativeDrawUrl } from './publicNativeDrawLink.js';
@@ -10,11 +12,18 @@ export function currentDrawForDivision(draws, division) {
 export default function EventDrawWorkspace({
   event, divisions, draws, registrationCount, tournamentWorkspaces = [], onOpenTournament, onDrawDetails,
   onGroupDraw, onNativeOperations, nativeOperationsLabel = 'Manage native draw', onRehearsal, onRankedinSync,
+  publicationRequest, onRefresh,
 }) {
   const canOpen = workspace => onOpenTournament && tournamentWorkspaces.includes(workspace);
-  const findDraw = division => currentDrawForDivision(draws, division);
+  const publication = useDrawPublications(publicationRequest, event.id, onRefresh);
+  const releases = publication.result?.draws || [];
+  // Assigned managers can review a scoped draft without general access to private draw tables.
+  const records = [...draws.filter(d => !releases.some(row => row.id === d.id)), ...releases.map(row => ({
+    ...draws.find(d => d.id === row.id), ...row, event_id: event.id, draw_kind: 'main',
+  }))];
+  const findDraw = division => currentDrawForDivision(records, division);
   const firstPending = divisions.find(division => division.is_active !== false && !findDraw(division));
-  const publicDrawUrl = publishedNativeDrawUrl(event, draws, divisions);
+  const publicDrawUrl = publishedNativeDrawUrl(event, records, divisions);
   const rankedinId = eventRankedinId(event);
   const linkedRankedin = Boolean(rankedinId || event.rankedin_url);
   const hasPublishedDraw = divisions.some(division => ['published', 'in_progress', 'completed'].includes(findDraw(division)?.status));
@@ -33,7 +42,8 @@ export default function EventDrawWorkspace({
     </div>
     <div className="ap-draw-layout">
       <section className="ap-section">
-        <div className="ap-section-heading"><h2>Competition draws</h2><span className="ap-section-count">{draws.length} records</span></div>
+        <div className="ap-section-heading"><h2>Competition draws</h2><span className="ap-section-count">{records.length} {records.length === 1 ? 'record' : 'records'}</span></div>
+        {publication.notice}
         <div className="ap-draw-list">{divisions.map(division => {
           const draw = findDraw(division);
           const name = division.name || division.division_name;
@@ -43,12 +53,14 @@ export default function EventDrawWorkspace({
             else if (canGenerate || (draw && canOpen('draws'))) onOpenTournament(division, 'draws');
             else onDrawDetails(division, draw);
           };
-          return <button key={division.id} onClick={open}>
+          return <Fragment key={division.id}><button type="button" onClick={open}>
             <span className="ap-row-icon"><Trophy size={16} /></span>
             <span><b>{name}</b><small>{canGenerate ? 'Generate draw' : draw?.format || division.format || 'Tournament draw'} · {registrationCount(division)} entries</small></span>
-            <span className={'ap-status ap-status--' + (draw?.status === 'completed' ? 'positive' : draw ? 'warning' : 'neutral')}>{draw?.status || 'Not generated'}</span>
+            <span className={'ap-status ap-status--' + (['published', 'in_progress', 'completed'].includes(draw?.status) ? 'positive' : draw ? 'warning' : 'neutral')}>{draw?.status || 'Not generated'}</span>
             <ChevronRight size={16} />
-          </button>;
+          </button>
+          {draw?.review && <DrawPublication key={draw.review} draw={draw} division={name} publication={publication} />}
+          </Fragment>;
         })}</div>
         {divisions.length === 0 && <p className="ap-empty-inline">Add a division in Tournament Manager before generating a draw.</p>}
       </section>

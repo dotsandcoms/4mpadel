@@ -20,6 +20,7 @@ import EventRankedinDialog from "./admin-preview/EventRankedinDialog.jsx";
 import NativeDrawOperationsDialog from './admin-preview/NativeDrawOperationsDialog.jsx';
 import { canReadAssignedNativeDraw, canReadPublishedNativeDraw, canScoreNativeDraw, readAssignedDrawScoringAccess } from './admin-preview/nativeDrawOperations.js';
 import EventDrawWorkspace, { currentDrawForDivision } from './admin-preview/EventDrawWorkspace.jsx';
+import { createPublicationRequest } from './admin-preview/drawPublication.js';
 import NativeTeamLeagueWorkspace from './admin-preview/NativeTeamLeagueWorkspace.jsx';
 import NativeClubLeagueWorkspace from './admin-preview/NativeClubLeagueWorkspace.jsx';
 import NativeClubLeagueFees from './admin-preview/NativeClubLeagueFees.jsx';
@@ -1321,7 +1322,15 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
   ], { grid: true });
   const registrationList = <><div className="ap-tab-heading"><div><h2>Registrations list</h2><p>Review the player record, partner, licence and payment source together.</p></div><div className="ap-heading-actions">{returnToTournamentPlayers && <button type="button" className="ap-secondary" onClick={returnToTournamentPlayers}><ArrowLeft size={16} /> Back to tournament players</button>}{canEditRegistrationSettings && <button ref={registrationSettingsTrigger} className="ap-secondary" onClick={() => openEventDetails('Registration')}>Registration settings</button>}{canOpenRegistrations && <button className="ap-secondary" onClick={() => go('registrations', { event })}>Open full workspace <ExternalLink size={15} /></button>}</div></div>{fromTournamentPlayers && !tournamentEntryOpen && <p role="status">This tournament division is unavailable for new entries.</p>}{toolbar}<section className="ap-section ap-event-demo-table"><div className="ap-registration-demo-row ap-event-demo-head">{registrationTable.headers}</div>{registrationTable.order(filteredRegistrations).slice(0, 50).map((row) => { const payment = paymentDisplayFor(row); return <button className="ap-registration-demo-row" key={row.id} onClick={() => setAction({ type: 'team', registration: row, team: teamFor(row) })}><span className="ap-registration-person"><EventPlayerAvatar player={row._player} name={personName(row)} /><span><b>{personName(row)}</b><small>{row.email || 'Contact protected'}</small></span></span><span className="ap-registration-person"><EventPlayerAvatar player={teamFor(row).find(member => member.id !== row.id)?._player || row._partnerPlayer} name={row.partner_name || 'Partner needed'} /><span><b>{row.partner_name || 'Partner needed'}</b><small>{row.partner_email || ''}</small></span></span><span><b>{registrationDivision(row)}</b></span><Status tone={registrationEligibility(row).tone}>{registrationEligibility(row).label}</Status><span className="ap-payment-cell"><Status tone={payment.tone}>{payment.label}</Status><small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small></span><span><b>{formatDate(row.created_at, { year: undefined })}</b><small>Online entry</small></span><ChevronRight size={16} /></button>; })}</section><p className="ap-table-foot">Showing {Math.min(50, filteredRegistrations.length)} of {filteredRegistrations.length} matching registrations.</p></>;
 
+  const canPublishDraw = event.is_manual && !event.is_league && !event.is_weekly && !event.is_quick_event
+    && !event.cancelled_at && event.event_status !== 'cancelled'
+    && (canOperateHostDraw || assignedDrawScoring || tournamentWorkspaces.includes('draws'));
+  const publicationRequest = useMemo(() => canPublishDraw ? createPublicationRequest(client, {
+    userId: session?.user?.id, scopeId,
+    hostEvent: canOperateHostDraw ? { id: event.id, organisationId: event.organisation_id } : undefined,
+  }) : undefined, [canPublishDraw, canOperateHostDraw, client, scopeId, event.id, event.organisation_id, session?.user?.id]);
   const drawWorkspace = <EventDrawWorkspace event={event} divisions={divisions} draws={draws} tournamentWorkspaces={tournamentWorkspaces}
+    publicationRequest={publicationRequest} onRefresh={onRefresh}
     registrationCount={division => activeRegistrations.filter(row => registrationMatchesDivision(row, division, divisions)).length}
     onOpenTournament={onOpenTournament} onDrawDetails={(division, draw) => setAction({ type: 'draw', division, draw })}
     onGroupDraw={canAddEntry ? (division, draw) => setGroupDraw({ division, draw }) : undefined}
