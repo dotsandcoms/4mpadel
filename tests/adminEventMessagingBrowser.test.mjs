@@ -85,9 +85,12 @@ export const supabase = {
     if (name === 'tm_snapshot') return { data: snapshot };
     if (name === 'tm_host_schedule') return { data: { ...snapshot, hostDrawPreparation: true,
       organisationId: 'north', hostSchedule: true, capabilities: ['draws', 'schedule'] } };
-    if (action === 'status') return { data: { enabled: true, rulesAccepted: true, supportAllowed: true, groupsEnabled: true } };
+    if (action === 'status') return { data: window.staffOnly
+      ? { enabled: true, eventStaffOnly: true, interactive: false, groupsEnabled: false, rulesAccepted: true, needsBirthDate: false }
+      : { enabled: true, rulesAccepted: true, supportAllowed: true, groupsEnabled: true } };
     if (name === 'messaging_event_directory') return { data: [{ id: 77, title: event.event_name }] };
     if (name === 'messaging_event_analytics') return { data: {
+      privateMessaging: window.privateMessaging,
       event: { id: window.wrongEvent ? 78 : 77, title: event.event_name, postingOpen: true },
       summary: { audience: 6, discussionMessages: 1 }, announcements: [],
     } };
@@ -347,6 +350,7 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
 
 test('organisers can search for one event player, send privately and read replies from the same event', async t => {
   const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
+  await page.evaluate(() => { window.staffOnly = true; window.privateMessaging = true; });
   const badge = label => page.waitForSelector('[role="tab"] [title="' + label + '"]');
   await visit('organiser', '/admin/event?event=77');
   await badge('3 unread messages');
@@ -355,6 +359,8 @@ test('organisers can search for one event player, send privately and read replie
   await page.locator('[role="tab"]::-p-text(Messaging)').click();
   await badge('2 unread messages');
   await waitForText('6 eligible app accounts');
+  await waitForText('Player messages');
+  assert.equal(await page.$('[aria-label="Messaging workspace"]'), null);
   await page.locator('label::-p-text(Individual player)').click();
   await waitForText('straight to the selected player’s inbox');
   assert.equal(await page.$eval('#em-message', el => el.maxLength), 4000);
@@ -413,5 +419,11 @@ test('organisers can search for one event player, send privately and read replie
   assert.ok((await calls('event_communication_counts')).every(row => row.p_event === 77));
   await page.evaluate(() => { window.wrongCounts = true; window.dispatchEvent(new Event('focus')); });
   await page.waitForSelector('[role="tab"] [title="0 unread messages"]', { hidden: true });
+  await page.evaluate(() => { window.privateMessaging = false; });
+  await visit('admin', '/admin/tournaments?event=77&workspace=messaging');
+  await waitForText('Private messaging is unavailable for this event.');
+  assert.ok(await page.$eval('[aria-label="Compose event message"]', el =>
+    [...el.querySelectorAll('label')].find(label => label.textContent === 'Individual player').querySelector('input').disabled));
+  assert.doesNotMatch(await page.$eval('[aria-label="Event channel"]', el => el.textContent), /Player messages/);
   assert.deepEqual(errors, []);
 });
