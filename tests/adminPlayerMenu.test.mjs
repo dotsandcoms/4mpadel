@@ -40,21 +40,12 @@ test('acting honours the selected role, aliases and existing module boundaries',
   assert.deepEqual(visible(null), []);
 });
 
-test('Admin shell uses the player menu for navigation, search, route checks and refresh', { timeout: 35000 }, async t => {
+test('Admin restores scrolling and respects player permissions across workspace changes', { timeout: 35000 }, async t => {
   const { outputFiles } = await build({
-    bundle: true, write: false, platform: 'browser', jsx: 'automatic',
-    loader: { '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
+    bundle: true, write: false, outdir: 'dist', platform: 'browser', jsx: 'automatic',
+    loader: { '.png': 'empty', '.svg': 'dataurl', '.jpg': 'empty', '.webp': 'empty' },
     define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'player-menu-fixture', setup(builder) {
-      builder.onResolve({ filter: /\/PlayersWorkspace$/ }, args => args.kind === 'dynamic-import'
-        ? { path: 'test-players', namespace: 'test' } : undefined);
-      builder.onLoad({ filter: /^test-players$/, namespace: 'test' }, () => ({
-        resolveDir: process.cwd(), loader: 'jsx', contents: `
-          import { OpenPlayerAdmin } from './src/pages/admin-preview/PlayerAdminControls.jsx';
-          export default function Players({ playerWorkspace }) {
-            return <OpenPlayerAdmin player={window.player} client={window.client} userId="operator" scopeId="all" onOpen={playerWorkspace.open} />;
-          }`,
-      }));
       builder.onLoad({ filter: /\/supabaseClient\.[jt]s$/ }, () => ({ contents: 'export const supabase = window.client, isSupabaseConfigured = () => true;' }));
       builder.onLoad({ filter: /\/useAdminFeedNotifications.admin.js$/ }, () => ({ contents: 'export const useAdminFeedNotifications = () => ({counts:{},items:[]});' }));
     } }],
@@ -63,7 +54,7 @@ test('Admin shell uses the player menu for navigation, search, route checks and 
       import { MemoryRouter, Link } from 'react-router-dom';
       import AdminPreview from './src/pages/AdminPreview.jsx';
       createRoot(document.getElementById('app')).render(
-        <MemoryRouter initialEntries={[{ pathname:'/admin/players', search:'?player=7', state:{playerTesting:true} }]}>
+        <MemoryRouter initialEntries={['/admin/players?view=dashboard']}>
           <Link id="direct" to="/admin/payouts">Direct link</Link>
           <AdminPreview session={{ user:window.operator }} permissions={{role:'super_admin'}} />
         </MemoryRouter>
@@ -77,7 +68,13 @@ test('Admin shell uses the player menu for navigation, search, route checks and 
   page.setDefaultTimeout(6500);
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.setContent('<div id="app"></div>');
+  // Keep even the empty event list tall enough to exercise real page scrolling.
+  await page.setContent(`<!doctype html><style>
+    body { overflow-x: hidden }
+    .ap-main { min-height: 150vh }
+    #direct { margin-left: 300px }
+  </style><div id="app"></div>`);
+  await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
   await page.evaluate(({ direct, organisation }) => {
     window.operator = { id: 'operator', email: 'operator@example.test' };
     window.player = { id: 7, name: 'Test Organiser', email: 'player@example.test' };
@@ -90,7 +87,8 @@ test('Admin shell uses the player menu for navigation, search, route checks and 
       },
       from(table) {
         const rows = {
-          players: [window.player, { name: 'Test Operator', email: window.operator.email }],
+          players: [window.player, { id: 8, name: 'Test Operator', email: window.operator.email }],
+          clubs: [], payments: [], event_registrations: [],
           admin_sidebar_permissions: [window.grant],
           organisation_members: [{ role: 'admin', user_email: window.player.email, organisations: organisation }],
           organisations: [], club_members: [], federation_members: [], calendar: [],
@@ -100,6 +98,7 @@ test('Admin shell uses the player menu for navigation, search, route checks and 
         return {
           select() { return this; }, order() { return this; }, abortSignal() { return this; },
           eq(field, value) { data = data.filter(r => r[field] === value); return this; },
+          neq(field, value) { data = data.filter(r => r[field] !== value); return this; },
           ilike(field, value) { return this.eq(field, value); },
           in(field, values) { data = data.filter(r => values.includes(r[field])); return this; },
           range(start, end) { data = data.slice(start, end + 1); return this; },
@@ -109,16 +108,34 @@ test('Admin shell uses the player menu for navigation, search, route checks and 
       },
     };
   }, { direct, organisation });
-  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
   const pages = () => page.$$eval('[data-tour-page]', nodes => nodes.map(n => n.dataset.tourPage));
-  await page.waitForSelector('.pp-open-admin');
+  const assertPageScrolls = async () => {
+    assert.equal(await page.$('dialog[open]'), null);
+    assert.notEqual(await page.evaluate(() => getComputedStyle(document.body).overflowY), 'hidden');
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.mouse.move(700, 600);
+    await page.mouse.wheel({ deltaY: 800 });
+    await page.waitForFunction(() => window.scrollY > 0);
+    await page.evaluate(() => window.scrollTo(0, 0));
+  };
+  const profile = '[aria-label="View Test Organiser"]';
+  await page.waitForSelector(profile);
+  await assertPageScrolls();
   assert.ok((await pages()).includes('team-access'));
+  await page.click(profile);
+  await page.locator('.pp-player-drawer .pp-tabs button::-p-text(Manage)').click();
+  await page.locator('.pp-manage-grid button::-p-text(Impersonate)').click();
+  await page.waitForSelector('.pp-open-admin:enabled');
+  assert.equal(await page.$$eval('dialog[open]', nodes => nodes.length), 2);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.body).overflowY), 'hidden');
   await page.click('.pp-open-admin');
   await page.waitForSelector('.pp-workspace-banner');
   assert.deepEqual(await pages(), ['events']);
   assert.equal(await page.$eval('.ap-sidebar-account b', el => el.textContent), 'Test Organiser');
   assert.equal(await page.$('[data-tour="bell"]'), null);
   await page.waitForSelector('.em-bronze-filter');
+  await assertPageScrolls();
   assert.ok(!await page.evaluate(() => document.body.innerText.includes('Calendar & setup')));
   await page.click('.ap-search-button');
   await page.waitForSelector('.ap-command-results button');
@@ -134,7 +151,10 @@ test('Admin shell uses the player menu for navigation, search, route checks and 
   await page.waitForSelector('.ap-denied');
   assert.deepEqual(await pages(), []);
   await page.click('.ap-denied button');
-  await page.waitForSelector('.pp-open-admin');
+  await page.waitForSelector('.pp-player-drawer[open]');
+  await page.click('[aria-label="Close Player profile"]');
+  await page.waitForSelector('dialog[open]', { hidden: true });
+  await assertPageScrolls();
   assert.ok((await pages()).includes('team-access'));
   await page.waitForFunction(() => document.querySelector('.ap-sidebar-account b')?.textContent === 'Test Operator');
   assert.deepEqual(errors, []);
