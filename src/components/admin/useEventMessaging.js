@@ -10,7 +10,7 @@ async function rpc(action, data = {}) {
     }
     return result.data;
 }
-export function useEventMessaging({ initialEventId = '', initialActorId = null, eventOnly = false } = {}) {
+export function useEventMessaging({ initialEventId = '', initialActorId = null, eventOnly = false, refreshCounts } = {}) {
     const [workspace, setWorkspace] = useState('events');
     const [chosenEvent, setChosenEvent] = useState(null);
     const [events, setEvents] = useState([]), [eventId, setEventId] = useState(initialEventId), [channels, setChannels] = useState([]), [kind, setKind] = useState('event_announcements');
@@ -21,6 +21,8 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
     const [directoryLoading, setDirectoryLoading] = useState(true), [directoryError, setDirectoryError] = useState('');
     const directoryEpoch = useRef(0), audienceEpoch = useRef(0), authEpoch = useRef(0);
     const [targetDivisions, setTargetDivisions] = useState(null), [audience, setAudience] = useState(null), [audienceLoading, setAudienceLoading] = useState(false);
+    const [individual, setIndividual] = useState(false), [player, setPlayer] = useState(null);
+    const playerAccess = Boolean(status?.groupsEnabled && !status.eventStaffOnly && !status.needsBirthDate && status.interactive !== false);
     const [reports, setReports] = useState([]), [entrants, setEntrants] = useState([]), [approval, setApproval] = useState('');
     const eventReady = Boolean(status?.enabled);
     const canUsePlayerMessages = Boolean(!eventOnly && status?.enabled && status.groupsEnabled && !status.eventStaffOnly);
@@ -28,7 +30,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
     const conversation = channels.find(c => c.kind === kind);
     // Event selection clears the previous conversation, while account changes
     // and backgrounding also clear private support evidence.
-    const clearEvent = useCallback(() => { version.current++; audienceEpoch.current++; setAudience(null); setTargetDivisions(null); setAnalytics(null); setPage(null); setBody(''); setReply(null); setReports([]); setEntrants([]); setChannels([]); setReview(false); setError(''); setFeedback(''); retry.current = null; }, []);
+    const clearEvent = useCallback(() => { version.current++; audienceEpoch.current++; setAudience(null); setTargetDivisions(null); setIndividual(false); setPlayer(null); setAnalytics(null); setPage(null); setBody(''); setReply(null); setReports([]); setEntrants([]); setChannels([]); setReview(false); setError(''); setFeedback(''); retry.current = null; }, []);
     const clear = useCallback(() => { authEpoch.current++; directoryEpoch.current++; clearEvent(); setChosenEvent(null); setSupport([]); setStatus(null); setBusy(false); setDirectoryLoading(true); setDirectoryError(''); }, [clearEvent]);
     const load = useCallback(async () => {
         if (document.hidden) return;
@@ -73,9 +75,10 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
             if (!alive.current || epoch !== version.current) return;
             setChannels(next); setPage(result); setAnalytics(stats); setError('');
             if (selected && result?.messages?.length) await rpc('mark_read', { conversationId: selected.id, seq: result.messages.at(-1).seq });
+            if (alive.current && epoch === version.current) refreshCounts?.();
         } catch (e) { if (alive.current && epoch === version.current) { clearEvent(); setChosenEvent(null); setError(e.message); } }
-    }, [clearEvent, eventId, kind, eventReady]);
-    useEffect(() => { audienceEpoch.current++; setTargetDivisions(null); setAudience(null); setPage(null); setChannels([]); setBody(''); setReply(null); setReview(false); setReports([]); setEntrants([]); void open(); }, [open]);
+    }, [clearEvent, eventId, kind, eventReady, refreshCounts]);
+    useEffect(() => { audienceEpoch.current++; setTargetDivisions(null); setIndividual(false); setPlayer(null); setAudience(null); setPage(null); setChannels([]); setBody(''); setReply(null); setReview(false); setReports([]); setEntrants([]); void open(); }, [open]);
     useEffect(() => {
         if (eventOnly || !eventReady) return;
         const epoch = ++directoryEpoch.current;
@@ -93,7 +96,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
     const targetKey = targetDivisions === null ? 'all' : targetDivisions.join(',');
     useEffect(() => {
         const request = ++audienceEpoch.current;
-        if (!eventReady || kind !== 'event_announcements' || !conversation?.id) { setAudience(null); setAudienceLoading(false); return; }
+        if (!eventReady || individual || kind !== 'event_announcements' || !conversation?.id) { setAudience(null); setAudienceLoading(false); return; }
         setAudienceLoading(true);
         const timer = setTimeout(() => {
             void rpc('audience', { conversationId: conversation.id, divisionIds: targetKey === 'all' || !targetKey ? null : targetKey.split(',') })
@@ -102,10 +105,11 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
                 .finally(() => { if (alive.current && request === audienceEpoch.current) setAudienceLoading(false); });
         }, 180);
         return () => clearTimeout(timer);
-    }, [eventReady, kind, conversation?.id, targetKey, analytics?.generatedAt]);
+    }, [eventReady, kind, conversation?.id, targetKey, analytics?.generatedAt, individual]);
     const topicIds = channels.map(row => row.id).sort().join(',');
     useEffect(() => {
-        if (!eventReady || !eventId) return;
+        // The player inbox manages its own subscription to the same user topic.
+        if (!eventReady || !eventId || kind === 'players') return;
         let cancelled = false, debounce, repair;
         const sockets = [], joined = new Set();
         let expected = 1;
@@ -129,7 +133,7 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
         const focus = () => refresh();
         window.addEventListener('focus', focus);
         return () => { cancelled = true; clearTimeout(debounce); clearTimeout(repair); window.removeEventListener('focus', focus); for (const socket of sockets) void supabase.removeChannel(socket); };
-    }, [eventReady, eventId, topicIds, open]);
+    }, [eventReady, eventId, topicIds, kind, open]);
     const act = async (action, payload = {}, success = 'Saved') => {
         if (sending.current) return; sending.current = true; setBusy(true); setError(''); setFeedback('');
         const epoch = version.current;
@@ -145,14 +149,37 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
         finally { sending.current = false; if (alive.current) setBusy(false); }
     };
     const publish = async () => {
-        if (!conversation?.canSend || sending.current || !body.trim() || (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0))) return;
-        const key = retry.current?.body === body && retry.current?.conversationId === conversation.id && retry.current?.replyId === reply?.id && retry.current?.targetKey === targetKey ? retry.current.key : crypto.randomUUID();
-        retry.current = { body, key, conversationId: conversation.id, replyId: reply?.id, targetKey };
+        if (!conversation?.canSend || sending.current || !body.trim()) return;
+        if (individual) {
+            if (!playerAccess || !player || kind !== 'event_announcements' || body.length > 300
+                || !Number.isSafeInteger(Number(player.id)) || Number(player.id) < 1 || String(analytics?.event?.id) !== eventId) return;
+        } else if (kind === 'event_announcements' && (audienceLoading || !audience || targetDivisions?.length === 0)) return;
+        const payload = individual
+            ? { scope: 'event:' + eventId, mode: 'private', playerIds: [Number(player.id)], body: body.trim() }
+            : { conversationId: conversation.id, body: body.trim(), replyId: reply?.id, ...(kind === 'event_announcements' ? { divisionIds: targetDivisions } : {}) };
+        const fingerprint = JSON.stringify(payload);
+        const key = retry.current?.fingerprint === fingerprint ? retry.current.key : crypto.randomUUID();
+        retry.current = { fingerprint, key };
         if (sending.current) return; sending.current = true; setBusy(true); setError(''); setFeedback('');
         const epoch = version.current;
         try {
-            await rpc('send', { conversationId: conversation.id, body: body.trim(), clientId: key, replyId: reply?.id, ...(kind === 'event_announcements' ? { divisionIds: targetDivisions } : {}) });
+            const result = await rpc(individual ? 'admin_send' : 'send', { ...payload, clientId: key });
             if (!alive.current || epoch !== version.current) return;
+            if (individual) {
+                const receipt = result?.[0];
+                if (result?.length !== 1 || !receipt?.id || !['requested', 'sent', 'waiting'].includes(receipt.status)) {
+                    throw new Error('Delivery could not be confirmed. Check Player messages before trying again.');
+                }
+                if (receipt.status === 'waiting') {
+                    setReview(false);
+                    setError(player.name + ' still needs to accept your earlier invitation. This message was not sent.');
+                    return;
+                }
+                setFeedback((receipt.status === 'requested' ? 'Private invitation sent to ' : 'Private message sent to ') + player.name + '.');
+                setBody(''); setPlayer(null); setReview(false); retry.current = null;
+                refreshCounts?.();
+                return;
+            }
             setBody(''); setReply(null); setReview(false); retry.current = null; setFeedback(kind === 'event_announcements' ? 'Announcement published.' : 'Message sent.'); await open();
         } catch (e) { if (alive.current && epoch === version.current) setError(e.message); }
         finally { sending.current = false; if (alive.current) setBusy(false); }
@@ -176,8 +203,23 @@ export function useEventMessaging({ initialEventId = '', initialActorId = null, 
             setChosenEvent(event);
             setEventId(id);
         },
-        onTargetDivisions: value => { audienceEpoch.current++; setTargetDivisions(value); setReview(false); setAudienceLoading(true); retry.current = null; },
-        onKind: setKind, reply,
+        individual, player, playerAccess, rpc, owner: owner.current,
+        onTargetPlayer: value => {
+            if (busy || !playerAccess) return;
+            if (!individual) setBody('');
+            setIndividual(true); setPlayer(value); setTargetDivisions(null);
+            setReview(false); setError(''); setFeedback(''); retry.current = null;
+        },
+        onTargetDivisions: value => {
+            if (individual) setBody('');
+            setIndividual(false); setPlayer(null); setError(''); setFeedback('');
+            audienceEpoch.current++; setTargetDivisions(value); setReview(false); setAudienceLoading(true); retry.current = null;
+        },
+        onKind: value => {
+            if (busy || value === kind) return;
+            setBody(''); setReview(false); setIndividual(false); setPlayer(null);
+            setFeedback(''); setKind(value);
+        }, reply,
         onReply: message => { setReply(message); setReview(false); },
         onCancelReply: () => { setReply(null); setReview(false); },
         body, onBody: value => { setBody(value); setReview(false); }, review, busy,

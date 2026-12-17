@@ -7,7 +7,7 @@ export const senderOption = row => ({
     searchText: row.id.startsWith('org:') ? 'Organisation' : row.id.startsWith('event:') ? 'Assigned event team' : '4M platform',
 });
 
-export function usePlayerMessaging({ rpc, owner }) {
+export function usePlayerMessaging({ rpc, owner, eventScope, refreshCounts }) {
     const [scopes, setScopes] = useState([]), [scope, setScope] = useState(''), [query, setQuery] = useState(''), [players, setPlayers] = useState([]), [selected, setSelected] = useState([]);
     const [mode, setMode] = useState('private'), [title, setTitle] = useState(''), [body, setBody] = useState(''), [review, setReview] = useState(false);
     const [rows, setRows] = useState([]), [thread, setThread] = useState(''), [page, setPage] = useState(null), [reply, setReply] = useState(null);
@@ -19,7 +19,7 @@ export function usePlayerMessaging({ rpc, owner }) {
     const clear = useCallback(() => { epoch.current++; searchEpoch.current++; inboxEpoch.current++; pageEpoch.current++; setSelected([]); setPlayers([]); setQuery(''); setTitle(''); setBody(''); setPage(null); setThread(''); setRows([]); setNext(null); setView('inbox'); setSearchError(''); setInboxError(''); setReply(null); setReview(false); setError(''); setFeedback(''); setBusy(false); lock.current = false; retry.current = null; }, []);
     useEffect(() => {
         alive.current = true; const version = epoch.current;
-        void rpc('admin_scopes').then(result => {
+        if (!eventScope) void rpc('admin_scopes').then(result => {
             if (!alive.current || version !== epoch.current) return;
             setScopes(result);
             const defaultScope = result.find(row => row.id === 'platform') || (result.length === 1 ? result[0] : null);
@@ -28,19 +28,22 @@ export function usePlayerMessaging({ rpc, owner }) {
         const hidden = () => { if (document.hidden) clear(); };
         document.addEventListener('visibilitychange', hidden);
         return () => { alive.current = false; clear(); document.removeEventListener('visibilitychange', hidden); };
-    }, [rpc, owner, clear]);
-    const cursor = cursors.at(-1), filterScope = filters.scope, filterStatus = filters.status, filterKind = filters.kind;
+    }, [rpc, owner, clear, eventScope]);
+    const cursor = cursors.at(-1), filterScope = eventScope || filters.scope, filterStatus = filters.status, filterKind = filters.kind;
     const loadInbox = useCallback(async () => {
         if (document.hidden) return;
         const version = epoch.current, request = ++inboxEpoch.current;
         setInboxLoading(true); setInboxError('');
         try {
             const result = await rpc('admin_inbox_page', { scope: filterScope, status: filterStatus, kind: filterKind, query: filters.query.trim(), before: cursor });
-            if (alive.current && version === epoch.current && request === inboxEpoch.current) { setRows(result.rows); setNext(result.next); }
+            if (alive.current && version === epoch.current && request === inboxEpoch.current) {
+                setRows(eventScope ? result.rows.filter(row => row.scope === eventScope) : result.rows);
+                setNext(result.next);
+            }
         } catch (e) {
             if (alive.current && version === epoch.current && request === inboxEpoch.current) { setRows([]); setNext(null); setInboxError(e.message); }
         } finally { if (alive.current && version === epoch.current && request === inboxEpoch.current) setInboxLoading(false); }
-    }, [rpc, filterScope, filterStatus, filterKind, filters.query, cursor]);
+    }, [rpc, filterScope, filterStatus, filterKind, filters.query, cursor, eventScope]);
     const changeFilter = (key, value) => {
         inboxEpoch.current++; setRows([]); setNext(null); setCursors([null]); setInboxError(''); setInboxLoading(true);
         setFilters(current => ({ ...current, [key]: value }));
@@ -51,10 +54,12 @@ export function usePlayerMessaging({ rpc, owner }) {
         try {
             const result = await rpc('read', { conversationId: id, ...(before ? { before } : {}) });
             if (!alive.current || version !== epoch.current || request !== pageEpoch.current) return;
+            if (eventScope && (result.conversation?.scope !== eventScope || result.conversation.id !== id)) throw new Error('This conversation is unavailable for this event.');
             setPage(old => before && old ? { ...result, messages: [...result.messages, ...old.messages].slice(0, 300) } : result); setError('');
             if (result.messages.length) await rpc('mark_read', { conversationId: id, seq: result.messages.at(-1).seq });
+            if (alive.current && version === epoch.current) refreshCounts?.();
         } catch (e) { if (alive.current && version === epoch.current && request === pageEpoch.current) { setPage(null); setError(e.message); } }
-    }, [rpc]);
+    }, [rpc, eventScope, refreshCounts]);
     useEffect(() => {
         setInboxLoading(true);
         const timer = setTimeout(() => void loadInbox(), 250);
@@ -126,7 +131,7 @@ export function usePlayerMessaging({ rpc, owner }) {
     const globalAudience = scope.startsWith('org:') && scopes.some(row => row.id === scope && row.globalAudience === true);
     const ready = !busy && !!body.trim() && (thread ? !!page?.conversation.canSend : !!scope && selected.length > 0 && (mode !== 'group' || selected.length >= 2 && selected.length <= 19 && title.trim().length >= 2));
     return {
-        scopes, scope, query, setQuery, players, selected, mode, changeDelivery, title, setTitle, body, setBody,
+        scopes, scope, eventScope, query, setQuery, players, selected, mode, changeDelivery, title, setTitle, body, setBody,
         review, setReview, rows, setRows, thread, page, reply, setReply, view, setView, filters, cursors, setCursors,
         next, inboxLoading, inboxError, searchError, setSearchAttempt, loading, busy, error, feedback,
         loadInbox, loadThread, clearDraft, changeFilter, chooseScope, showInbox, openConversation, toggle,

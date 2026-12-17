@@ -93,6 +93,7 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../../supabase/migrations/20261204120000_event_messaging_without_authenticator.sql
 \ir ../../supabase/migrations/20261204133000_player_messaging_and_event_preview_scope.sql
 \ir ../../supabase/migrations/20261204144500_messaging_and_help_without_authenticator.sql
+\ir ../../supabase/migrations/20261217080850_event_communication_counts.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin
@@ -215,6 +216,7 @@ select public.messaging_api('audience',jsonb_build_object('conversationId',:'ann
 select pg_temp.expect(jsonb_typeof(public.messaging_api('reports',jsonb_build_object('conversationId',:'announcements')))='array','event manager can open moderation reports without MFA');
 select public.messaging_api('send',jsonb_build_object('conversationId',:'announcements','body','Check-in at 08:00','clientId',gen_random_uuid())) as announcement \gset
 select pg_temp.expect(:'announcement'::jsonb->'sender'->>'role'='admin','platform admin posting role is server assigned');
+\ir ../../tests/event-communication-counts.sql
 reset role;
 update public.admin_sidebar_permissions set role='admin' where email='staff@test.test';
 select pg_temp.expect((select sender_role='admin' from messaging.messages where id=(:'announcement'::jsonb->>'id')::uuid),'sent role remains after permission changes');
