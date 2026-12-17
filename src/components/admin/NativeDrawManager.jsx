@@ -25,6 +25,8 @@ import { extractRankedinId } from '../../utils/rankedinLink';
 import { useRankedin } from '../../hooks/useRankedin';
 import DrawBracketPreview from './DrawBracketPreview';
 import MatchScoreDialog from './MatchScoreDialog';
+import { MatchFormatField, RoundFormatFields } from './MatchFormatFields.jsx';
+import { changeCompetitionFormat } from '../../utils/matchFormat.js';
 import RecordedMatchResults from './RecordedMatchResults';
 import { matchScoreText, pricePlacement, buildRankingAwardRows } from '../../utils/matchResult';
 import DrawSchedulingBoard from './DrawSchedulingBoard';
@@ -168,6 +170,16 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
     const [showDrawSetup, setShowDrawSetup] = useState(true);
     const [showDrawConfiguration, setShowDrawConfiguration] = useState(true);
     const [drawFormat, setDrawFormat] = useState('knockout');
+    const [matchRules, setMatchRules] = useState({ sets_to_win: 2, match_tiebreak: false });
+    const changeMatchRules = ({ sets_to_win, match_tiebreak, match_format }) => {
+        setMatchRules({ sets_to_win, match_tiebreak, match_format });
+        if (draft) setDraftDirty(true);
+    };
+    const changeDrawFormat = format => {
+        changeMatchRules(changeCompetitionFormat({ ...matchRules, format: drawFormat }, format));
+        setDrawFormat(format);
+        setDraft(null);
+    };
     const [groupCount, setGroupCount] = useState('4');
     const [advancersPerGroup, setAdvancersPerGroup] = useState('2');
     const [qualificationConfig, setQualificationConfig] = useState(defaultQualification);
@@ -528,6 +540,11 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 setMatchSets(savedSets || []);
                 setShowFormatChoices(false);
                 setDrawFormat(draw.format || 'knockout');
+                setMatchRules({
+                    sets_to_win: draw.scoring_rules?.sets_to_win ?? 2,
+                    match_tiebreak: draw.scoring_rules?.match_tiebreak ?? false,
+                    match_format: draw.draw_kind === 'main' ? draw.scoring_rules?.match_format : undefined,
+                });
                 setGroupCount(String(draw.group_count || 1));
                 setAdvancersPerGroup(String(draw.advancers_per_group || 2));
                 setGroupSeeding(draw.scoring_rules?.group_seeding || 'snake');
@@ -681,7 +698,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         try {
             const hasElimination = ['knockout', 'group_knockout'].includes(draft.format);
             const isGroupDraw = ['group_only', 'group_knockout'].includes(draft.format);
-            const scoringRules = { sets_to_win: 2, golden_point: true, match_tiebreak: false, plate_mode: hasElimination ? plateMode : 'none', playoff_mode: hasElimination ? playoffMode : 'none', seeding_template_percent: Number(seedingTemplate), seeded_team_count: effectiveSeedCount, seeding_placement: 'grouped', ranking_source: rankingSource, player_review: playerReview };
+            const scoringRules = { ...matchRules, golden_point: true, plate_mode: hasElimination ? plateMode : 'none', playoff_mode: hasElimination ? playoffMode : 'none', seeding_template_percent: Number(seedingTemplate), seeded_team_count: effectiveSeedCount, seeding_placement: 'grouped', ranking_source: rankingSource, player_review: playerReview };
             if (isGroupDraw) {
                 const groups = draft.groups.map(group => ({ id: crypto.randomUUID(), name: group.name, display_order: group.display_order }));
                 const groupIds = new Map(draft.groups.map((group, index) => [groupIdFor(group), groups[index].id]));
@@ -869,7 +886,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
         try {
             await onRestartSandbox(divisionId);
             setSavedDraw(null); setDraft(null); setAvailableDraws([]); setMatchSets([]); setSavedGroups([]); setStandings([]);
-            setActiveDrawKind('main'); setDrawFormat('knockout'); setPlateMode('none'); setPlayoffMode('none'); setDraftDirty(false);
+            setActiveDrawKind('main'); setDrawFormat('knockout'); setMatchRules({ sets_to_win: 2, match_tiebreak: false }); setPlateMode('none'); setPlayoffMode('none'); setDraftDirty(false);
             setEditAudit([]); setPreviewAudit([]); setGroupSeeding('snake'); setQualificationConfig(defaultQualification);
             setRecordingMatchId(null); setShowFormatChoices(true); setShowDrawSetup(true); setShowDrawConfiguration(true);
             setRestartConfirmed(false); setWorkspace('setup');
@@ -880,7 +897,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
 
     const publishDraft = async (destination = 'schedule') => {
         if (draftDirty) {
-            toast.error('Update the draft to save your seed changes before publishing.');
+            toast.error('Save your draft changes before publishing.');
             return;
         }
         if (!savedDraw?.id || loadingSaved || savedDraw.status !== 'draft') {
@@ -1599,6 +1616,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
     const lastGroupEdit = groupAudit.find(edit => edit.action === 'group_edit' && !undoneEdits.has(edit.id)
         && (draftDirty ? !edit.created_at : edit.generation === savedDraw?.generated_at));
     const settingsLocked = Boolean(savedDraw && savedDraw.status !== 'draft');
+    const formatConfig = { ...matchRules, format: drawFormat, plate_mode: plateMode, playoff_mode: playoffMode };
     const mainKnockoutMatches = (draft?.matches || []).filter((match) => match.stage === 'knockout');
     const eliminationSeeds = new Map(savedQualification?.advancing?.map((id, index) => [id, index + 1]));
     const elimPreviewMatches = draft?.format === 'group_knockout' ? draft.matches.filter(match => match.stage !== 'group').map(match => {
@@ -1628,6 +1646,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
     const openDivision = (id, requestedStep) => {
         if (!id) { setDivisionId(''); setDrawer(null); return; }
         if (id !== divisionId) {
+            setMatchRules({ sets_to_win: 2, match_tiebreak: false });
             setDivisionId(id); setDraftDirty(false); setSavedDraw(null); setDraft(null); setActiveDrawKind('main');
             setMatchSearch(''); setMatchRound('all'); setEditingMatchId(null); setRecordingMatchId(null);
             setConfirmReopen(false); setShowPublicControls(false); setShowBulkMatchSetup(false);
@@ -1717,7 +1736,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                 <button type="button" disabled={!restartConfirmed || restarting} onClick={restartSandbox} className="mt-3 rounded-lg bg-amber-300 px-4 py-3 text-sm font-bold text-black disabled:opacity-40">{restarting?'Restarting…':`Restart ${division?.name}`}</button>
             </details>}
             {workspace === 'players' && division && !loadingSaved && <>
-                {!settingsLocked && <label className="block max-w-lg text-sm font-semibold text-gray-300">Playing format<select value={drawFormat} onChange={event=>{setDrawFormat(event.target.value);setDraft(null);setShowFormatChoices(false);setWorkflowConfigs(current=>({...current,[divisionId]:{...current[divisionId],format:event.target.value}}));}} className="mt-2 block min-h-11 w-full rounded-lg border border-white/20 bg-[#151515] p-3 text-white"><option value="knockout">Knockout · fixed pairs</option><option value="group_only">Round robin · fixed pairs</option><option value="group_knockout">Groups + knockout · fixed pairs</option><option value="team_americano">Team Americano · fixed pairs</option><option value="americano">Americano · rotating partners</option></select></label>}
+                {!settingsLocked && <label className="block max-w-lg text-sm font-semibold text-gray-300">Playing format<select value={drawFormat} onChange={event=>{changeDrawFormat(event.target.value);setShowFormatChoices(false);setWorkflowConfigs(current=>({...current,[divisionId]:{...current[divisionId],format:event.target.value}}));}} className="mt-2 block min-h-11 w-full rounded-lg border border-white/20 bg-[#151515] p-3 text-white"><option value="knockout">Knockout · fixed pairs</option><option value="group_only">Round robin · fixed pairs</option><option value="group_knockout">Groups + knockout · fixed pairs</option><option value="team_americano">Team Americano · fixed pairs</option><option value="americano">Americano · rotating partners</option></select></label>}
                 {playerPanel}
                 {settingsLocked && <button type="button" onClick={()=>setWorkspace('review')} className="rounded-lg bg-padel-green px-5 py-3 text-sm font-bold text-black">Continue to draw →</button>}
             </>}
@@ -1747,9 +1766,11 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                             ['group_knockout', 'Groups + knockout', 'Round-robin groups followed by an elimination draw.'],
                             ['team_americano', 'Team Americano', 'Fixed partners. Play each team once and collect rally points as a team.'],
                             ['americano', 'Americano', 'Individual players. Rotating partners and a points leaderboard.'],
-                        ].map(([value, title, description]) => <label key={value} className={`cursor-pointer rounded-xl border p-5 ${drawFormat === value ? 'border-padel-green bg-padel-green/5' : 'border-white/15 hover:border-white/40'}`}><span className="flex items-center gap-3"><input type="radio" name="draw-format" value={value} checked={drawFormat === value} disabled={!divisionId || settingsLocked || loadingSaved} onChange={() => { setDrawFormat(value); setShowFormatChoices(false); setDraft(null); }} onClick={() => { if (drawFormat === value) setShowFormatChoices(false); }} className="accent-padel-green" /><strong className="text-white">{title}</strong></span><span className="mt-2 block pl-6 text-sm leading-6 text-gray-400">{description}</span></label>)}</div></fieldset>}
+                        ].map(([value, title, description]) => <label key={value} className={`cursor-pointer rounded-xl border p-5 ${drawFormat === value ? 'border-padel-green bg-padel-green/5' : 'border-white/15 hover:border-white/40'}`}><span className="flex items-center gap-3"><input type="radio" name="draw-format" value={value} checked={drawFormat === value} disabled={!divisionId || settingsLocked || loadingSaved} onChange={() => { changeDrawFormat(value); setShowFormatChoices(false); }} onClick={() => { if (drawFormat === value) setShowFormatChoices(false); }} className="accent-padel-green" /><strong className="text-white">{title}</strong></span><span className="mt-2 block pl-6 text-sm leading-6 text-gray-400">{description}</span></label>)}</div></fieldset>}
 
 
+                        {activeDrawKind === 'main' && <MatchFormatField config={formatConfig} legacy
+                            onChange={changeMatchRules} disabled={settingsLocked || loadingSaved || saving} />}
                         {drawFormat !== 'knockout' && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Round robin groups<select disabled={settingsLocked} value={selectedGroupCount} onChange={event => { setGroupCount(event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white outline-none focus-visible:border-padel-green disabled:cursor-not-allowed disabled:opacity-50">{groupCountOptions.map((count) => <option key={count} value={count} className="text-black">{count === 1 ? '1 group' : `${count} groups`}</option>)}</select><span className="mt-2 block text-xs font-normal leading-4 text-gray-500">{selectedGroupCount === 1 ? `${entries.length} teams play in one round robin.` : `${entries.length} teams are distributed across ${selectedGroupCount} groups.`}</span></label>}
                         {['group_only', 'group_knockout'].includes(drawFormat) && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Group seeding
                             <select disabled={settingsLocked} value={groupSeeding} onChange={event => { setGroupSeeding(event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white">
@@ -1763,6 +1784,8 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
 
 
                     </div>
+                    {activeDrawKind === 'main' && <RoundFormatFields config={formatConfig} legacy bracketSize={eliminationSize}
+                        onChange={changeMatchRules} disabled={settingsLocked || loadingSaved || saving} />}
                     {divisionId && drawFormat !== 'knockout' && <p className="text-sm leading-6 text-gray-300">{entries.reduce((count, entry) => count + 1 + Number(Boolean(entry.player_two_name)), 0)} players · {entries.length} pairs · {selectedGroupCount} groups · {Array.from({ length: selectedGroupCount }, (_, i) => { const size = Math.floor(entries.length / selectedGroupCount) + (i < entries.length % selectedGroupCount ? 1 : 0); return size * (size - 1) / 2; }).reduce((a, b) => a + b, 0)} group matches</p>}
 {drawFormat !== 'group_only' && <fieldset className="rounded-xl border border-white/15 p-4"><legend className="px-2 text-sm font-semibold text-white">Back draws & placements</legend><div className="grid gap-4 md:grid-cols-2">                        {drawFormat !== 'group_only' && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Back draw<select aria-describedby="back-draw-explanation" disabled={settingsLocked} value={Array.isArray(plateMode) ? 'custom' : plateMode} onChange={(event) => { setPlateMode(event.target.value === 'custom' ? [] : event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white outline-none focus-visible:border-padel-green disabled:cursor-not-allowed disabled:opacity-50"><option value="none" className="text-black">No plate</option><option value="double" className="text-black">Double plate · Main + Silver</option><option value="triple" className="text-black">Triple plate · Main + Silver + Bronze</option><option value="custom" className="text-black">Choose placement ranges</option><option value="all" className="text-black">Full placement · play for every position</option></select></label>}
                         {drawFormat !== 'group_only' && <label className="rounded-xl border border-white/10 bg-black/20 p-3 text-sm font-bold text-gray-300">Placement playoff<select disabled={settingsLocked} value={playoffMode} onChange={(event) => { setPlayoffMode(event.target.value); setDraft(null); }} className="mt-2 block w-full rounded-lg border border-white/10 bg-[#151515] px-3 py-2.5 text-white outline-none focus-visible:border-padel-green disabled:cursor-not-allowed disabled:opacity-50"><option value="none" className="text-black">No placement playoff</option><option value="top4" className="text-black">Top 4 · 3rd place playoff</option><option value="top8" disabled={eliminationSize < 8} className="text-black">Top 8 · places 3–8 playoffs</option></select></label>}</div><details className="mt-3 text-xs text-gray-400"><summary className="cursor-pointer py-2">How plates and placement playoffs work</summary><span id="back-draw-explanation" aria-live="polite" className="mt-3 block rounded-lg border border-sky-300/25 bg-sky-300/5 p-3 text-sm font-normal leading-6 text-gray-300"><strong className="block font-bold text-sky-200">{backDrawHelp.title}</strong><span className="mt-1 block">{backDrawHelp.description}</span><span className="mt-2 block text-xs leading-5 text-gray-400">{backDrawHelp.example}</span></span><p className="mt-3">{placementPlayoffExplanation(playoffMode)}</p></details>
