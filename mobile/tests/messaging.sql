@@ -94,6 +94,7 @@ create table public.pro_player_follows(user_id uuid, player_id bigint, category 
 \ir ../../supabase/migrations/20261204133000_player_messaging_and_event_preview_scope.sql
 \ir ../../supabase/migrations/20261204144500_messaging_and_help_without_authenticator.sql
 \ir ../../supabase/migrations/20261217080850_event_communication_counts.sql
+\ir ../../supabase/migrations/20261217085043_registered_event_player_messages.sql
 
 create function pg_temp.expect(ok boolean,label text) returns void language plpgsql as $$begin if ok is distinct from true then raise exception 'FAIL: %',label; end if; end$$;
 create function pg_temp.reject(query text,pattern text) returns void language plpgsql as $$begin

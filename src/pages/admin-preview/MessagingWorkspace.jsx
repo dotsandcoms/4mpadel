@@ -131,14 +131,14 @@ function EventComposer({ view, conversation, announcement }) {
   const summary = analytics?.summary || {};
   const chosen = targetDivisions === null ? null : (audience?.divisions || []).filter(division => targetDivisions.includes(division.id));
   const recipientCount = chosen === null ? audience?.allCount : audience?.selectedCount;
-  const limit = individual ? 300 : 4000;
+  const limit = 4000;
   const valid = !busy && body.trim() && body.length <= limit && conversation?.canSend
     && (!announcement || (individual ? playerAccess && player : !audienceLoading && audience && targetDivisions?.length !== 0));
   useEffect(() => { if (reply) composer.current?.focus(); }, [reply]);
   return <section className="ap-section ap-comms-panel" aria-label="Compose event message">
     <h3>{individual ? 'Private message' : announcement ? 'New announcement' : reply ? 'Reply to a message' : 'Join the discussion'}</h3>
     {announcement && <p className="ap-comms-subtext">{individual
-      ? 'Only the selected player receives this message. New conversations start with an invitation. Replies stay private in Player messages.'
+      ? 'Your message goes straight to the selected player’s inbox. Replies stay private in Player messages.'
       : 'Announcements appear in the 4M app Messages inbox for eligible registered players. Players may also receive a push alert based on their notification settings.'}</p>}
     {announcement ? <Audience view={view} canSend={conversation?.canSend} />
       : <p className="ap-comms-subtext">{count(summary.discussionAudience)} confirmed discussion participants</p>}
@@ -150,7 +150,7 @@ function EventComposer({ view, conversation, announcement }) {
     <label className="ap-comms-field"><span>{reply ? 'Your reply' : 'Message'}</span>
       <textarea id="em-message" ref={composer} disabled={busy || !conversation?.canSend} rows={5} maxLength={limit} value={body} onChange={event => onBody(event.target.value)} />
     </label>
-    <p className="ap-comms-subtext">{Array.from(body).length}/{individual ? '300' : '4,000'} · Push alerts keep your message text private.</p>
+    <p className="ap-comms-subtext">{Array.from(body).length}/4,000 · Push alerts keep your message text private.</p>
     {review && <div className="ap-comms-review"><strong>Review · {selected.title}</strong><p>{body}</p>
       <p>{individual ? `Private message to ${player.name} · #${player.id}` : announcement ? `${chosen ? chosen.map(item => item.name).join(', ') : 'All registered players'} · ${count(recipientCount)} eligible app accounts` : 'Authorised discussion participants'}</p>
     </div>}
