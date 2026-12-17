@@ -34,7 +34,7 @@ const repairedProposal = { ...proposal, rows: [{ ...missingProfile.rows[0], play
 const receipt = { ...identity, reviewToken, confirmedAt: finishedAt, awardCount: 1,
     awards: [{ id: 'fictional-ledger-entry', playerId: '5501', points: 650, roundCode: 'win' }] };
 const awaitingRow = { ...identity, eventName: 'Fixture Nationals', divisionName: 'Mixed Open',
-    state: 'awaiting_review', finishedAt, format: 'group_knockout' };
+    state: 'awaiting_review', finishedAt, format: 'group_only' };
 const repairRow = { eventId: '940052', divisionId: repairDivisionId, drawId,
     eventName: 'Fixture Tournament With a Long Event Name', divisionName: 'Ladies Challenger Doubles Draw',
     state: 'needs_finalisation', finishedAt, format: 'knockout' };

@@ -1,6 +1,7 @@
 import { dayKey, localToday } from '../calendarData.js';
 import { verifyPlayerAccountAccess } from '../playerProfileAccess.js';
 import { readAll } from '../playersData.js';
+import { isRankingDrawFormat } from '../nativeDrawRanking.js';
 
 const eventFields = 'id,event_name,venue,start_date,end_date,sapa_status,is_manual,is_visible,registration_access,sanction_status,event_status,cancelled_at,is_league,is_weekly,is_quick_event,rankedin_id,rankedin_url';
 const divisionFields = 'id,event_id,name,format,is_active,cancelled_at,ranking_tier_id,ranking_category';
@@ -8,9 +9,8 @@ const officialTiers = new Set(['bronze', 'silver', 'gold', 'super gold', 's gold
 const excludedEventStatuses = new Set([
     'draft', 'pending', 'private', 'cancelled', 'canceled', 'withdrawn', 'archived', 'complete', 'completed', 'finished',
 ]);
-const pointsDrawFormats = new Set(['knockout', 'group knockout']);
 const excludedDivisionFormats = new Set([
-    'group', 'groups', 'group only', 'group stage', 'round robin', 'americano', 'team americano', 'mexicano', 'team mexicano',
+    'group', 'groups', 'group stage', 'americano', 'team americano', 'mexicano', 'team mexicano',
 ]);
 const trimmed = value => String(value ?? '').trim();
 const normalized = value => trimmed(value).toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
@@ -105,7 +105,7 @@ export async function loadUpcomingRankingSetup({ client, session, scopeId, signa
         const activeDivisions = eventDivisions.filter(division => division.is_active !== false && !division.cancelled_at);
         const supportsPoints = division => {
             const mainDraw = mainDraws.get(drawKey(event.id, division.id));
-            if (mainDraw) return pointsDrawFormats.has(normalized(mainDraw.format));
+            if (mainDraw) return isRankingDrawFormat(normalized(mainDraw.format).replaceAll(' ', '_'));
             return !linked && !excludedDivisionFormats.has(normalized(division.format));
         };
         const eligibleDivisions = activeDivisions.filter(division => (official || hasRankingTags(division)) && supportsPoints(division));
