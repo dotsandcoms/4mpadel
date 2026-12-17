@@ -51,8 +51,13 @@ keys in EXPO_PUBLIC variables. Existing .env files are not rewritten by this wor
 - Calendar: upcoming/past/saved views, search, city and tier filters, refresh.
 - Native event details: artwork, dates, organiser, divisions, early-bird fees,
   closing states, entries, contacts, directions and schedule saving.
-- Native tournament entry form follows the website Profile → Division/Partner → Review & Pay flow: SAPA points/status, Playtomic level, RankedIn account question, per-division name/email partner search and payer choice, partner-payment acknowledgement, T-shirt sizes, access codes and server-calculated fees/licences.
-- Review & Pay Back restores the preceding form step, including for existing unpaid entries; it does not dismiss registration. Playtomic level and RankedIn yes/no are wizard state, matching the website.
+- Players with a name and mobile number on their 4M profile can continue directly
+  to division selection. The profile step shows SAPA points, licence status and
+  the optional Playtomic level.
+- Tournament entry supports partner search by name or email, payer choice per
+  division, partner-payment acknowledgement, T-shirt sizes, access codes and
+  server-calculated fees and licences.
+- Back from Review & Pay restores the previous step, including for unpaid entries.
 - Paystack uses hosted checkout; `confirm-manual-payment` verifies the reference
   server-side before the app reports success. Pending checkouts can be reopened.
 - Existing registrations, payments and schedules use the website's tables/RLS.
@@ -62,7 +67,8 @@ keys in EXPO_PUBLIC variables. Existing .env files are not rewritten by this wor
   website's platform administrator identities. Test registrations still touch the
   shared database. Do not complete checkout merely to preview a screen.
 
-Existing website flows remain for RankedIn-managed registration, standalone licence purchase,
+Externally managed events open the organiser’s registration link.
+Existing website flows remain for standalone licence purchase,
 paid partner changes, and advanced registration management. Tournament checkout can bundle temporary/annual licences using published commerce settings. Multi-week batch entry remains website-only.
 Sponsor name/logo controls follow event settings and support each player/partner; image uploads use the website’s profile-pics/tshirt-logos event folder and 2MB limit. The native Files picker supports preview, replacement and removal; checkout preserves these fields on the shared registration rows. Weekly entries currently apply
 to the selected date; browse another date to enter additional weeks. Rankings and
