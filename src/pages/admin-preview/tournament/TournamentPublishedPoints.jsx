@@ -1,7 +1,11 @@
+import { useTableSort } from '../useTableSort.jsx';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import { canShowPublicEventCompetition } from '../competition/public-event-competition.ts';
 
 export default function TournamentPublishedPoints({ data, client, readbackRevision }) {
+    const table = useTableSort([
+      ['Position', 'position'], ['Players', 'players'], ['Points per player', 'points'],
+    ]);
     const [result, setResult] = useState(null);
     const request = useRef(null);
     const panelId = useId();
@@ -54,10 +58,10 @@ export default function TournamentPublishedPoints({ data, client, readbackRevisi
             {result?.divisions?.length === 0 && <p role="status">No ranking points are currently published for this event.</p>}
             {result?.divisions?.length > 0 && <div className="tm-table-wrap"><table>
                 <caption className="tm-sr-only">Published ranking points by division</caption>
-                <thead><tr><th scope="col">Position</th><th scope="col">Players</th><th scope="col">Points per player</th></tr></thead>
+                <thead><tr>{table.headers}</tr></thead>
                 {result.divisions.map((division, index) => <tbody key={index}>
                     <tr><th scope="rowgroup" colSpan={3}>{division.name}</th></tr>
-                    {division.rows.map((row, index) => <tr key={index}>
+                    {table.order(division.rows).map((row, index) => <tr key={index}>
                         <td>{row.position}</td><th scope="row">{row.players.join(' / ')}</th><td>{row.points.toLocaleString('en-ZA')}</td>
                     </tr>)}
                 </tbody>)}

@@ -1,3 +1,4 @@
+import { useTableSort } from '../useTableSort.jsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import { americanoStandings, validateAmericanoScore } from './utils/americano.js';
@@ -8,6 +9,13 @@ const SCORABLE = ['pending', 'scheduled', 'in_progress', 'completed'];
 export default function HostRotationResults({
     data, draw, client, act, busy, saving, error, title = 'Americano results', panelId, headingRef, onClose,
 }) {
+    const standingsTable = useTableSort([
+      ['Position', 'position'], [draw.scoring_rules.americano.variant === 'team' ? 'Team' : 'Player', 'name'],
+      ['Played', 'played'], ['Won', 'won'], ['Points', 'points'],
+    ]);
+    const matchesTable = useTableSort([
+      ['Round', 'round'], ['Pair 1', row => pairName(row.one)], ['Pair 2', row => pairName(row.two)], ['Score', 'score'],
+    ]);
     const rotation = draw.scoring_rules.americano;
     const [round, setRound] = useState('all');
     const [review, setReview] = useState(null);
@@ -34,12 +42,8 @@ export default function HostRotationResults({
             </div>
         </div>
         <div className="tm-table-wrap tm-rotation-matches"><table role="table" aria-label="Rotation match scores">
-            <thead role="rowgroup"><tr role="row">
-                <th role="columnheader" scope="col">Round</th><th role="columnheader" scope="col">Pair 1</th>
-                <th role="columnheader" scope="col">Pair 2</th><th role="columnheader" scope="col">Score</th>
-                {editable && <th role="columnheader" scope="col">Actions</th>}
-            </tr></thead>
-            <tbody role="rowgroup">{rotation.fixtures.filter(fixture => round === 'all' || fixture.round === Number(round)).map(fixture => {
+            <thead role="rowgroup"><tr role="row">{matchesTable.headers}{editable && <th scope="col">Actions</th>}</tr></thead>
+            <tbody role="rowgroup">{matchesTable.order(rotation.fixtures.filter(fixture => round === 'all' || fixture.round === Number(round))).map(fixture => {
                 const match = matches.get(fixture.id);
                 return <tr key={fixture.id} role="row">
                     <td role="cell" className="tm-rotation-round"><span className="tm-rotation-cell-label" aria-hidden="true">Round </span>{fixture.round}</td>
@@ -53,8 +57,8 @@ export default function HostRotationResults({
         </table></div>
         <h4>{rotation.variant === 'team' ? 'Team standings' : 'Player standings'}</h4>
         <div className="tm-table-wrap"><table>
-            <thead><tr><th>Position</th><th>{rotation.variant === 'team' ? 'Team' : 'Player'}</th><th>Played</th><th>Won</th><th>Points</th></tr></thead>
-            <tbody>{standings.map(row => <tr key={row.id}><td>{row.position}</td><td>{row.name}</td><td>{row.played}</td><td>{row.won}</td><td>{row.points}</td></tr>)}</tbody>
+            <thead><tr>{standingsTable.headers}</tr></thead>
+            <tbody>{standingsTable.order(standings).map(row => <tr key={row.id}><td>{row.position}</td><td>{row.name}</td><td>{row.played}</td><td>{row.won}</td><td>{row.points}</td></tr>)}</tbody>
         </table></div>
         {finished && <p className="tm-notice">This rotation is complete.</p>}
         {!finished && !editable && <p className="muted">Make the event public to record rotation scores.</p>}

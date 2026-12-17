@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import EventPlayerSearch from './EventPlayerSearch.jsx';
@@ -193,6 +194,11 @@ function ClubTimeProposals({ context, season, round, review, onReload }) {
 
 function ClubFixtures({ context, season, round, event, rows, setRows, dirty, setupDirty, current, pool,
   onSelect, review, onSetup, onReload, signupBlocker, onSignup }) {
+  const table = useTableSort([
+    ['Fixture', row => [names.get(row.homeId), names.get(row.awayId)]],
+    ['Start (SAST)', row => booking(row).starts], ['Court', row => booking(row).court],
+    ['Minutes', row => Number(booking(row).duration) || null],
+  ]);
   const [error, setError] = useState('');
   const allFixtures = fixturesOf(round), hasFixtures = allFixtures.length > 0;
   const editable = current && round.state !== 'completed';
@@ -200,6 +206,8 @@ function ClubFixtures({ context, season, round, event, rows, setRows, dirty, set
   const canPublish = event.is_visible !== false && (event.sanction_status ?? 'approved') === 'approved'
     && (event.registration_access ?? 'public') === 'public';
   const poolFixtures = pool?.fixtures ?? [];
+  const bookings = new Map(rows.map(row => [row.id, row]));
+  const booking = fixture => bookings.get(fixture.id) ?? leagueScheduleRow(fixture);
   const names = new Map(pool?.entries.map(entry => [entry.id, entry.name]));
   function editRows(value) { setError(''); setRows(value); }
   function editRow(id, change) { editRows(rows.map(row => row.id === id ? { ...row, ...change } : row)); }
@@ -232,9 +240,9 @@ function ClubFixtures({ context, season, round, event, rows, setRows, dirty, set
         {editable && poolFixtures.some(fixture => fixture.status === 'unplayed') && <BatchBooking event={event} pool={pool} rows={rows}
           apply={fill => { try { editRows(fill()); } catch (problem) { setError(problem.message); } }}/>}
         <div className="ap-league-table" tabIndex={0} aria-label="Fixture bookings">
-          <table><thead><tr><th scope="col">Fixture</th><th scope="col">Start (SAST)</th><th scope="col">Court</th><th scope="col">Minutes</th>{editable && <th scope="col">Booking</th>}</tr></thead>
-            <tbody>{poolFixtures.map((fixture, index) => {
-              const row = rows.find(item => item.id === fixture.id) ?? leagueScheduleRow(fixture);
+          <table><thead><tr>{table.headers}{editable && <th scope="col">Booking</th>}</tr></thead>
+            <tbody>{table.order(poolFixtures).map((fixture, index) => {
+              const row = booking(fixture);
               const canEdit = editable && fixture.status !== 'played';
               return <tr key={fixture.id}>
                 <th scope="row"><strong>{names.get(fixture.homeId)}</strong><br/>vs {names.get(fixture.awayId)}</th>
@@ -311,6 +319,10 @@ function ClubScoreReports({ context, season, round, review, onReload }) {
 }
 
 function ClubResults({ context, season, round, current, pool, onSelect, review, onReload }) {
+  const table = useTableSort([
+    ['Pos.', 'position'], ['Entry', row => names.get(row.entryId)], ['Played', 'played'], ['Won', 'wins'], ['Lost', 'losses'],
+    ['Sets', row => [row.setsFor, row.setsAgainst]], ['Games', row => [row.gamesFor, row.gamesAgainst]],
+  ]);
   const [unplayedAllowed, setUnplayedAllowed] = useState(false);
   const names = new Map(pool?.entries.map(entry => [entry.id, entry.name]));
   const all = fixturesOf(round), unplayed = all.filter(fixture => fixture.status === 'unplayed').length;
@@ -322,11 +334,8 @@ function ClubResults({ context, season, round, current, pool, onSelect, review, 
       <PoolSelector pools={round.pools} selected={pool.id} onSelect={onSelect}/>
       <div className="ap-club-work-area">
         <div className="ap-league-table ap-club-standings" tabIndex={0} aria-label="Pool standings">
-          <table><thead><tr><th scope="col">Pos.</th><th scope="col">Entry</th>
-            <th scope="col" aria-label="Played"><span className="ap-club-full-heading">Played</span><span className="ap-club-short-heading" aria-hidden="true">Pld</span></th>
-            <th scope="col">Won</th><th scope="col">Lost</th><th scope="col">Sets</th>
-            <th scope="col" aria-label="Games"><span className="ap-club-full-heading">Games</span><span className="ap-club-short-heading" aria-hidden="true">Gms</span></th></tr></thead>
-            <tbody>{pool.standings.map(row => <tr key={row.entryId}><td>{row.position}</td><th scope="row">{names.get(row.entryId)}</th>
+          <table><thead><tr>{table.headers}</tr></thead>
+            <tbody>{table.order(pool.standings).map(row => <tr key={row.entryId}><td>{row.position}</td><th scope="row">{names.get(row.entryId)}</th>
               <td>{row.played}</td><td>{row.wins}</td><td>{row.losses}</td><td>{row.setsFor}–{row.setsAgainst}</td><td>{row.gamesFor}–{row.gamesAgainst}</td></tr>)}</tbody>
           </table>
         </div>

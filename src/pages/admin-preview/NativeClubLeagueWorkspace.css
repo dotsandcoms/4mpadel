@@ -40,7 +40,6 @@
 .ap-club-report-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
 .ap-club-report-summary { display: grid; gap: 4px; overflow-wrap: anywhere; }
 .ap-club-report-summary p { margin: 0; }
-.ap-club-short-heading { display: none; }
 @media (max-width: 720px) {
   .ap-club-pool-layout { grid-template-columns: minmax(0, 1fr); }
   .ap-club-pools { display: flex; flex-wrap: wrap; }
@@ -51,6 +50,5 @@
   .ap-league-table.ap-club-standings table :is(th, td) { box-sizing: border-box; min-width: 0; padding: 8px 3px; overflow-wrap: anywhere; }
   .ap-league-table.ap-club-standings thead th:not(:nth-child(2)) { width: 12.5%; }
   .ap-club-standings td { font-size: 12px; }
-  .ap-club-full-heading { display: none; }
-  .ap-club-short-heading { display: inline; }
+  .ap-club-standings button.ap-column-sort { flex-direction: column; gap: 2px; font-size: 11px; }
 }

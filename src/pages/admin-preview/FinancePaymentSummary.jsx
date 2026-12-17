@@ -3,8 +3,8 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {financePlayerSummary,financeEventSummary} from './financeOverviewData.js';
 import {financeSummaryExcel} from './financeExport.js';
 import {saveAs} from 'file-saver';
-import {sortFinanceRows,financeStatusKey,matchesFinanceStatus} from './financePresentation.js';
-import FinanceSortHeader from './FinanceSortHeader.jsx';
+import {financeStatusKey,matchesFinanceStatus} from './financePresentation.js';
+import { useTableSort } from './useTableSort.jsx';
 
 const money=value=>new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(value/100);
 function Avatar({profile}) {
@@ -17,7 +17,9 @@ export default function FinancePaymentSummary({entries,links,period,onSelect,sta
   const label=kind==='event' ? 'Event' : 'Player';
   const [query,setQuery]=useState('');
   const [page,setPage]=useState(1);
-  const [sort,setSort]=useState({key:'name',direction:'asc'});
+  const table = useTableSort([
+    [label, 'name'], ['Receipts', 'count'], ['Gross', 'gross'], ['Refunds', 'refunds'], ['Net', 'net'],
+  ], { onChange: () => { setPage(1); setExportStatus(''); } });
   const [exporting,setExporting]=useState(false);
   const [exportStatus,setExportStatus]=useState('');
   const active=useRef(false);
@@ -26,7 +28,7 @@ export default function FinancePaymentSummary({entries,links,period,onSelect,sta
   const completeGroups=useMemo(()=>new Map((kind==='event' ? financeEventSummary : financePlayerSummary)(entries,links).map(row=>[row.key,row])),[entries,links,kind]);
   const statuses=[...new Set(entries.map(entry=>financeStatusKey(entry.status)))].sort();
   const needle=query.trim().toLowerCase();
-  const rows=sortFinanceRows(groups.filter(row=>[row.name,row.profile?.id,...row.paymentIds].some(value=>String(value || '').toLowerCase().includes(needle))),sort);
+  const rows=table.order(groups.filter(row=>[row.name,row.profile?.id,...row.paymentIds].some(value=>String(value || '').toLowerCase().includes(needle))));
   const pages=Math.max(1,Math.ceil(rows.length/10));
   const current=Math.min(page,pages);
   return <div className="fo-player-summary">
@@ -45,7 +47,7 @@ export default function FinancePaymentSummary({entries,links,period,onSelect,sta
     }}>{exporting ? 'Preparing Excel…':`Export ${kind} summary Excel`}</button></div>
     {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
     <div className="fo-table-scroll" role="region" aria-label={`${label} payment summary`} tabIndex={0}>
-      <table><thead><tr>{[[label,'name'],['Receipts','count'],['Gross','gross'],['Refunds','refunds'],['Net','net']].map(([title,field])=><FinanceSortHeader key={field} label={title} field={field} sort={sort} onSort={next=>{setSort(next);setPage(1);setExportStatus('');}}/>)}</tr></thead>
+      <table><thead><tr>{table.headers}</tr></thead>
         <tbody>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.key}>
           <th scope="row"><button type="button" className="fo-type-link fo-player" onClick={()=>onSelect(completeGroups.get(row.key))}>{kind==='player' && <Avatar profile={row.profile}/>}<span className="fo-player-copy">{row.name}<small>{row.profile?.id!=null ? `${label} ID: ${row.profile.id}` : `Payment ID: ${[...row.paymentIds][0]}`} · View ledger →</small></span></button></th>
           <td>{row.count}</td><td>{money(row.gross)}</td><td>{money(row.refunds)}</td><td className="fo-entry-amount">{money(row.net)}</td>

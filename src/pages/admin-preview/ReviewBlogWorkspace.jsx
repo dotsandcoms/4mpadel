@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Edit2, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -37,6 +38,10 @@ function editPost(post) {
 }
 
 export default function ReviewBlogWorkspace({ client, session, refreshRevision }) {
+  const table = useTableSort([
+    ['Post', row => [row.title, row.author]], ['Category', row => row.category || 'Uncategorised'],
+    ['Date', row => Date.parse(row.date)], ['Status', 'status'], ['Actions'],
+  ], { onChange: () => setPage(1) });
   const [posts, setPosts] = useState(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -157,7 +162,7 @@ export default function ReviewBlogWorkspace({ client, session, refreshRevision }
     && [post.title, post.author, post.content].some(value => String(value || '').toLowerCase().includes(search)));
   const pages = Math.max(1, Math.ceil(filtered.length / rowsPerPage));
   const selectedPage = Math.min(page, pages);
-  const visible = filtered.slice((selectedPage - 1) * rowsPerPage, selectedPage * rowsPerPage);
+  const visible = table.order(filtered).slice((selectedPage - 1) * rowsPerPage, selectedPage * rowsPerPage);
 
   return <>
     <header className="ap-page-heading">
@@ -181,7 +186,7 @@ export default function ReviewBlogWorkspace({ client, session, refreshRevision }
       </div>
       <section className="ap-section pp-table-wrap">
         <table className="pp-table">
-          <thead><tr><th>Post</th><th>Category</th><th>Date</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr>{table.headers}</tr></thead>
           <tbody>{visible.map(post => <tr key={post.id}>
             <td><strong>{post.title}</strong><small>{post.author || 'Author unassigned'}</small></td>
             <td>{post.category || 'Uncategorised'}</td><td>{String(post.date || '').slice(0, 10)}</td><td>{post.status}</td>

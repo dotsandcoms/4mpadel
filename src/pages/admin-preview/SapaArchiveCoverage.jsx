@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { rankingPublicationLabels } from './sapaMainPublication.js';
@@ -41,6 +42,9 @@ async function readCoverage(client, userId, category, query, signal) {
 }
 
 export default function SapaArchiveCoverage({ client, userId, category, onBack }) {
+  const table = useTableSort([
+    ['Rank', 'rank'], ['Player', 'name'], ['Results', 'resultCount'], ['Archive status', row => statuses[row.status]],
+  ], { pageOnly: true });
   const title = useRef(null);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState({ search: '', page: 1, verifiedAt: null });
@@ -88,8 +92,8 @@ export default function SapaArchiveCoverage({ client, userId, category, onBack }
     {data?.total === 0 && <p>No players match this search.</p>}
     {data?.rows.length > 0 && <div className="of-table ap-sapa-table"><table>
       <caption className="ap-visually-hidden">Saved player points breakdowns</caption>
-      <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Results</th><th scope="col">Archive status</th></tr></thead>
-      <tbody>{data.rows.map(row => <tr key={row.providerId}>
+      <thead><tr>{table.headers}</tr></thead>
+      <tbody>{table.order(data.rows).map(row => <tr key={row.providerId}>
         <td>{row.rank}</td><th scope="row">{row.name}<small>{row.providerId}</small></th>
         <td>{row.resultCount ?? '—'}</td><td>{statuses[row.status]}</td>
       </tr>)}</tbody>

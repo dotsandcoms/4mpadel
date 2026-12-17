@@ -25,12 +25,13 @@ export function findOrganisationPortalEditorEvent(target, membership, events, pe
     return events.find(event => event.organisation_id === membership.id && String(event.id) === target.eventId) ?? null;
 }
 
-export function pendingOrganisationEvents(client, fields) {
+export function pendingOrganisationEvents(client, fields, sort) {
+    const field = ['event_name', 'sapa_status', 'federation_sanction_status'].includes(sort?.field) ? sort.field : 'created_at';
     return client.from('calendar').select(fields, { count: 'exact' })
         .eq('sanction_status', 'pending')
         .not('organisation_id', 'is', null)
         .or('event_status.is.null,event_status.neq.cancelled')
-        .order('created_at', { ascending: false, nullsFirst: false })
+        .order(field, { ascending: sort?.ascending === true, nullsFirst: false })
         .order('id', { ascending: false });
 }
 

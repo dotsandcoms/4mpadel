@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -27,6 +28,16 @@ async function verifyAuthority(client, userId, scopeId) {
 }
 
 export default function FinanceCollectionsWorkspace({ client, session, permissions, scopeId, dashboardScope, refreshRevision = 0 }) {
+  const monthlyTable = useTableSort([
+    ['Month', (_, index) => index], ['Entries', 'entries'], ['Licences', 'licenses'], ['Collections', 'revenue'],
+  ]);
+  const table = useTableSort([
+    ['Event', 'event_name'],
+    ...[
+      ['Entries', 'activeEntries'], ['Current entry payments', 'grossEntryFees'], ['Refund history', 'entryFeesRefunded'],
+      ['4M fees', 'commission'], ['Direct to organiser', 'organiserRetained'], ['Paid out', 'interimPaid'], ['Balance', 'dueToOrg'],
+    ].map(([label, field]) => [label, row => row.settlement[field]]),
+  ], { onChange: () => setPage(1) });
   const [filter, setFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
@@ -64,7 +75,7 @@ export default function FinanceCollectionsWorkspace({ client, session, permissio
   const totals = summarizeEventSettlements(events);
   const pages = Math.max(1, Math.ceil(events.length / pageSize));
   const currentPage = Math.min(page, pages);
-  const visible = events.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visible = table.order(events).slice((currentPage - 1) * pageSize, currentPage * pageSize);
   const refresh = () => setRevision(value => value + 1);
   const figures = collections ? [
     ['Events', integer.format(totals.events)], ['Entries', integer.format(totals.entries)],
@@ -97,7 +108,7 @@ export default function FinanceCollectionsWorkspace({ client, session, permissio
         </header>
         <div className="fo-table-scroll" role="region" aria-label="Event collection figures" tabIndex={0}>
           <table className="fo-detail-table">
-            <thead><tr>{['Event', 'Entries', 'Current entry payments', 'Refund history', '4M fees', 'Direct to organiser', 'Paid out', 'Balance'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+            <thead><tr>{table.headers}</tr></thead>
             <tbody>{visible.map(event => <tr key={event.id}>
               <th scope="row">{canOpenEvent(event.id)
                 ? <Link className="fo-type-link" to={`/admin/event?event=${encodeURIComponent(event.id)}&tab=statement`}>{event.event_name}</Link> : event.event_name}
@@ -123,8 +134,8 @@ export default function FinanceCollectionsWorkspace({ client, session, permissio
       <section className="ap-section fo-breakdown">
         <header className="fo-heading"><div><h2>Collections by month · {collections.year}</h2><p>{money.format(collections.totalRevenue)} total event and licence collections across all years.</p></div></header>
         <div className="fo-table-scroll" role="region" aria-label="Monthly collection figures" tabIndex={0}>
-          <table className="fo-detail-table"><thead><tr>{['Month', 'Entries', 'Licences', 'Collections'].map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
-            <tbody>{collections.monthly.map(row => <tr key={row.name}><th scope="row">{row.name}</th>
+          <table className="fo-detail-table"><thead><tr>{monthlyTable.headers}</tr></thead>
+            <tbody>{monthlyTable.order(collections.monthly).map(row => <tr key={row.name}><th scope="row">{row.name}</th>
               <td>{money.format(row.entries)}</td><td>{money.format(row.licenses)}</td><td>{money.format(row.revenue)}</td></tr>)}</tbody>
           </table>
         </div>

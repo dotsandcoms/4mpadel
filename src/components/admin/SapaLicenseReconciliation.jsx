@@ -1,3 +1,4 @@
+import { useTableSort } from '../../pages/admin-preview/useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Download, Plus, RefreshCw, X } from 'lucide-react';
 import { licenseRpc } from '../../utils/licenses';
@@ -171,6 +172,13 @@ function PaymentForm({ payment, today, onCancel, onSaved, rpc }) {
 }
 
 function MonthlySales({ report, today, onRecord, recording }) {
+  const table = useTableSort([
+    ['Purchase month', 'month'],
+    ...[
+      ['New Full', 'new_full'], ['Renewals', 'renewals'], ['Total Full', 'total'], ['Due to SAPA', 'due_cents'],
+      ['Paid to SAPA', 'paid_cents'], ['Balance', 'balance_cents'],
+    ].map(([label, field]) => [label, field, { className: 'numeric' }]),
+  ]);
   return (
     <section className="license-surface" aria-labelledby="sapa-sales-title">
       <div className="license-panel-heading flex-wrap">
@@ -185,15 +193,10 @@ function MonthlySales({ report, today, onRecord, recording }) {
       <div className="license-table-scroll" role="region" aria-label="Monthly sales table" tabIndex={0}>
         <table className="license-table" aria-labelledby="sapa-sales-title">
           <thead>
-            <tr>
-              <th scope="col">Purchase month</th>
-              {['New Full', 'Renewals', 'Total Full', 'Due to SAPA', 'Paid to SAPA', 'Balance'].map(label => (
-                <th key={label} scope="col" className="numeric">{label}</th>
-              ))}
-            </tr>
+            <tr>{table.headers}</tr>
           </thead>
           <tbody>
-            {report.months.map(row => (
+            {table.order(report.months).map(row => (
               <tr key={row.month}>
                 <td>
                   <strong className="whitespace-nowrap">{monthLabel(row.month)}</strong>
@@ -235,6 +238,10 @@ function MonthlySales({ report, today, onRecord, recording }) {
 }
 
 function PaymentHistory({ report, onRecord, recording }) {
+  const table = useTableSort([
+    ['Date paid', 'paid_on'], ['Amount paid', 'amount_cents', { className: 'numeric' }],
+    ['Bank reference', 'bank_reference'], ['Allocated to purchase months', row => row.allocations.map(item => item.purchase_month)],
+  ]);
   return (
     <section className="license-surface" aria-labelledby="sapa-payments-title">
       <div className="license-panel-heading flex-wrap">
@@ -251,9 +258,8 @@ function PaymentHistory({ report, onRecord, recording }) {
       {!report.payments.length ? <p className="license-empty">No SAPA payments recorded for this year.</p> : (
         <div className="license-table-scroll" role="region" aria-label="Payment history table" tabIndex={0}>
           <table className="license-table" aria-labelledby="sapa-payments-title">
-            <thead><tr><th scope="col">Date paid</th><th scope="col" className="numeric">Amount paid</th>
-              <th scope="col">Bank reference</th><th scope="col">Allocated to purchase months</th></tr></thead>
-            <tbody>{report.payments.map(payment => (
+            <thead><tr>{table.headers}</tr></thead>
+            <tbody>{table.order(report.payments).map(payment => (
               <tr key={payment.id}>
                 <td className="whitespace-nowrap">{dateFormat.format(new Date(payment.paid_on))}</td>
                 <td className="numeric whitespace-nowrap license-table-emphasis">{money(payment.amount_cents)}</td>

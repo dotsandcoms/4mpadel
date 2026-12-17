@@ -1,3 +1,4 @@
+import { useTableSort } from '../../pages/admin-preview/useTableSort.jsx';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
 import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
 import { generateAccessCode, getAccessCodeError, saveEventAccessCode } from '../../utils/eventAccessCode';
@@ -748,6 +749,11 @@ const ageFromDivisionName = (name) => {
 };
 
 const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDate, initialSection, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft, nativeTournamentOnly = false }) => {
+    const divisionsTable = useTableSort([
+      ['Division', 'name'], ['Fee', row => Number(row.entry_fee || 0)], ['Format', 'format'],
+      ['Entries close', row => Date.parse(row.entries_close_at || form.registration_closes_at)],
+      ['License', 'license_required'], ['Maximum teams', row => Number(row.entry_limit) || null],
+    ]);
     const previewTheme = theme === 'preview';
     const organisationBound = previewTheme && Boolean(organisation?.id);
     const guardedEditor = Boolean(renderEditor || previewTheme);
@@ -5274,17 +5280,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     <p className="text-gray-400 text-xs font-bold uppercase tracking-wide mb-3">Division Summary</p>
                                     <table className="w-full text-sm text-left min-w-[640px]">
                                         <thead>
-                                            <tr className="text-xs text-gray-500 border-b border-white/10">
-                                                <th className="py-2 pr-3 font-bold">Division</th>
-                                                <th className="py-2 pr-3 font-bold">Fee</th>
-                                                <th className="py-2 pr-3 font-bold">Format</th>
-                                                <th className="py-2 pr-3 font-bold">Entries close</th>
-                                                <th className="py-2 pr-3 font-bold">License</th>
-                                                <th className="py-2 font-bold">Maximum teams</th>
-                                            </tr>
+                                            <tr className="text-xs text-gray-500 border-b border-white/10">{divisionsTable.headers}</tr>
                                         </thead>
                                         <tbody>
-                                            {namedDivisions.map((d) => {
+                                            {divisionsTable.order(namedDivisions).map((d) => {
                                                 const closeLabel = d.entries_close_at
                                                     ? formatDateTimeLabel(d.entries_close_at)
                                                     : (form.registration_closes_at

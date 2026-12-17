@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, CalendarDays, ChevronRight, Search, Layers, Radio, CircleCheck, CircleHelp, Check, RefreshCw, MinusCircle } from 'lucide-react';
@@ -83,6 +84,21 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     activeEventEntries(registrations).forEach(row => result.set(String(row.event_id), (result.get(String(row.event_id)) || 0) + 1));
     return result;
   }, [registrations]);
+  const table = useTableSort([
+    ['Event / organiser', row => [row.event_name, row.organisations?.name || row.organiser_name]],
+    ['Dates / host club', row => Date.parse(row.start_date)], ['Event tier', row => row.sapa_status || 'Untiered'],
+    ['Registration closes in', row => Date.parse(row.registration_closes_at)],
+    ['Entries', row => canReadSnapshots ? snapshotFor(Number(row.id))?.entries : entries.get(String(row.id)) || 0, { pageOnly: canReadSnapshots }],
+    ['Collected / billed', row => {
+      const stats = canReadSnapshots ? snapshotFor(Number(row.id)) : null;
+      return stats && [stats.collected, stats.billed];
+    }, { pageOnly: true }],
+    ['Licence status', row => {
+      const counts = canReadSnapshots ? snapshotFor(Number(row.id))?.licenses : null;
+      return counts && [counts.full, counts.temp, counts.none];
+    }, { pageOnly: true }],
+    ['Event status', 'managerStage'], [''],
+  ], { onChange: local => { if (!local) setPage(1); if (list.current) list.current.scrollTop = 0; } });
   const search = query.toLowerCase();
   const matching = managedEvents.filter(event => [event.event_name, event.venue, event.city, event.organisations?.name, event.organiser_name]
     .some(value => String(value || '').toLowerCase().includes(search)));
@@ -101,7 +117,9 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const removalOpen = canRemove && removal && removal.client === client && removal.userId === session.user.id;
   const pages = Math.max(1, Math.ceil(filtered.length / 50));
   const current = Math.min(page, pages);
-  const pageEvents = filtered.slice((current - 1) * 50, current * 50);
+  // Finance and licence summaries are loaded for these IDs only. Sorting those
+  // columns must not change the set of IDs or restart the summary request.
+  const pageEvents = table.orderBeforePaging(filtered).slice((current - 1) * 50, current * 50);
   const pageKey = JSON.stringify(pageEvents.map(event => Number(event.id)));
   const snapshotKey = JSON.stringify([userId, scopeId, pageKey, summaryRetry]);
   const currentSnapshot = canReadSnapshots && snapshotState?.key === snapshotKey && snapshotState.client === client
@@ -160,7 +178,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       <progress aria-label="Event totals loading" value={loadedSummaries} max={pageEvents.length} />
       <span>{loadedSummaries} of {pageEvents.length} events updated</span></div>}
     {currentSnapshot?.error && <p role="alert">{loadedSummaries ? 'Remaining event totals unavailable.' : 'Event totals unavailable.'} {currentSnapshot.error} <button className="ap-text-button" onClick={() => setSummaryRetry(value => value + 1)}>Retry totals</button></p>}
-    <div ref={list} className="pp-table-wrap" tabIndex={0} role="region" aria-label="Event totals"><table className="pp-table em-table"><thead><tr>{['Event / organiser', 'Dates / host club', 'Event tier', 'Registration closes in', 'Entries', 'Collected / billed', 'Licence status', 'Event status', ''].map((name, i) => <th key={i} scope="col">{name}</th>)}</tr></thead><tbody>{pageEvents.map(event => {
+    <div ref={list} className="pp-table-wrap" tabIndex={0} role="region" aria-label="Event totals"><table className="pp-table em-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.orderPage(pageEvents).map(event => {
       const status = completionKnown ? event.managerStage : checkingCompletion ? 'Checking status…' : 'Status unavailable';
       const deadline = registrationCloseState(event.registration_closes_at);
       const snapshot = canReadSnapshots ? snapshotFor(Number(event.id)) : null;

@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
 import PaystackGateway from './PaystackGateway.jsx';
@@ -44,6 +45,12 @@ export default function PaymentsWorkspace(props) {
 }
 
 function RecordedPayments({session,permissions,scopeId,client=supabase,refreshRevision=0}) {
+  const table = useTableSort([
+    ['Date', row => Date.parse(row.created_at)], ['Reference / payment ID', row => row.reference || row.id],
+    ['Player / event', row => [row.players?.name, row.calendar?.event_name]], ['Status', row => financeStatusKey(row.status)],
+    ['Environment', row => row.is_test == null ? 'Unspecified' : row.is_test ? 'Test' : 'Live'],
+    ['Amount', row => row.amount == null ? null : Number(row.amount)],
+  ], { onChange: () => { setPage(1); setExportStatus(''); } });
   const [state,setState]=useState({loading:true});
   const [reload,setReload]=useState(0);
   const [filters,setFilters]=useState({query:'',status:'',environment:'live',from:'',to:''});
@@ -73,7 +80,7 @@ function RecordedPayments({session,permissions,scopeId,client=supabase,refreshRe
   },[allowed,client,session?.user?.id,permissions?.role,scopeId,reload,refreshRevision]);
   if(!allowed)return <section className="ap-section"><h1>Payments / Paystack</h1><p>Recorded payments require platform super-admin access. Use Finance reports for your organisation’s event payments.</p></section>;
   const invalid=filters.from && filters.to && filters.from>filters.to;
-  const rows=invalid ? []:sortRecordedPayments(filterRecordedPayments(state.rows || [],filters),sort);
+  const rows=invalid ? []:table.order(sortRecordedPayments(filterRecordedPayments(state.rows || [],filters),sort));
   const pages=Math.max(1,Math.ceil(rows.length/10)),current=Math.min(page,pages);
   const update=(key,value)=>{setFilters(f=>({...f,[key]:value}));setPage(1);setExportStatus('');};
   const exportPayments=async()=>{
@@ -81,7 +88,7 @@ function RecordedPayments({session,permissions,scopeId,client=supabase,refreshRe
     if(!context?.active || exporting || state.loading || state.error || invalid || !rows.length)return;
     setExporting(true);setExportStatus('');
     try {
-      const buffer=await recordedPaymentsExcel(rows,{...filters,sort});
+      const buffer=await recordedPaymentsExcel(rows,{...filters,sort:table.description || sort});
       if(!context.active)return;
       saveAs(new Blob([buffer],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'4m-recorded-paystack-payments.xlsx');
       setExportStatus(`Excel prepared with ${rows.length} records using the filters selected when export started.`);
@@ -97,11 +104,11 @@ function RecordedPayments({session,permissions,scopeId,client=supabase,refreshRe
       <label className="fo-status-filter">Status<SearchableDropdown value={filters.status} onChange={e=>update('status',e.target.value)}><option value="">All statuses</option>{statuses.map(status=><option key={status} value={status}>{status}</option>)}</SearchableDropdown></label>
       <label className="fo-status-filter">Environment<SearchableDropdown value={filters.environment} onChange={e=>update('environment',e.target.value)}><option value="live">Live</option><option value="test">Test</option><option value="unknown">Unspecified</option><option value="all">All environments</option></SearchableDropdown></label>
     </div>
-    <div className="fo-ledger-filters"><DatePicker label="Start date" value={filters.from} onChange={value=>update('from',value)}/><DatePicker label="End date" value={filters.to} onChange={value=>update('to',value)}/><label className="fo-status-filter">Sort by<SearchableDropdown value={sort} onChange={e=>{setSort(e.target.value);setPage(1);setExportStatus('');}}><option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="amount-desc">Highest amount</option><option value="amount-asc">Lowest amount</option><option value="player-asc">Player A–Z</option><option value="player-desc">Player Z–A</option><option value="event-asc">Event A–Z</option><option value="event-desc">Event Z–A</option></SearchableDropdown></label><button className="ap-secondary" onClick={()=>{setFilters({query:'',status:'',environment:'live',from:'',to:''});setSort('date-desc');setPage(1);setExportStatus('');}}>Reset filters</button></div>
+    <div className="fo-ledger-filters"><DatePicker label="Start date" value={filters.from} onChange={value=>update('from',value)}/><DatePicker label="End date" value={filters.to} onChange={value=>update('to',value)}/><label className="fo-status-filter">Sort by<SearchableDropdown value={table.label ? 'column' : sort} onChange={e=>{table.reset();setSort(e.target.value);setPage(1);setExportStatus('');}}>{table.label && <option value="column" disabled>{table.description}</option>}<option value="date-desc">Newest first</option><option value="date-asc">Oldest first</option><option value="amount-desc">Highest amount</option><option value="amount-asc">Lowest amount</option><option value="player-asc">Player A–Z</option><option value="player-desc">Player Z–A</option><option value="event-asc">Event A–Z</option><option value="event-desc">Event Z–A</option></SearchableDropdown></label><button className="ap-secondary" onClick={()=>{setFilters({query:'',status:'',environment:'live',from:'',to:''});table.reset();setSort('date-desc');setPage(1);setExportStatus('');}}>Reset filters</button></div>
     {invalid && <p role="alert">End date must be on or after start date.</p>}
     {state.loading ? <RecordLoading label="Loading recorded payments…" count={state.loaded ?? 0} detail="Reading payments and linked player/event details in batches. The list will appear when loading is complete. Larger histories may take longer."/> : state.error ? <div role="alert"><p>Payments could not be loaded: {state.error}</p><button className="ap-secondary" onClick={()=>setReload(n=>n+1)}>Try again</button></div> : <>
       <p role="status">{rows.length} matching payment records · Amounts shown are recorded transaction amounts, not confirmed receipts for unsuccessful payments.</p>
-      <div className="fo-table-scroll" role="region" aria-label="Recorded Paystack payments" tabIndex={0}><table className="fo-detail-table"><colgroup>{[12,23,32,10,10,13].map((width,index)=><col key={index} style={{width:`${width}%`}}/>)}</colgroup><thead><tr><th>Date</th><th>Reference / payment ID</th><th>Player / event</th><th>Status</th><th>Environment</th><th>Amount</th></tr></thead><tbody>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.id}>
+      <div className="fo-table-scroll" role="region" aria-label="Recorded Paystack payments" tabIndex={0}><table className="fo-detail-table"><colgroup>{[12,23,32,10,10,13].map((width,index)=><col key={index} style={{width:`${width}%`}}/>)}</colgroup><thead><tr>{table.headers}</tr></thead><tbody>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.id}>
         <td>{financeDate(row.created_at) || 'Not recorded'}</td><td><button className="fo-type-link" onClick={()=>setSelectedPayment(row)}>{row.reference || `Payment #${row.id}`}</button><small className="fo-note" style={{display:'block'}}>Payment {row.id} · {row.payment_type || 'Unspecified type'} · View details →</small></td><td><PaymentIdentity key={`${row.player_id}-${row.players?.image_url}`} row={row}/></td>
         <td><span className={`ap-status ap-status--${financeStatusTone(row.status)}`}>{financeStatusKey(row.status)}</span></td><td>{row.is_test===true ? 'Test':row.is_test===false ? 'Live':'Unspecified'}</td><td>{row.amount!=null && Number.isFinite(Number(row.amount)) ? new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(Number(row.amount)):'Not recorded'}</td>
       </tr>)}</tbody></table></div>

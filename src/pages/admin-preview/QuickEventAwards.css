@@ -37,7 +37,7 @@
   width: 100%;
   min-height: 40px;
 }
-.ap-places [role=row] { grid-template-columns: 46px minmax(0,1fr) 64px; }
+.ap-places [role=row] { grid-template-columns: 64px minmax(0,1fr) 76px; }
 .ap-places [role=row] > :last-child { text-align: right; }
 .ap-places [role=row]:first-child {
   position: sticky;

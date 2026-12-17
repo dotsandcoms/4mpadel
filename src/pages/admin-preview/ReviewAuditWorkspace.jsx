@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -10,6 +11,10 @@ import './ReviewSettingsWorkspace.css';
 const categories = ['REGISTRATION', 'PAYMENT', 'DRAW', 'EVENT', 'ADMIN', 'SYSTEM'];
 
 export default function ReviewAuditWorkspace({ client, permissions, scope, refreshRevision }) {
+  const { headers, order, serverOrder } = useTableSort([
+    ['Date', 'created_at'], ['Event', row => subject(row.event_id), { pageOnly: true }],
+    ['Action', 'summary'], ['Actor', 'actor'], ['Details'],
+  ], { server: true, onChange: local => { if (!local) setPage(1); } });
   const allowAll = permissions.role === 'super_admin' && scope.id === 'all';
   const [events, setEvents] = useState(null);
   const [eventId, setEventId] = useState('');
@@ -21,7 +26,7 @@ export default function ReviewAuditWorkspace({ client, permissions, scope, refre
   const [result, setResult] = useState(null);
   const [eventsError, setEventsError] = useState('');
   const [selected, setSelected] = useState(null);
-  const requestKey = JSON.stringify([eventId, category, query, page, revision, refreshRevision]);
+  const requestKey = JSON.stringify([eventId, category, query, page, revision, refreshRevision, serverOrder]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -43,11 +48,11 @@ export default function ReviewAuditWorkspace({ client, permissions, scope, refre
     if (!events || (!allowAll && !eventId)) return;
     const controller = new AbortController();
     setResult(null);
-    loadAuditPage(client, { events, eventId, allowAll, category, search: query, offset: (page - 1) * auditPageSize, signal: controller.signal })
+    loadAuditPage(client, { events, eventId, allowAll, category, search: query, sort: serverOrder, offset: (page - 1) * auditPageSize, signal: controller.signal })
       .then(data => { if (!controller.signal.aborted) setResult({ ...data, key: requestKey }); })
       .catch(() => { if (!controller.signal.aborted) setResult({ error: 'Audit records could not be loaded.', key: requestKey }); });
     return () => controller.abort();
-  }, [client, events, eventId, allowAll, category, query, page, requestKey]);
+  }, [client, events, eventId, allowAll, category, query, page, requestKey, serverOrder]);
 
   const view = result?.key === requestKey ? result : null;
   const error = eventsError || view?.error;
@@ -74,8 +79,8 @@ export default function ReviewAuditWorkspace({ client, permissions, scope, refre
     </form>
     {error ? <p className="ap-data-notice" role="alert">{error}</p> : !allowAll && events?.length === 0 ? <p>No authorised event records are available.</p> : !view ? <RecordLoading label="Loading audit log…" /> :
       <section className="ap-section pp-table-wrap">
-        <table className="pp-table"><thead><tr><th>Date</th><th>Event</th><th>Action</th><th>Actor</th><th>Details</th></tr></thead>
-          <tbody>{view.rows.map(item => <tr key={item.id}><td>{date(item.created_at)}</td><td>{subject(item.event_id)}</td>
+        <table className="pp-table"><thead><tr>{headers}</tr></thead>
+          <tbody>{order(view.rows).map(item => <tr key={item.id}><td>{date(item.created_at)}</td><td>{subject(item.event_id)}</td>
             <td>{item.summary}<small>{item.category}</small></td><td>{item.actor_email || item.actor_role}</td>
             <td><button className="ap-secondary" type="button" onClick={() => setSelected(item)}>Open activity <ArrowRight size={15}/></button></td></tr>)}</tbody>
         </table>

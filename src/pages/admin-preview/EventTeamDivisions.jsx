@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import React from 'react';
 import { ChevronDown } from 'lucide-react';
 import { nativeTeamSeedSummary } from './teamDivisions.js';
@@ -21,7 +22,17 @@ export function EventTeamGroupStatus({ name, registration, checklist, canEdit, o
   </div>;
 }
 
-export default function EventTeamDivisions({ groups, renderTeam, formatMoney }) {
+function TeamTable({ teams, renderTeam, personName, registrationEligibility }) {
+  const table = useTableSort([
+    ['Seed', 'seed'], ['Players', team => team.players.map(personName)],
+    ['Payment', team => team.players.map(player => player._paymentDisplay.label)],
+    ['Amount paid', team => team.players.map(player => player._entryAmount)],
+    ['Licence status', team => team.players.map(player => registrationEligibility(player).label)], ['Manage'],
+  ], { grid: true });
+  return <><div className="ap-team-row ap-event-demo-head">{table.headers}</div>{table.order(teams).map(renderTeam)}</>;
+}
+
+export default function EventTeamDivisions({ groups, renderTeam, formatMoney, personName, registrationEligibility }) {
   return <div className="ap-team-divisions">
     {groups.length === 0 && <p className="ap-empty-inline">No teams match these filters.</p>}
     {groups.map(group => <details className="ap-section ap-team-division" key={group.key || group.name}>
@@ -35,7 +46,7 @@ export default function EventTeamDivisions({ groups, renderTeam, formatMoney }) 
         <ChevronDown size={18} aria-hidden="true" />
       </summary>
       <div className="ap-event-demo-table">
-        {group.teams.length ? <><div className="ap-team-row ap-event-demo-head"><span>Seed</span><span>Players</span><span>Payment</span><span>Amount paid</span><span>Licence status</span><span>Manage</span></div>{group.teams.map(renderTeam)}</>
+        {group.teams.length ? <TeamTable teams={group.teams} {...{ renderTeam, personName, registrationEligibility }} />
           : <p className="ap-empty-inline">No teams in this division.</p>}
       </div>
     </details>)}

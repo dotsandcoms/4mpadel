@@ -121,7 +121,10 @@
 }
 @container licences (max-width:760px) {
   .lw-months > header, .lw-months footer { padding:14px; }
-  .lw-months thead { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+  .lw-months thead { display: block; }
+  .lw-months thead tr { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 8px 14px; }
+  .lw-months thead tr th:nth-child(n) { padding: 0; border: 0; width: auto; }
+  .lw-months thead th:not(:has(button)) { display: none; }
   .lw-months :is(table,tbody) { display:block; }
   .lw-months tbody tr {
     display:grid; grid-template-columns:1fr 1fr 1.2fr; align-items:center; gap:9px;

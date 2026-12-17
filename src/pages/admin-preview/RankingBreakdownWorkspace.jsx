@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { rankingPublicationLabels } from './sapaMainPublication.js';
 import { rankingBreakdownColumns, rankingBreakdownCsvLimit, readRankingBreakdownCsv, requestRankingBreakdown } from './rankingBreakdownPublication.js';
@@ -170,6 +171,10 @@ export default function RankingBreakdownWorkspace({ client, userId, scopeId, edi
 }
 
 function BreakdownReview({ proposal, busy, onCancel, onPublish }) {
+  const table = useTableSort([
+    ['Player', 'playerName'], ['Event and division', row => [row.eventName, row.divisionName]],
+    ['Position', 'position'], ['Result points', 'points'], ['Counted', 'counted'], ['Ranking points', 'rankingPoints'],
+  ], { onChange: () => setPage(0) });
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
   const title = useRef(null);
@@ -179,7 +184,7 @@ function BreakdownReview({ proposal, busy, onCancel, onPublish }) {
   const rows = search ? proposal.rows.filter(row => [row.playerName, row.playerId, row.eventName, row.divisionName]
     .some(value => value.toLowerCase().includes(search))) : proposal.rows;
   const start = page * pageSize;
-  const visible = rows.slice(start, start + pageSize);
+  const visible = table.order(rows).slice(start, start + pageSize);
   return <div className="ap-sapa-breakdown-review" aria-labelledby={titleId}>
     <h3 id={titleId} tabIndex={-1} ref={title}>Review points breakdown</h3>
     <p><strong>{proposal.rowCount.toLocaleString()} results · {proposal.playerCount.toLocaleString()} players</strong></p>
@@ -192,8 +197,7 @@ function BreakdownReview({ proposal, busy, onCancel, onPublish }) {
       onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
     <div className="of-table ap-sapa-breakdown-table" tabIndex={0} role="region" aria-label="Reviewed ranking results"><table>
       <caption className="ap-visually-hidden">Results included in the reviewed points breakdown</caption>
-      <thead><tr><th scope="col">Player</th><th scope="col">Event and division</th><th scope="col">Position</th>
-        <th scope="col">Result points</th><th scope="col">Counted</th><th scope="col">Ranking points</th></tr></thead>
+      <thead><tr>{table.headers}</tr></thead>
       <tbody>{visible.map(row => <tr key={`${row.playerId}:${row.eventId}:${row.divisionId}`}>
         <th scope="row">{row.playerName}<small>4M ID {row.playerId}</small></th>
         <td>{row.eventName}<small>{row.divisionName} · <time dateTime={row.eventDate}>{displayDate(row.eventDate)}</time>

@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import RecordLoading from './RecordLoading.jsx';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -17,6 +18,10 @@ const perPage = 12;
 const fieldValue = value => value && typeof value === 'object' ? JSON.stringify(value) : String(value ?? 'Not recorded');
 
 export default function ClubGoogleSyncWorkspace({ client, session, scopeId, onOpenClub }) {
+  const table = useTableSort([
+    ['Club', row => row.clubs.name], ['Google listing', 'google_name'],
+    ['Match', row => isGoogleLinked(row.clubs) ? 'Applied' : matchLabels[row.match_status] || row.match_status], ['Review'],
+  ], { onChange: () => setPage(1) });
   const userId = session?.user?.id;
   const [list, setList] = useState({ loading: true });
   const [revision, reload] = useState(0);
@@ -87,8 +92,7 @@ export default function ClubGoogleSyncWorkspace({ client, session, scopeId, onOp
         <option value="pending">All pending</option>{Object.entries(matchLabels).map(([id,label]) => <option value={id} key={id}>{label}</option>)}
         <option value="applied">Applied</option>
       </SearchableDropdown></label>
-      <div className="fo-table-scroll"><table className="fo-detail-table"><thead><tr><th scope="col">Club</th><th scope="col">Google listing</th>
-        <th scope="col">Match</th><th scope="col">Review</th></tr></thead><tbody>{rows.slice((current-1)*perPage,current*perPage).map(row =>
+      <div className="fo-table-scroll"><table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.order(rows).slice((current-1)*perPage,current*perPage).map(row =>
           <tr key={row.id}><td>{row.clubs.name}<small>{row.clubs.city}</small></td><td>{row.google_name || 'No recorded listing'}<small>{row.google_address}</small></td>
             <td>{isGoogleLinked(row.clubs) ? 'Applied' : matchLabels[row.match_status] || row.match_status}
               {row.conflict_note && <small>{row.conflict_note}</small>}</td>

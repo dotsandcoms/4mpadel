@@ -37,7 +37,7 @@
 .ax-event-count { color: var(--ap-info); font-weight: 650; }
 .ax-mobile-label { display: none; }
 @media (max-width: 1100px) {
-  .ax-directory-head { display: none; }
+  .ax-directory-head { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .ax-directory-row { grid-template-columns: minmax(0, 1fr) auto 18px; }
   .ax-directory-person { grid-column: 1; }
   .ax-directory-row > svg { grid-column: 3; grid-row: 1; }

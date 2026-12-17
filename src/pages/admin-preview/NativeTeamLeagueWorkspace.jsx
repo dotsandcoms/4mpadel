@@ -1,3 +1,4 @@
+import { useTableSort } from './useTableSort.jsx';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
 import { buildTeamLeagueStandingsByPool, getTeamLeagueFixtureResult } from '../../utils/nativeTeamLeagueStandings.js';
@@ -169,6 +170,13 @@ function ScheduleAutofill({ event, season, setRows }) {
 }
 
 function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openReview, openFixtureMove, signupBlocker, openSignup, openTeamSetup }) {
+  const table = useTableSort([
+    ['Fixture', row => teamPair(season, row).map(team => team.name)],
+    ...(season.pools?.length ? [['Pool', row => poolNames.get(row.poolId)]] : []),
+    ['Starts (SAST)', row => draft ? byFixture.get(row.id).starts : row.startsAt],
+    ['Court', row => draft ? byFixture.get(row.id).court : row.court],
+    ['Duration (min)', row => draft ? Number(byFixture.get(row.id).duration) || null : row.durationMinutes],
+  ]);
   const [chosenRound, setChosenRound] = useState(null);
   const [poolFilter, setPoolFilter] = useState('all');
   const [error, setError] = useState('');
@@ -261,8 +269,8 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
       </div>
     </header>
     {draft && !rows.some(row => row.starts || row.court.trim()) && <ScheduleAutofill event={event} season={season} setRows={setRows} />}
-    <div className="ap-league-table"><table><thead><tr><th>Fixture</th>{pools.length > 0 && <th>Pool</th>}<th>Starts (SAST)</th><th>Court</th><th>Duration (min)</th>{published && <th>Booking</th>}</tr></thead><tbody>
-      {visibleFixtures.filter(fixture => fixture.round === round).map(fixture => {
+    <div className="ap-league-table"><table><thead><tr>{table.headers}{published && <th scope="col">Booking</th>}</tr></thead><tbody>
+      {table.order(visibleFixtures.filter(fixture => fixture.round === round)).map(fixture => {
         const name = teamPair(season, fixture).map(team => team.name).join(' vs ');
         const row = byFixture.get(fixture.id);
         return <tr key={fixture.id}><th scope="row">{name}</th>
@@ -339,7 +347,23 @@ function CaptainScoreReports({ context, season, openScoreReport, refreshLeague, 
   </section>;
 }
 
+function PoolStandings({ rows }) {
+  const table = useTableSort([
+    ['Position', 'position'], ['Team', 'teamName'], ['Played', 'played'], ['Won', 'wins'], ['Drawn', 'draws'], ['Lost', 'losses'],
+    ['Game difference', 'gameDifference'], ['Set difference', 'setDifference'], ['Points', 'points'],
+  ]);
+  return <div className="ap-league-table"><table><thead><tr>{table.headers}</tr></thead>
+    <tbody>{table.order(rows).map(row => <tr key={row.teamId}><td>{row.position}{row.tied && ' (tied)'}</td><th scope="row">{row.teamName}</th>
+      <td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.gameDifference}</td><td>{row.setDifference}</td><td><strong>{row.points}</strong></td></tr>)}</tbody>
+  </table></div>;
+}
+
 function LeagueResults({ context, season, openScore, openScoreReport, refreshLeague, scoreReportsHeading, openReview, openParticipation }) {
+  const fixturesTable = useTableSort([
+    ['Fixture', row => teamPair(season, row.fixture).map(team => team.name)],
+    ...(season.pools?.length ? [['Pool', row => poolNames.get(row.fixture.poolId)]] : []),
+    ['Round', row => row.fixture.round], ['Games', row => row.result && [row.result.homeGames, row.result.awayGames]],
+  ]);
   const [filter, setFilter] = useState('unfinished');
   const [round, setRound] = useState('all');
   const [poolFilter, setPoolFilter] = useState('all');
@@ -373,8 +397,8 @@ function LeagueResults({ context, season, openScore, openScoreReport, refreshLea
           {completed && <button type="button" className="ap-primary" onClick={openParticipation}>Player participation <ArrowRight size={15} /></button>}
         </div>
       </header>
-      {showing.length ? <div className="ap-league-table"><table><thead><tr><th>Fixture</th>{pools.length > 0 && <th>Pool</th>}<th>Round</th><th>Games</th>{!completed && <th scope="col">Action</th>}</tr></thead><tbody>
-        {showing.map(({ fixture, result }) => <tr key={fixture.id}>
+      {showing.length ? <div className="ap-league-table"><table><thead><tr>{fixturesTable.headers}{!completed && <th scope="col">Action</th>}</tr></thead><tbody>
+        {fixturesTable.order(showing).map(({ fixture, result }) => <tr key={fixture.id}>
           <th scope="row">{teamPair(season, fixture).map(team => team.name).join(' vs ')}</th>
           {pools.length > 0 && <td>{poolNames.get(fixture.poolId)}</td>}<td>{fixture.round}</td>
           <td>{result ? `${result.homeGames}–${result.awayGames}` : 'Awaiting result'}</td>
@@ -389,10 +413,7 @@ function LeagueResults({ context, season, openScore, openScoreReport, refreshLea
       <p>{season.rules.winPoints} points for a win · {season.rules.drawPoints} for a draw · {season.rules.lossPoints} for a loss</p>
       {standings.map(({ poolId, poolName, rows }) => <section key={poolId || 'league'} aria-label={poolName ? `${poolName} standings` : undefined}>
         {poolName && <h4>{poolName}</h4>}
-        <div className="ap-league-table"><table><thead><tr>{['Position', 'Team', 'Played', 'Won', 'Drawn', 'Lost', 'Game difference', 'Set difference', 'Points'].map(title => <th key={title}>{title}</th>)}</tr></thead>
-          <tbody>{rows.map(row => <tr key={row.teamId}><td>{row.position}{row.tied && ' (tied)'}</td><th scope="row">{row.teamName}</th>
-            <td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.gameDifference}</td><td>{row.setDifference}</td><td><strong>{row.points}</strong></td></tr>)}</tbody>
-        </table></div>
+        <PoolStandings rows={rows} />
       </section>)}
     </section>
   </div>;
