@@ -235,3 +235,54 @@ test('one federation opens a request queue, reviews the selected event and shows
     await page.waitForFunction(() => document.body.innerText.includes('No decisions are waiting for review.'));
     assert.deepEqual(errors, []);
   });
+
+test('SAPA and calendar reviewers see only active categories and approve the reviewed selection', { timeout: 35000 }, async t => {
+  const { outputFiles } = await build({
+    bundle: true, write: false, outdir: 'out', platform: 'browser', jsx: 'automatic',
+    loader: { '.woff2': 'dataurl', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
+    define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
+    stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
+      import { createRoot } from 'react-dom/client';
+      import './src/HostedAdminReview.css';
+      import './src/pages/AdminPreview.css';
+      import Panel from './src/pages/admin-preview/EntityDecisionPanel.jsx';
+      const { client, session, events } = (${fixture.toString()})();
+      const target = events[5];
+      Object.assign(target, { sapa_sanction_key: 'key', sapa_status: 'Silver' });
+      target.tournament_divisions.forEach((d, i) => { d.requested_ranking_category = [2,3,1][i] });
+      const root = createRoot(document.getElementById('app'));
+      client.rpc = async (name, args) => {
+        if (name !== 'decide_sapa_sanction') return {data: true};
+        window.approved = args;
+        return { data: { event_id: '6', status: 'approved', published: true } };
+      };
+      window.render = platform => root.render(<Panel key={String(platform)} client={client} session={session}
+        scopeId="all" kind={platform ? 'organisations' : 'federations'}
+        entity={platform ? { id: 'host' } : { id: 'fed', slug: 'sapa', short_name: 'SAPA' }}
+        sanctionTarget={platform ? target : null} />);
+      window.render(false);
+    ` },
+  });
+  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  page.setDefaultTimeout(6500);
+  await page.setContent('<div class="ap-root"><div class="ap-app"><main class="ap-main of-workspace" id="app"></main></div></div>');
+  await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
+  await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
+  const select = 'select[aria-label="Approved category for Ladies Intermediate"]';
+  await page.locator('[aria-label="Review sanction for Regional Padel Open 6"]').click();
+  await page.waitForSelector(select);
+  assert.deepEqual(await page.$$eval('.of-division-fees select', controls => controls.map(el => el.value)), ['3','2','1']);
+  await page.evaluate(() => window.render(true));
+  await page.waitForSelector('.of-decision-review', { hidden: true });
+  await page.waitForSelector(select);
+  await page.select(select, '2');
+  await page.click('.of-decision-actions [aria-pressed]:first-child');
+  await page.click('.of-decision-actions .ap-primary');
+  await page.waitForFunction(() => window.approved);
+  assert.deepEqual(await page.evaluate(() => window.approved), {
+    p_event_id: '6', p_federation_id: 'fed', p_key: 'key', p_approve: true, p_reason: '',
+    p_categories: { a: 2, b: 2, c: 1 },
+  });
+});

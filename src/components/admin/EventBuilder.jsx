@@ -1,3 +1,5 @@
+import SapaDivisionCategory from './SapaDivisionCategory.jsx';
+import { activeDivision, isSapaCommunityTier, prepareSapaRequest, requiresTourLicence, sapaCategoryLabel, sapaSubmission, submitSapaRequest } from '../../utils/sapaSubmission.js';
 import { SAPA_STATUSES, SAPA_LICENSE_TIERS, sapaTierFields } from './eventSapaTier.js';
 import DivisionLatePayments from './DivisionLatePayments.jsx';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
@@ -862,6 +864,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
     const [federations, setFederations] = useState([]);
     const [adminEmail, setAdminEmail] = useState(null);
     const [removedDivisionIds, setRemovedDivisionIds] = useState([]);
+    const sapaRequest = sapaSubmission(form, activeEvent, divisions, federations, removedDivisionIds);
+    const submitToSapa = sapaRequest.needsReview;
+    const tourLicence = requiresTourLicence({ ...form, is_sapa_pro_tour: activeEvent?.is_sapa_pro_tour });
     const [standardPrice, setStandardPrice] = useState('');
     const [bulkCloseDate, setBulkCloseDate] = useState('');
     const [showPrizeBreakdown, setShowPrizeBreakdown] = useState(false);
@@ -1230,6 +1235,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         details: d.details || '',
         is_active: d.is_active !== false,
         rankedin_class_id: d.rankedin_class_id || null,
+        requested_ranking_category: d.requested_ranking_category ?? d.ranking_category ?? '',
+        originalCategory: d.requested_ranking_category ?? d.ranking_category ?? '',
+        cancelled_at: d.cancelled_at,
         ranking_tier_id: d.ranking_tier_id || '',
         ranking_category: d.ranking_category != null ? String(d.ranking_category) : '',
     });
@@ -1506,11 +1514,13 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         if (tier === 'None') pointsTouchedRef.current = false;
         const pointsTouched = pointsTouchedRef.current;
         const requiresLicense = SAPA_LICENSE_TIERS.has(tier);
+        const sapa = isSapaCommunityTier(tier) && !form.is_league && !form.is_weekly && sapaRequest.federation;
         const changeLicense = requiresLicense !== SAPA_LICENSE_TIERS.has(form.sapa_status)
             && !licenseDefaultTouchedRef.current;
         setForm((prev) => ({
             ...prev,
             ...sapaTierFields(prev, tier, sapaSchedule, { isEditing, pointsTouched }),
+            ...(sapa && { sanction_requested: true, federation_id: sapa.id }),
             ...(changeLicense && { license_required_default: requiresLicense }),
         }));
         // A new draft can revert the automatic licence without changing saved
@@ -2039,6 +2049,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
 
     const validatePublish = () => {
         if (!validateDraft()) return false;
+        if (submitToSapa && sapaRequest.error) { toast.error(sapaRequest.error); return false; }
         if (!form.registration_opens_at) { toast.error('Registration opens date is required'); return false; }
         if (!form.registration_closes_at) { toast.error('Registration closes date is required'); return false; }
         if (!form.partner_requirement) { toast.error('Partner requirement is required'); return false; }
@@ -2116,7 +2127,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
             if (!/^https?:\/\//i.test(form.external_payment_url || '')) errors.push('Enter a complete external payment URL beginning with http:// or https://');
             warnings.push('External-payment registrations stay pending until an event admin confirms payment');
         }
-        if (!form.is_weekly && form.sanction_requested && !form.federation_id) {
+        if (submitToSapa && sapaRequest.error) errors.push(sapaRequest.error);
+        if (!submitToSapa && !form.is_weekly && form.sanction_requested && !form.federation_id) {
             errors.push('Select a federation for sanctioning');
         }
         if (!form.is_weekly) {
@@ -2228,7 +2240,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                 .map((s) => s.trim())
                 .filter(Boolean),
             allow_temporary_license: isWeekly ? false : !!form.allow_temporary_license,
-            license_required_default: isWeekly ? false : !!form.license_required_default,
+            license_required_default: isWeekly ? false : tourLicence || !!form.license_required_default,
             player_gift_types: Array.isArray(form.player_gift_types) ? form.player_gift_types : [],
             player_gift_type: form.player_gift_types?.[0] || 'none',
             collect_tshirt_size: !!form.player_gift_types?.includes('tshirt'),
@@ -2319,6 +2331,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         }
         // Keep Calendar Manager + homepage flag aligned with the Event Builder toggle.
         payload.featured_result = !!payload.show_in_recent_results;
+        if (submitToSapa) prepareSapaRequest(payload, sapaRequest, mode);
 
         return payload;
     };
@@ -2329,7 +2342,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         format: d.format || null,
         entries_close_at: safeISOString(d.entries_close_at),
         allow_payments_after_close: d.allow_payments_after_close ?? null,
-        license_required: !!d.license_required,
+        license_required: tourLicence || !!d.license_required,
         scoring_point: d.scoring_point || form.scoring_point || 'golden',
         age_category: d.age_category || null,
         gender: d.gender || null,
@@ -2340,8 +2353,12 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         is_active: d.is_active !== false,
         // Preserve existing RankedIn class link; never clear on ordinary saves
         ...(d.rankedin_class_id ? { rankedin_class_id: d.rankedin_class_id } : {}),
-        ranking_tier_id: d.ranking_tier_id || null,
-        ranking_category: d.ranking_category === '' || d.ranking_category == null ? null : Number(d.ranking_category),
+        ...(sapaRequest.managed && activeDivision(d) ? {
+            requested_ranking_category: d.requested_ranking_category ? Number(d.requested_ranking_category) : null,
+        } : {
+            ranking_tier_id: d.ranking_tier_id || null,
+            ranking_category: d.ranking_category === '' || d.ranking_category == null ? null : Number(d.ranking_category),
+        }),
     });
 
     const handleRankedinIdChange = (value) => {
@@ -2591,6 +2608,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
         try {
             const payload = buildPayload(mode);
             let eventId = activeEvent?.id;
+            if (submitToSapa && mode === 'publish') prepareSapaRequest(payload, sapaRequest, 'draft');
             const applyingPendingAmendment = !!activeEvent?.pending_changes?.payload
                 && ['pending', 'rejected'].includes(activeEvent.pending_changes_status);
 
@@ -2739,6 +2757,10 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                 await persistDivisions(eventId);
             }
 
+            if (submitToSapa && mode === 'publish') {
+                await submitSapaRequest(supabase, eventId, payload, organisation?.id);
+            }
+
             // Stay in edit mode for this session and sync division IDs so the next save updates rows.
             setWorkingEvent((prev) => ({
                 ...(prev || activeEvent || {}),
@@ -2748,6 +2770,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                 registration_access: form.require_access_code ? 'code' : 'public',
                 sapa_status: payload.sapa_status ?? activeEvent?.sapa_status,
                 sanction_status: payload.sanction_status ?? activeEvent?.sanction_status,
+                federation_sanction_status: payload.federation_sanction_status ?? activeEvent?.federation_sanction_status,
+                sapa_sanction_key: payload.sapa_sanction_key ?? activeEvent?.sapa_sanction_key,
                 is_visible: payload.is_visible,
             }));
             rememberSavedAccessCode();
@@ -2755,7 +2779,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
 
             toast.success(
                 organisation && payload.sanction_status === 'pending'
-                    ? 'Event under review by 4M'
+                    ? (submitToSapa ? 'Event submitted to SAPA for approval' : 'Event under review by 4M')
                     : organisation
                     ? (wasNew
                         ? (mode === 'draft'
@@ -3120,7 +3144,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                     <div>
                                                         <label className={labelClass}>SAPA Status</label>
                                                         <SelectMenu value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES} />
-                                                        {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
+                                                        {organisation && <OrganiserApprovalHint needsReview={needs4MReview} sapa={submitToSapa} />}
                                                     </div>
                                                     <div>
                                                         <label className={labelClass}>Event Series / Tag</label>
@@ -3527,7 +3551,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                         <div className="space-y-3 p-4 rounded-xl border border-white/10 bg-black/20">
                                             {organisation && !form.is_weekly ? (
                                                 <div className="bg-padel-green/5 border border-padel-green/20 rounded-xl px-4 py-3 text-xs text-padel-green font-semibold">
-                                                    You control this event directly. Publishing makes your changes live immediately; federation sanctioning, when requested, is tracked separately.
+                                                    {submitToSapa ? 'This tournament stays private until SAPA approves it.' : 'Publication follows the approval settings for this event.'}
                                                 </div>
                                             ) : (
                                                 <div className="space-y-3">
@@ -4028,7 +4052,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                                 <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
                                                     <span className="text-sm font-medium text-gray-200">License required for event</span>
-                                                    <input type="checkbox" name="license_required_default" checked={!!form.license_required_default} onChange={handleInput} className="accent-padel-green w-5 h-5" />
+                                                    <input type="checkbox" name="license_required_default" checked={tourLicence || !!form.license_required_default} disabled={tourLicence} onChange={handleInput} className="accent-padel-green w-5 h-5" />
                                                 </label>
                                                 <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
                                                     <span className="text-sm font-medium text-gray-200">Allow temporary license</span>
@@ -4305,7 +4329,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                                             d.age_category || null,
                                                                             d.format || null,
                                                                             `R${d.entry_fee || '0'}`,
-                                                                            d.license_required ? 'License' : 'No license',
+                                                                            tourLicence || d.license_required ? 'License' : 'No license',
                                                                             scoringPointLabel(d.scoring_point || form.scoring_point),
                                                                             d.entry_limit ? `Maximum ${d.entry_limit} teams` : null,
                                                                             `Closes ${closeLabel}`,
@@ -4368,7 +4392,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                                         <input type="number" min="1" step="1" value={d.entry_limit} onChange={(e) => updateDivision(d._key, { entry_limit: e.target.value })} placeholder="Unlimited" className={inputClass} />
                                                                         <p className="mt-1.5 text-xs text-gray-400">Each pair or solo entry reserves one team place. Withdrawals and team merges free places; splitting a team needs an additional place.</p>
                                                                     </div>
-                                                                    {isSuperAdmin && <>
+                                                                    {sapaRequest.managed && activeDivision(d) && <SapaDivisionCategory division={d} className={inputClass}
+                                                                        onChange={value => updateDivision(d._key, { requested_ranking_category: value })} />}
+                                                                    {isSuperAdmin && !sapaRequest.managed && <>
                                                                         <div>
                                                                             <label className={labelClass}>Ranking tier</label>
                                                                             <select value={d.ranking_tier_id} onChange={(e) => updateDivision(d._key, { ranking_tier_id: e.target.value })} className={inputClass}>
@@ -4437,7 +4463,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                                     <div className="flex items-end">
                                                                         <label className="flex items-center justify-between w-full bg-[#0a0a0a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
                                                                             <span className="text-sm font-medium text-gray-200">License required</span>
-                                                                            <input type="checkbox" checked={d.license_required} onChange={(e) => updateDivision(d._key, { license_required: e.target.checked })} className="accent-padel-green w-4 h-4" />
+                                                                            <input type="checkbox" checked={tourLicence || d.license_required} disabled={tourLicence} onChange={(e) => updateDivision(d._key, { license_required: e.target.checked })} className="accent-padel-green w-4 h-4" />
                                                                         </label>
                                                                     </div>
                                                                     <div className="md:col-span-3">
@@ -4505,7 +4531,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                                 <label className={labelClass}>SAPA tier</label>
                                                                 <SelectMenu value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES} />
                                                                 {form.sapa_status === 'None' && <p className="mt-1 text-xs text-gray-400">No SAPA ranking points.</p>}
-                                                                {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
+                                                                {organisation && <OrganiserApprovalHint needsReview={needs4MReview} sapa={submitToSapa} />}
                                                             </div>
                                                         )}
                                                         <div>
@@ -4533,7 +4559,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                     {selectedFederationIsSapa && SAPA_LICENSE_TIERS.has(form.sapa_status) && (
                                                         <div className="flex items-start gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-xs leading-relaxed text-sky-100">
                                                             <Shield size={16} className="mt-0.5 shrink-0 text-sky-300" />
-                                                            <p>SAPA licence required is preselected for divisions in Gold, Super Gold and Major events. You can still override individual divisions.</p>
+                                                            <p>A valid SAPA licence is required in every Pro Tour division.</p>
                                                         </div>
                                                     )}
                                                 </>
@@ -5028,7 +5054,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     </div>
                                 ) : (
                                     <div className="rounded-xl border border-padel-green/30 bg-padel-green/10 px-4 py-3 text-sm text-padel-green font-semibold flex items-center gap-2">
-                                        <Check size={16} /> {needs4MReview ? 'Ready for 4M review' : 'Ready to publish — no blocking issues found.'}
+                                        <Check size={16} /> {submitToSapa ? 'Ready for SAPA review' : needs4MReview ? 'Ready for 4M review' : 'Ready to publish — no blocking issues found.'}
                                     </div>
                                 )}
 
@@ -5150,12 +5176,12 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                                         : '—');
                                                 return (
                                                     <tr key={d._key} className="border-t border-white/5 text-gray-300">
-                                                        <td className="py-2.5 pr-3 text-white font-medium">{d.name}</td>
+                                                        <td className="py-2.5 pr-3 text-white font-medium">{d.name}{sapaRequest.managed && <small className="block">{sapaCategoryLabel(d.requested_ranking_category)}</small>}</td>
                                                         <td className="py-2.5 pr-3">R{d.entry_fee || 0}</td>
                                                         <td className="py-2.5 pr-3">{d.format || '—'}</td>
                                                         <td className="py-2.5 pr-3 whitespace-nowrap">{closeLabel}</td>
                                                         <td className="py-2.5 pr-3">{(d.allow_payments_after_close ?? form.allow_payments_after_close) ? 'Yes' : 'No'}</td>
-                                                        <td className="py-2.5 pr-3">{d.license_required ? 'Required' : 'No'}</td>
+                                                        <td className="py-2.5 pr-3">{tourLicence || d.license_required ? 'Required' : 'No'}</td>
                                                         <td className="py-2.5">{d.entry_limit || '—'}</td>
                                                     </tr>
                                                 );
@@ -5222,7 +5248,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                     )
                                 )}
 
-                                {!needs4MReview && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                                {!submitToSapa && !needs4MReview && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                                     <p className="text-gray-400 text-xs font-bold uppercase tracking-wide">Event link</p>
                                     <div className="mt-2 flex items-center gap-2">
                                         <code className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-xs text-gray-300">{`${window.location.origin}/calendar/${form.slug || slugify(form.event_name) || 'event'}`}</code>
@@ -5232,7 +5258,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
 
                                 {organisation && (
                                     <div className="bg-padel-green/5 border border-padel-green/20 rounded-xl px-4 py-3 text-xs text-padel-green font-semibold">
-                                        {needs4MReview ? '4M must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
+                                        {submitToSapa ? 'SAPA must approve the divisions before this event appears on the calendar.' : needs4MReview ? '4M must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
                                     </div>
                                 )}
                             </div>
@@ -5299,11 +5325,11 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, organisat
                                         type="button"
                                         onClick={() => handleSave('publish', { stayOpen: true })}
                                         disabled={saving || uploadingEventMedia || reviewIssues.errors.length > 0}
-                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : needs4MReview ? 'Submit for 4M review' : (form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
+                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : submitToSapa ? 'Submit for SAPA approval' : needs4MReview ? 'Submit for 4M review' : (form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"
                                     >
                                         {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                                        {saving ? 'Saving...' : needs4MReview ? (underReview ? 'Update submission' : 'Submit for 4M review')
+                                        {saving ? 'Saving...' : submitToSapa ? (underReview ? 'Update SAPA submission' : 'Submit for SAPA approval') : needs4MReview ? (underReview ? 'Update submission' : 'Submit for 4M review')
                                             : form.sanction_requested ? 'Submit for approval' : isEditing ? 'Update event' : 'Publish event'}
                                     </button>
                                 </>
