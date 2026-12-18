@@ -4176,34 +4176,6 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     )}
                                 </div>
 
-                                {/* License Defaults */}
-                                {!form.is_weekly && (
-                                <div className="space-y-2">
-                                    <PanelHeader id="licenseDefaults" title="License Defaults" />
-                                    {openPanels.licenseDefaults && (
-                                        <div className="space-y-4 p-4 rounded-xl border border-white/10 bg-black/20">
-                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                                                <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
-                                                    <span className="text-sm font-medium text-gray-200">License required for event</span>
-                                                    <input type="checkbox" name="license_required_default" disabled={requiredLicence != null} checked={requiredLicence ?? !!form.license_required_default} onChange={handleInput} className="accent-padel-green w-5 h-5" />
-                                                </label>
-                                                <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
-                                                    <span className="text-sm font-medium text-gray-200">Allow temporary license</span>
-                                                    <input type="checkbox" name="allow_temporary_license" checked={!!form.allow_temporary_license} onChange={handleInput} className="accent-padel-green w-5 h-5" />
-                                                </label>
-                                            </div>
-                                            <button
-                                                type="button"
-                                                disabled={requiredLicence != null} onClick={applyLicenseToAll}
-                                                className="w-full border border-dashed border-white/20 text-gray-300 rounded-xl py-3 font-bold flex items-center justify-center gap-2 hover:border-padel-green hover:text-padel-green transition-colors"
-                                            >
-                                                <Shield size={16} /> Apply license requirement to all divisions
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                                )}
-
                                 {/* Player gifts */}
                                 <div className="space-y-2">
                                     <PanelHeader id="playerGifts" title="Player Gifts" />
@@ -4702,6 +4674,32 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     )}
                                 </div>
                                 </>}
+
+                                {/* License Defaults */}
+                                <div className="space-y-2">
+                                    <PanelHeader id="licenseDefaults" title="License Defaults" />
+                                    {openPanels.licenseDefaults && (
+                                        <div className="space-y-4 p-4 rounded-xl border border-white/10 bg-black/20">
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                                                <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
+                                                    <span className="text-sm font-medium text-gray-200">License required for event</span>
+                                                    <input type="checkbox" name="license_required_default" disabled={requiredLicence != null} checked={requiredLicence ?? !!form.license_required_default} onChange={handleInput} className="accent-padel-green w-5 h-5" />
+                                                </label>
+                                                <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
+                                                    <span className="text-sm font-medium text-gray-200">Allow temporary license</span>
+                                                    <input type="checkbox" name="allow_temporary_license" checked={!!form.allow_temporary_license} onChange={handleInput} className="accent-padel-green w-5 h-5" />
+                                                </label>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                disabled={requiredLicence != null} onClick={applyLicenseToAll}
+                                                className="w-full border border-dashed border-white/20 text-gray-300 rounded-xl py-3 font-bold flex items-center justify-center gap-2 hover:border-padel-green hover:text-padel-green transition-colors"
+                                            >
+                                                <Shield size={16} /> Apply license requirement to all divisions
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
 
                                 {/* Series tagging and results integration moved out of Basics. */}
                                 <div className="space-y-2">
