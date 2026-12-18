@@ -1,4 +1,4 @@
-import { eventPromotionCutoff, isEventPromotionCurrent, subscribeToEventPromotionCutoff } from '../../mobile/src/lib/event-publication.ts';
+import { calendarPublicationFilter, eventPromotionCutoff, isEventPromotionCurrent, subscribeToEventPromotionCutoff } from '../../mobile/src/lib/event-publication.ts';
 import { quickEventSapaPoints } from '../../mobile/src/lib/quick-event-points.ts';
 import React, { useState, useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -12,7 +12,6 @@ import { useRankedin } from '../hooks/useRankedin';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
 import { fetchEventEntryCounts, matchesCalendarStatus } from '../utils/calendarEvents';
-import { calendarPublicationFilter } from '../../mobile/src/lib/website/calendar-publication.ts';
 import {
     fetchScheduledEventIds,
     toggleEventOnSchedule,

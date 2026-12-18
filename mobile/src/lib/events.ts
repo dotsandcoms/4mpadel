@@ -2,7 +2,7 @@ import { trackEvent } from './analytics';
 import { supabase } from './supabase';
 import { featuredBackgroundSource, type CalendarEvent } from './home';
 import { loadEventDrawStatus } from './event-draws';
-import { calendarPublicationFilter } from './website/calendar-publication';
+import { calendarPublicationFilter } from './event-publication';
 
 export type EventDetail = CalendarEvent & {
   rankedin_id?: string | null;

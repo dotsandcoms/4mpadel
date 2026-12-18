@@ -11,7 +11,7 @@ import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { fetchEventFederationBranding } from '../../mobile/src/lib/federation-branding';
 import { quickEventSapaPoints } from '../../mobile/src/lib/quick-event-points.ts';
-import { calendarPublicationFilter } from '../../mobile/src/lib/website/calendar-publication.ts';
+import { calendarPublicationFilter } from '../../mobile/src/lib/event-publication.ts';
 import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
