@@ -1,9 +1,11 @@
 import { playingLevel } from '../../utils/playingLevel.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Eye, EyeOff, KeyRound } from 'lucide-react';
 import { Dialog, Facts } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading';
 import { dateLabel, directoryLicense } from './playersData';
-import { deletePlayerProfile, readPlayerAccountPreview, sendPlayerLoginInvitation, sendPlayerRecoveryEmail, withPlayerActionDeadline } from './playerAccountActions';
+import { deletePlayerProfile, playerLoginError, readPlayerAccountPreview, sendPlayerLoginInvitation, setPlayerPassword, withPlayerActionDeadline } from './playerAccountActions';
+import { playerPasswordError, playerPasswordRules } from '../../../supabase/functions/_shared/player-password.mjs';
 import './PlayerAccountDialog.css';
 
 export function PlayerAccountPreview({ player, client, userId, scopeId, onClose }) {
@@ -47,42 +49,102 @@ export default function PlayerAccountDialog(props) {
   return <ManagePlayerAccount {...props} />;
 }
 
+function PlayerPasswordForm({ player, busy, attempted, message, onClose, onConfirm }) {
+  const id = 'pp-new-password';
+  const field = useRef(null);
+  const [visible, setVisible] = useState(false);
+  const [issue, setIssue] = useState('');
+  const unavailable = playerLoginError(player);
+  const editable = !unavailable && !attempted;
+  useEffect(() => {
+    if (editable && message) field.current?.focus();
+  }, [editable, message]);
+  const submit = event => {
+    event.preventDefault();
+    if (!editable || busy) return;
+    const password = field.current.value;
+    const error = playerPasswordError(password);
+    if (error) {
+      setIssue(error);
+      field.current.focus();
+      return;
+    }
+    field.current.value = '';
+    setVisible(false);
+    onConfirm(password);
+  };
+  return <form className="pp-action-form pp-password-form" data-sentry-mask onSubmit={submit} aria-busy={busy}>
+    <h3>{player.name || 'Player'}</h3>
+    {player.email && <p className="pp-password-email">{player.email}</p>}
+    {unavailable && <p role="alert" className="pp-notice">{unavailable}</p>}
+    {editable && <>
+      <p>The player will use this password to sign in. No reset link will be sent.</p>
+      <label htmlFor={id}>New password</label>
+      <div className="pp-password-field">
+        <input ref={field} id={id} name="new-password" type={visible ? 'text' : 'password'}
+          autoComplete="new-password" autoCapitalize="none" spellCheck={false} required
+          aria-invalid={!!issue} aria-describedby={issue ? `${id}-error ${id}-rules` : `${id}-rules`}
+          onChange={() => setIssue('')} />
+        <button type="button" className="ap-icon-button" aria-label={visible ? 'Hide password' : 'Show password'}
+          aria-controls={id} onClick={() => setVisible(value => !value)}>
+          {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+        </button>
+      </div>
+      {issue && <p id={`${id}-error`} className="pp-danger">{issue}</p>}
+      <p id={`${id}-rules`} className="pp-password-rules">{playerPasswordRules}</p>
+      <label className="pp-account-confirmation"><input type="checkbox" required /> I verified the selected player</label>
+    </>}
+    <div role="status">{(busy || message) && <p className="pp-notice">{busy ? 'Setting password…' : message}</p>}</div>
+    <footer className="pp-actions">
+      <button type="button" className="ap-secondary" disabled={busy} onClick={onClose}>{editable ? 'Cancel' : 'Close'}</button>
+      {(editable || busy) && <button type="submit" className="ap-primary" disabled={busy}><KeyRound size={16} aria-hidden="true" />Set password</button>}
+    </footer>
+  </form>;
+}
+
 function ManagePlayerAccount({ action, player, client, userId, scopeId, onClose, onDeleted }) {
   const [reviewed, setReviewed] = useState(false), [busy, setBusy] = useState(false), [attempted, setAttempted] = useState(false), [message, setMessage] = useState('');
   const context = useMemo(() => ({ active: true, client, userId, scopeId, playerId: player?.id }), [client, userId, scopeId, player?.id]), lock = useRef(false);
   useLayoutEffect(() => { context.active = true; return () => { context.active = false; }; }, [context]);
   const invite = action === 'Send login invite';
-  const recovery = action === 'Reset password';
+  const reset = action === 'Reset password';
   const deletion = action === 'Delete player';
   const close = () => { if (!lock.current) onClose(); };
-  const confirm = async () => {
-    if (lock.current || attempted || !reviewed) return;
-    lock.current = true; setBusy(true); setAttempted(true);
+  const confirm = async password => {
+    if (lock.current || attempted || (!reset && !reviewed)) return;
+    lock.current = true; setBusy(true); setAttempted(true); setMessage('');
     try {
       const result = await withPlayerActionDeadline(guard => {
         if (invite) return sendPlayerLoginInvitation(client, player, guard);
-        if (recovery) return sendPlayerRecoveryEmail(client, player, guard);
+        if (reset) return setPlayerPassword(client, player, password, guard);
         if (deletion) return deletePlayerProfile(client, player, guard);
         throw new Error('Unknown account action.');
       }, { userId, scopeId, isCurrent: () => context.active });
       if (context.active && deletion) onDeleted?.(result);
-      else if (context.active) setMessage(recovery ? 'Password reset requested. The player can follow the link in their inbox.'
+      else if (context.active) setMessage(reset ? 'Password updated. The player can now sign in with the new password.'
         : 'Invitation requested. Check with the recipient before requesting another link.');
-    } catch (error) { if (context.active) setMessage(error.message); }
+    } catch (error) {
+      if (context.active) {
+        if (reset && error.code === 'PASSWORD_REJECTED') setAttempted(false);
+        setMessage(error.message);
+      }
+    }
     finally { lock.current = false; if (context.active) setBusy(false); }
   };
+  if (reset) return <Dialog className="pp-account-dialog" kicker="Player directory" title={action} onClose={close} busy={busy}>
+    <PlayerPasswordForm player={player} busy={busy} attempted={attempted} message={message} onClose={close} onConfirm={confirm} />
+  </Dialog>;
   return <Dialog className="pp-account-dialog" kicker="Player directory" title={action} onClose={close} busy={busy}><div className="pp-action-form">
     <h3>{player?.name || 'Player'}</h3>
     <p>{deletion ? 'Player' : 'Recipient'} <strong>{player?.email || player?.name || 'No email recorded'}</strong></p>
     <p>{invite ? 'Send a sign-in link to this address.'
-      : recovery ? 'Send a private link so the player can choose a new password.'
-        : 'Permanently delete this player profile. The account used to sign in is managed separately.'}</p>
+      : 'Permanently delete this player profile. The account used to sign in is managed separately.'}</p>
     <label className="pp-account-confirmation"><input type="checkbox" checked={reviewed} disabled={busy || attempted} onChange={event => setReviewed(event.target.checked)} /> I verified the selected player</label>
     {message && <p role="status" className="pp-notice">{message}</p>}
     <footer className="pp-actions">
       <button className="ap-secondary" disabled={busy} onClick={close}>Close</button>
-      <button type="button" className={deletion ? 'ap-danger-button' : 'ap-primary'} disabled={!reviewed || busy || attempted || (!deletion && !player?.email)} onClick={confirm}>
-        {busy ? 'Please wait…' : deletion ? 'Delete player profile' : recovery ? 'Send password reset email' : 'Send login invite'}
+      <button type="button" className={deletion ? 'ap-danger-button' : 'ap-primary'} disabled={!reviewed || busy || attempted || (!deletion && !player?.email)} onClick={() => confirm()}>
+        {busy ? 'Please wait…' : deletion ? 'Delete player profile' : 'Send login invite'}
       </button>
     </footer>
   </div></Dialog>;

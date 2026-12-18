@@ -63,6 +63,12 @@ entrypoint = "./functions/event-finance-summary/index.ts"
 # The handler validates Auth, then SQL checks the current session and fresh MFA.
 verify_jwt = false
 
+[functions.admin-set-password]
+enabled = true
+# Verify signed-in sessions via Auth and check the caller's live Super Admin grant.
+verify_jwt = false
+entrypoint = "./functions/admin-set-password/index.ts"
+
 [functions.paystack-organisation-settlement]
 enabled = true
 # Verify users through Auth so the endpoint accepts the project's signed-in sessions.

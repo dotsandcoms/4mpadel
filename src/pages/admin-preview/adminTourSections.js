@@ -867,7 +867,7 @@ export const recordGuide = {
       ['.pp-manage-grid', 'Account actions', 'Choose the action for this account. Check the recipient before sending access instructions. Deleting a player requires particular care.'],
       ['[data-tour-action="Edit profile"]', 'Edit profile', 'Update this player’s details. Check the player ID and changes before saving.'],
       ['[data-tour-action="Send login invite"]', 'Send login invite', 'Check the account email before sending sign-in instructions. Use the password reset option for an existing login.'],
-      ['[data-tour-action="Reset password"]', 'Reset password', 'Check the recipient. Confirming sends an email so the player can choose a new password.'],
+      ['[data-tour-action="Reset password"]', 'Reset password', 'Verify the player and set a new password for their existing login. Share it privately with the player.'],
       ['[data-tour-action="Impersonate"]', 'Impersonate', 'Open the workspace for acting on this player’s behalf. Check the player ID first. Actions here can change real records.'],
       ['[data-tour-action="Preview player account"]', 'Preview the account', 'View the player’s profile, registrations and recorded licences in read-only mode while signed in as yourself.'],
       ['[data-tour-action="Delete player"]', 'Delete a profile', 'Check the ID and linked records before reviewing deletion. Read the consequences carefully before confirming.'],
