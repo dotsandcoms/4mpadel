@@ -298,8 +298,8 @@ export default function Results({ data, client, act, busy, saving, error, rankin
         <div className="tm-result-tools">
             <h2 ref={resultsHeading} tabIndex={-1} className={mode === 'live' || (finished && canFinish) ? 'tm-sr-only' : ''}>Tournament live &amp; results</h2>
             <div className="tm-result-switch" role="group" aria-label="Results view">
-                <button type="button" aria-pressed={mode === 'live'} onClick={() => changeMode('live')}>Live courts</button>
-                <button type="button" aria-pressed={mode === 'results'} onClick={() => changeMode('results')}>Results &amp; standings</button>
+                <button type="button" aria-pressed={mode === 'live'} data-tour-tab="Live courts" onClick={() => changeMode('live')}>Live courts</button>
+                <button type="button" aria-pressed={mode === 'results'} data-tour-tab="Results & standings" onClick={() => changeMode('results')}>Results &amp; standings</button>
                 {canFindMatch && <button type="button" aria-pressed={mode === 'find'} onClick={() => changeMode('find')}>Find match</button>}
             </div>
             <div className="tm-result-filter">

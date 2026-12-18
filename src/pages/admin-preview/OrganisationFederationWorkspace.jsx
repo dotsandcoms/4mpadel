@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
@@ -118,8 +119,8 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:li
     {platformOrganisations&&<button type="button" className="ap-secondary" disabled={busy} onClick={()=>setActivityOpen(true)}>Activity log</button>}
     <button className="ap-secondary" disabled={busy} onClick={()=>setReload(value=>value+1)}>Reload records</button></div></header>
     {canReview && <nav className="ap-review-tabs" aria-label={title + ' views'}>
-      <button type="button" disabled={busy} aria-pressed={!reviewing} onClick={() => setPendingOnly(false)}>All {title.toLowerCase()}</button>
-      <button type="button" disabled={busy} aria-pressed={reviewing} onClick={() => {
+      <button data-tour-tab="All" type="button" disabled={busy} aria-pressed={!reviewing} onClick={() => setPendingOnly(false)}>All {title.toLowerCase()}</button>
+      <button data-tour-tab="Pending decisions" type="button" disabled={busy} aria-pressed={reviewing} onClick={() => {
         setQuery(''); setStatus(''); setPendingOnly(true);
       }}>Pending decisions<PendingTabCount count={queue.total} description="" /></button>
     </nav>}
@@ -396,6 +397,7 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
         </div>}
       </div>
       <footer className="of-profile-footer">
+        {!result && <RecordTour name="Organisation or federation" />}
         {overview && publicProfile && <a className="of-profile-public" target="_blank" rel="noopener noreferrer"
           href={`https://4mpadel.co.za/${kind}/${encodeURIComponent(displayed.slug)}`}>View public page <ExternalLink size={15} aria-hidden="true" /></a>}
         <button className="ap-secondary" type="button" disabled={busy || decisionBusy} onClick={() => requestLeave('close')}>{result ? 'Done' : 'Close'}</button>

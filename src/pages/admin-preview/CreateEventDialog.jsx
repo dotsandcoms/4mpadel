@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import React, { useRef } from 'react';
 import EventBuilder from '../../components/admin/EventBuilder.admin.jsx';
 import { supabase } from '../../supabaseClient';
@@ -17,7 +18,7 @@ export default function CreateEventDialog({ onClose, client = supabase, session,
     attempted.current = true;
     return { verifyContinuing: actor.verifyContinuing };
   };
-  return <Builder isOpen theme="preview" initialDate={initialDate} initialTeamLeague={initialTeamLeague} allowWeeklyDrafts weeklyDraft={weeklyDraft} beforeSave={beforeSave}
+  return <Builder isOpen theme="preview" tour={<RecordTour name="Event setup" />} initialDate={initialDate} initialTeamLeague={initialTeamLeague} allowWeeklyDrafts weeklyDraft={weeklyDraft} beforeSave={beforeSave}
     onClose={() => onClose({ refresh: attempted.current })}
     onSaved={result => {
       if (complete.current) return;

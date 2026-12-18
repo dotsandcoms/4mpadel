@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import React, { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
@@ -64,7 +65,7 @@ export default function AdvancedEventDetailsDialog({ event, onClose, client = su
       </> : <p>A host organisation or federation is required to review this amendment.</p>}
     </EditorFrame>;
   }
-  return <Builder isOpen theme="preview" editingEvent={snapshot.event} initialSection={initialSection} initialDivisionId={initialDivisionId} reviewedWeeklySeries={isLinkedWeeklyEvent(snapshot.event) ? snapshot.siblings : undefined} beforeSave={beforeSave}
+  return <Builder isOpen theme="preview" tour={<RecordTour name="Event setup" />} editingEvent={snapshot.event} initialSection={initialSection} initialDivisionId={initialDivisionId} reviewedWeeklySeries={isLinkedWeeklyEvent(snapshot.event) ? snapshot.siblings : undefined} beforeSave={beforeSave}
     onClose={() => onClose({ refresh: attempted.current })}
     onSaved={async () => { attempted.current = true; try { const next = await load(client, event.id); if (live.current === snapshot.contextToken) setSnapshot({ ...next, actorId: snapshot.actorId, contextToken: snapshot.contextToken }); } catch { if (live.current === snapshot.contextToken) onClose({ refresh: true }); } }}/ >;
 }

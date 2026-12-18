@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import { useCallback, useEffect, useId, useState } from 'react';
@@ -142,7 +143,7 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
         <nav className="ap-review-tabs rg-tabs" aria-label="Registration state filter">
           {['All states', 'Needs review', 'Payment issues', 'Paid'].map(item => {
             const attention = item === 'Needs review' || item === 'Payment issues';
-            return <button type="button" key={item} aria-pressed={filters.quick === item} onClick={() => changeFilter('quick', item)}>
+            return <button data-tour-tab={item === 'All states' ? 'All entries' : item} type="button" key={item} aria-pressed={filters.quick === item} onClick={() => changeFilter('quick', item)}>
               {item === 'All states' ? 'All entries' : item}
               {attention ? <PendingTabCount count={counts[item]} description="" /> :
                 <span className="ap-tab-count" data-tone={item === 'Paid' ? 'paid' : 'entries'}>{counts[item]}</span>}
@@ -219,7 +220,7 @@ function RegistrationDrawer({ row, payment, refunds = [], withdrawnReceipt, divi
   return <>
     <Motion.button className="ap-drawer-scrim" aria-label="Dismiss registration details" tabIndex={-1} onClick={closeDrawer} initial={{ opacity: 0 }} animate={{ opacity: 1 }} />
     <Motion.aside className="ap-drawer" role="dialog" aria-modal="true" aria-labelledby={title} initial={{ x: 36, opacity: 0 }} animate={{ x: 0, opacity: 1 }}>
-      <div className="ap-drawer-head"><div><p className="ap-kicker">Registration {row.id}</p><h2 id={title}>{registrationName(row)}</h2></div><button autoFocus className="ap-icon-button" onClick={closeDrawer} aria-label="Close registration details"><X size={19} /></button></div>
+      <div className="ap-drawer-head"><div><p className="ap-kicker">Registration {row.id}</p><h2 id={title}>{registrationName(row)}</h2></div><RecordTour name="Registration details" /><button autoFocus className="ap-icon-button" onClick={closeDrawer} aria-label="Close registration details"><X size={19} /></button></div>
       <div className="ap-drawer-body">
         <div className="ap-drawer-status"><Status value={PAYMENT[paymentState]} /><Status value={LICENCE[row._licenseCategory] || LICENCE.unknown} /></div>
         <dl className="ap-details-list"><div><dt>Event</dt><dd>{eventName(event)}</dd></div><div><dt>Division</dt><dd>{division}</dd></div><div><dt>Status</dt><dd>{String(row.status || 'submitted').replaceAll('_', ' ')}</dd></div><div><dt>Submitted</dt><dd>{formatDate(row.created_at)}</dd></div><div><dt>Partner</dt><dd>{row.partner_name || 'Partner needed'}{row.partner_email && <> · {row.partner_email}</>}</dd></div>{row.email && <div><dt>Email</dt><dd>{row.email}</dd></div>}{phone.length > 2 && <div><dt>Phone</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}</dl>

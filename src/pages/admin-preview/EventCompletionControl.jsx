@@ -19,5 +19,5 @@ export default function EventCompletionControl({disabled=false,onClose,...props}
   // MAIN's management list only contains finance-managed events; the preview's
   // broader calendar list must not offer an action the deployed RPC will reject.
   if (props.event.finance_managed !== true) return null;
-  return <><button type="button" className="ap-secondary" disabled={disabled} onClick={()=>setOpen(true)}>{props.event.management_completed_at?'Reopen event':'Mark complete'}</button>{open&&<CompletionDialog {...props} onClose={result=>{setOpen(false);onClose?.(result);}}/>}</>;
+  return <><button type="button" className="ap-secondary" disabled={disabled} data-tour="event-completion" onClick={()=>setOpen(true)}>{props.event.management_completed_at?'Reopen event':'Mark complete'}</button>{open&&<CompletionDialog {...props} onClose={result=>{setOpen(false);onClose?.(result);}}/>}</>;
 }

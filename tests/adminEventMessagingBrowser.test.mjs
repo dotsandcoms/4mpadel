@@ -42,7 +42,7 @@ export const supabase = {
   },
   from(table) {
     return {
-      select() { return this; }, order() { return this; }, eq() { return this; }, in() { return this; },
+      select() { return this; }, order() { return this; }, limit() { return this; }, eq() { return this; }, in() { return this; },
       range(start) { this.data = table === 'calendar' && !start ? [event] : []; return this; },
       ilike() { return this; }, maybeSingle() { this.data = table === 'calendar' ? event : null; return this; },
       abortSignal() { return this; },
@@ -530,6 +530,83 @@ test('phone tournament navigation fits all workspaces with unread badges, long t
       await page.click('.tm-result-switch button:last-child');
       await waitForText('Search matches');
     }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('tours follow authorised tournament tabs and continue into another module only by request', async t => {
+  const { page, visit, waitForText, errors, calls } = await openAdmin(t);
+  const start = '/admin/tournaments?event=77&division=open&workspace=schedule';
+  await visit('manager', start);
+  await waitForText('Message players');
+  await page.setViewport({ width: 375, height: 740 });
+  await page.click('.ap-tour-launch');
+  const labels = () => page.$$eval('.ap-tour-jump option', nodes => nodes.map(node => node.textContent));
+  const jump = async text => {
+    const index = (await labels()).indexOf(text);
+    assert.ok(index > 0, text);
+    await page.select('.ap-tour-jump', String(index - 1));
+  };
+  const section = await page.$$('.ap-tour-sections button');
+  const tabs = await page.evaluateHandle(() => [...document.querySelectorAll('.ap-tour-sections button')]
+    .find(item => item.textContent === 'Tournament tabs'));
+  assert.ok(section.length > 1);
+  await tabs.asElement().click();
+  const names = await labels();
+  assert.ok(names.includes('Schedule') && names.includes('Messaging') && !names.includes('Notifications'));
+  assert.ok(!names.includes('Help requests') && !names.includes('Check a booking'));
+  await jump('Messaging');
+  assert.equal(await page.evaluate(() => window.route), start);
+  await page.click('.ap-tour-explore');
+  await page.waitForFunction(() => window.route.endsWith('workspace=messaging'));
+  await page.waitForFunction(() => document.querySelector('.ap-tour-jump')?.innerText.includes('Write the message'));
+  assert.ok(!(await labels()).includes('Schedule'));
+  await jump('Write the message');
+  await page.click('.ap-tour-next');
+  assert.deepEqual(await calls('send'), []);
+  assert.equal(await page.$eval('#em-message', el => el.value), '');
+  await page.select('.ap-tour-jump', '-1');
+  await jump('Event manager');
+  await page.click('.ap-tour-explore');
+  await page.waitForFunction(() => window.route === '/admin/events' && document.querySelector('.ap-tour h2')?.innerText === 'Open events');
+  assert.ok((await labels()).includes('Show Bronze events'));
+  assert.ok(!(await labels()).includes('Financial view'));
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.ap-tour', { hidden: true });
+  assert.deepEqual(errors, []);
+});
+
+test('both event editors tour the chosen step and leave the draft open on Escape', async t => {
+  const { page, visit, errors } = await openAdmin(t);
+  for (const [kind, tab, expected] of [
+    ['quick', 'Event setup', ['Division name', 'Playing format', 'Entry option', 'Payment method']],
+    ['full', 'Registration', ['Registration window', 'Entries and payment', 'Partners and capacity']],
+  ]) {
+    await visit('admin', '/admin/events?builder=' + kind);
+    await page.waitForSelector('.ap-create');
+    await page.click('.ap-create');
+    const choice = '.ap-create-choices button:' + (kind === 'quick' ? 'last' : 'first') + '-child';
+    await page.waitForSelector(choice, { visible: true });
+    await page.click(choice);
+    const launch = '.ap-live-event-editor .ap-tour-record';
+    await page.waitForSelector(launch, { visible: true });
+    await page.locator(launch).click();
+    await page.waitForSelector('.ap-tour[open]');
+    const selected = await page.$$eval('.ap-tour-jump option', (items, title) =>
+      items.find(item => item.textContent === title)?.value, tab);
+    assert.ok(selected);
+    await page.select('.ap-tour-jump', selected);
+    await page.click('.ap-tour-explore');
+    await page.waitForFunction(labels => {
+      const options = document.querySelector('.ap-tour-jump')?.innerText;
+      return labels.every(label => options?.includes(label));
+    }, {}, expected);
+    await page.click('.ap-tour-next');
+    assert.equal(await page.$eval('.ap-tour h2', el => el.textContent), expected[0]);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.ap-tour', { hidden: true });
+    assert.equal(await page.$eval(launch, el => document.activeElement === el), true);
+    assert.equal(await page.$eval('.ap-live-event-editor [aria-current="step"]', el => el.dataset.tourTab), tab);
   }
   assert.deepEqual(errors, []);
 });

@@ -101,8 +101,8 @@ export default function PayoutsWorkspace(props) {
   if (!platform) return requestView();
   return <div className="fo-root">
     <nav className="fo-report-actions" aria-label="Payout views">
-      <button type="button" className="ap-secondary" aria-pressed={view === 'recorded'} onClick={() => setView('recorded')}>Recorded payouts</button>
-      <button type="button" className="ap-secondary" aria-pressed={view === 'requests'} onClick={() => setView('requests')}>
+      <button data-tour-tab="Recorded payouts" type="button" className="ap-secondary" aria-pressed={view === 'recorded'} onClick={() => setView('recorded')}>Recorded payouts</button>
+      <button data-tour-tab="Payout requests" type="button" className="ap-secondary" aria-pressed={view === 'requests'} onClick={() => setView('requests')}>
         Payout requests<PendingTabCount count={props.pendingCount} />
       </button>
     </nav>

@@ -737,7 +737,7 @@ const ageFromDivisionName = (name) => {
     return '';
 };
 
-const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDate, initialSection, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft, nativeTournamentOnly = false }) => {
+const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, initialDate, initialSection, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft, nativeTournamentOnly = false }) => {
     const divisionsTable = useTableSort([
       ['Division', 'name'], ['Fee', row => Number(row.entry_fee || 0)], ['Format', 'format'],
       ['Entries close', row => Date.parse(row.entries_close_at || form.registration_closes_at)],
@@ -2838,6 +2838,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     const PanelHeader = ({ id, title }) => (
         <button
             type="button"
+            data-tour-panel={id === 'display' && step === 5 ? 'media' : id}
             onClick={() => togglePanel(id)}
             className="w-full flex items-center justify-between px-4 py-3 bg-white/5 border border-white/10 rounded-xl text-left"
         >
@@ -2969,13 +2970,14 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                 {form.is_weekly ? ' · Weekly series' : ''}
                             </p>
                         </div>
+                        {tour}
                         <button aria-label="Close event editor" disabled={saving || cancelling} onClick={onClose} className="p-2 text-gray-400 hover:text-white rounded-lg hover:bg-white/5">
                             <X size={20} />
                         </button>
                     </div>
 
                     {/* Stepper */}
-                    <div className="flex items-center gap-2 px-6 py-4 border-b border-white/5 overflow-x-auto">
+                    <div role="group" aria-label="Full event steps" className="flex items-center gap-2 px-6 py-4 border-b border-white/5 overflow-x-auto">
                         {STEPS.map((s) => {
                             if (form.is_weekly && (s.id === 3 || s.id === 4)) return null;
                             const Icon = s.icon;
@@ -2984,6 +2986,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                             return (
                                 <button
                                     key={s.id}
+                                    data-tour-tab={s.label}
+                                    aria-current={active ? 'step' : undefined}
                                     type="button"
                                     onClick={() => {
                                         let target = s.id;
@@ -5460,14 +5464,14 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => setShowPreview(true)}
+                                        data-tour="event-preview" onClick={() => setShowPreview(true)}
                                         className="px-4 py-2 rounded-xl font-bold text-gray-200 border border-white/15 hover:bg-white/5 flex items-center gap-2 transition-colors"
                                     >
                                         <Eye size={16} /> Preview Event Card
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => handleSave('publish', { stayOpen: true })}
+                                        data-tour="event-publish" onClick={() => handleSave('publish', { stayOpen: true })}
                                         disabled={saving || uploadingCover || reviewIssues.errors.length > 0}
                                         title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : sendRules ? 'Send host agreement' : needs4MReview ? 'Submit for SAPA review' : (!nativeTournamentOnly && form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"

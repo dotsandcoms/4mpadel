@@ -46,6 +46,9 @@
 .em-directory .em-table td:is([data-field=close],[data-field=entries],[data-field=licence]) { text-align:center; }
 .em-directory .em-table .em-licences { display:flex; gap:8px; justify-content:center; }
 .em-directory .em-table .em-licences small { font-size:10px; }
+.em-directory .em-table .ap-column-sort { overflow-wrap:normal; text-wrap:balance; }
+.em-directory .em-table .em-deadline-heading { min-width:102px; }
+.em-directory td[data-field=date] > span, .em-directory .em-money span, .em-directory td[data-field=money] small { white-space:nowrap; }
 .em-money {color:var(--ap-positive);white-space:normal;}
 .em-deadline-days,.em-entries-total {display:block;font-size:17px;font-weight:780;line-height:1.15;}
 .em-deadline-days,.em-table small.em-paid,.em-full {color:var(--ap-positive);}
@@ -118,6 +121,11 @@
 .em-workspace .em-directory { overflow:visible; }
 .em-workspace .em-directory .ap-filter-bar { gap:10px; padding:12px 14px; }
 .em-workspace .em-table :is(th,td) { padding:11px 9px; }
+@media (min-width:821px) {
+  @container events (max-width:1200px) {
+    .em-workspace .em-table :is(th,td) { padding-inline:6px; }
+  }
+}
 .em-workspace .em-stats { margin:14px 0; gap:10px; }
 .em-workspace .em-stats > button { flex-direction:row; align-items:center; padding:11px 14px; border-radius:10px; }
 .em-workspace .em-stats .em-stat-label { width:auto; flex-direction:row-reverse; gap:9px; }

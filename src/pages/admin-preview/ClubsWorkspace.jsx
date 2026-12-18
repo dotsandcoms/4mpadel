@@ -134,14 +134,14 @@ export default function ClubsWorkspace({ queue, onReviewed, session, permissions
     <header className="fo-heading"><div><p className="ap-kicker">Network / Clubs</p><h1>Club directory</h1><p>Find clubs and review their recorded status.</p></div><div className="fo-report-actions">{platform && <button className="ap-primary" disabled={loading} onClick={() => setCreating(context)}>Create club</button>}<button className="ap-secondary" disabled={loading || exporting || !rows.length} onClick={exportRows}>{exporting ? 'Preparing Excel…' : 'Export Excel'}</button><button className="ap-secondary" disabled={loading} onClick={() => setReload(n => n + 1)}>Refresh clubs</button></div></header>
     {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
     {platform && <nav className="fo-view-tabs" aria-label="Club views">
-      <button aria-pressed={view === 'clubs'} onClick={() => setView('clubs')}>Clubs</button>
-      <button aria-pressed={reviewing} onClick={() => {
+      <button data-tour-tab="Clubs" aria-pressed={view === 'clubs'} onClick={() => setView('clubs')}>Clubs</button>
+      <button data-tour-tab="Applications" aria-pressed={reviewing} onClick={() => {
         setView('applications'); setFilters(emptyFilters); setPage(1);
         if (split && split.clubs !== summary.inReview) setReload(n => n + 1);
       }}>Applications<PendingTabCount count={split?.clubs ?? summary.inReview} /></button>
-      <button aria-pressed={view === 'claims'} onClick={() => setView('claims')}>Pending claims<PendingTabCount count={pendingClaims} description="" /></button>
-      <button aria-pressed={view === 'groups'} onClick={() => setView('groups')}>Club groups</button>
-      <button aria-pressed={view === 'google-sync'} onClick={() => setView('google-sync')}>Google Sync</button>
+      <button data-tour-tab="Pending claims" aria-pressed={view === 'claims'} onClick={() => setView('claims')}>Pending claims<PendingTabCount count={pendingClaims} description="" /></button>
+      <button data-tour-tab="Club groups" aria-pressed={view === 'groups'} onClick={() => setView('groups')}>Club groups</button>
+      <button data-tour-tab="Google Sync" aria-pressed={view === 'google-sync'} onClick={() => setView('google-sync')}>Google Sync</button>
     </nav>}
     {!platform && <p className="fo-note">Clubs available to this account.</p>}
     {loading ? <section className="ap-section"><RecordLoading label="Loading club records…" count={state.context === context ? state.count : undefined} detail="Reading accessible clubs and their directory details. The directory will appear when loading is complete."/></section> : state.error ? <section className="ap-section clubs-notice" role="alert"><h2>Clubs could not be loaded</h2><p>{state.error}</p><button className="ap-secondary" onClick={() => setReload(n => n + 1)}>Try again</button></section> : <>

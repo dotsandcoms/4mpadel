@@ -37,7 +37,7 @@ export default function CoachApplicationDrawer({ row, actor, client, scopeId, on
     }
   };
   const revoking = row.status === 'approved' && decision === 'rejected';
-  return <Dialog kicker="4M Padel · Coach profile" title={editing ? `Edit ${row.full_name || 'coach'}` : row.full_name || 'Coach profile'} className="co-profile-dialog" busy={busy} onClose={close}>
+  return <Dialog tour={!editing && 'Coach application'} kicker="4M Padel · Coach profile" title={editing ? `Edit ${row.full_name || 'coach'}` : row.full_name || 'Coach profile'} className="co-profile-dialog" busy={busy} onClose={close}>
     {editing ? <CoachProfileEditForm row={row} actor={actor} client={client} scopeId={scopeId} onCancel={() => { if (!lock.current) setEditing(false); }} onBusyChange={value => { lock.current = value; setBusy(value); }} onSaved={saved => { setEditing(false); setPhotoFailed(false); onSaved(saved); }}/> : <div className="co-panel co-profile-layout">
       <aside className="co-profile-summary">
         {coachLink(row.profile_pic_url) && !photoFailed ? <img className="co-profile-portrait" src={coachLink(row.profile_pic_url)} alt={`${row.full_name || 'Coach'} profile`} width={160} height={160} onError={() => setPhotoFailed(true)}/> : <span className="co-profile-placeholder" aria-hidden="true">{(row.full_name || '?').slice(0, 1)}</span>}

@@ -84,13 +84,13 @@ export function useTableSort(columns, { onChange, grid = false, pageOnly = false
           if (server && !local && event.detail === 0) focusColumn.current = index;
           applySort(index, next);
         }}>
-        {label}<Icon aria-hidden="true" size={13} />
+        {options.shortLabel ?? label}<Icon aria-hidden="true" size={13} />
         {local && Boolean(direction) && <small>This page</small>}
       </button> : label}
     </Header>;
   });
   return {
-    headers, mobileSort, labels: columns.map(([label]) => label),
+    headers, mobileSort, labels: columns.map(([label, , options]) => options?.shortLabel ?? label),
     order: pageColumn ? orderPage : orderBeforePaging,
     orderBeforePaging,
     orderPage,
