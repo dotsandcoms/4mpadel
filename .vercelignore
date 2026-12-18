@@ -41,6 +41,7 @@ mobile/src/lib/*
 !mobile/src/lib/website/
 mobile/src/lib/website/*
 !mobile/src/lib/website/ranking-tiers.ts
+!mobile/src/lib/website/sapa-event-points.ts
 !mobile/src/lib/player-completed-matches.ts
 !mobile/src/lib/player-match-archive.ts
 !mobile/src/lib/player-participation-archive.ts
