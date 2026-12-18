@@ -20,7 +20,28 @@ end $$;
 create trigger trg_protect_division_ranking_tags before insert or update on public.tournament_divisions
     for each row execute function public.protect_division_ranking_tags();
 
+-- A published event may still have a pending federation endorsement at rollout.
+set local test.actor='sapa';
+insert into public.calendar(id,sapa_status,is_visible,sanction_status,sanction_requested,federation_sanction_status)
+    values(50,'Bronze',true,'approved',true,'pending');
+
 \ir ../supabase/migrations/20261218062500_sapa_division_approval.sql
+
+set local role authenticated;
+set local test.actor='host';
+do $$ begin
+    begin
+        update public.calendar set federation_sanction_status='approved' where id=50;
+        raise exception 'Host endorsed a legacy tournament';
+    exception when insufficient_privilege then null; end;
+end $$;
+set local test.actor='sapa';
+update public.calendar set federation_sanction_status='approved', sanction_status='approved', is_visible=true where id=50;
+do $$ begin
+    assert (select is_visible and sanction_status='approved' and federation_sanction_status='approved'
+        and sapa_sanction_key is null from public.calendar where id=50), 'Existing public event lost its approval';
+end $$;
+reset role;
 
 do $$ begin
     assert not has_function_privilege('anon','public.decide_sapa_sanction(bigint,uuid,uuid,boolean,text,jsonb)','execute');

@@ -52,9 +52,22 @@ begin
     if same_tier and old.sapa_sanction_key is null and old.sanction_status = 'approved'
         and old.federation_id is not distinct from new.federation_id
         and old.organisation_id is not distinct from new.organisation_id
-        and old.federation_sanction_status is not distinct from new.federation_sanction_status
-        and (old.is_visible or old.federation_sanction_status='approved')
-    then return new; end if;
+        and (old.is_visible or old.federation_sanction_status='approved') then
+        if old.federation_sanction_status is not distinct from new.federation_sanction_status then
+            return new;
+        end if;
+        -- A decision outstanding at rollout must not turn an already published
+        -- event back into a draft. No new listing can use this path.
+        if old.is_visible and old.federation_sanction_status='pending'
+            and new.federation_sanction_status in ('approved','rejected') then
+            if auth.uid() is null or private.permission_actor_active() is not true
+               or not (coalesce(public.is_super_admin(),false) or exists (
+                   select from public.federation_members m where m.federation_id=old.federation_id
+                     and lower(m.user_email)=lower(auth.email()) and m.role in ('admin','owner')
+               )) then raise exception 'SAPA reviewer access required.' using errcode='42501'; end if;
+            return new;
+        end if;
+    end if;
 
     new.sapa_sanction_key := gen_random_uuid();
     if new.cancelled_at is not null or new.event_status='cancelled' then
