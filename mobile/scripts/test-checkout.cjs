@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const capacity = require('../supabase/functions/_shared/division-capacity.mjs');
 const references = require('../supabase/functions/native-event-checkout/references.mjs');
 const source = ts.transpileModule(fs.readFileSync('supabase/functions/native-event-checkout/index.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -36,7 +37,7 @@ function server(overrides = {}) {
       return query;
     },
   };
-  vm.runInNewContext(source, { exports: {}, require: name => name === './references.mjs' ? references : { createClient: () => client },
+  vm.runInNewContext(source, { exports: {}, require: name => name === './references.mjs' ? references : name === '../_shared/division-capacity.mjs' ? capacity : { createClient: () => client },
     Deno: { env: { get: name => name === 'PUSH_TEST_RECIPIENTS' ? overrides.testRecipients : 'test' }, serve: fn => { handler = fn; } },
     Response, Request, URL, Date: overrides.now ? class extends Date { constructor(...args) { super(...(args.length ? args : [overrides.now])); } static now() { return new Date(overrides.now).getTime(); } } : Date, Intl, Number, Set, Error, JSON, AbortSignal,
     fetch: async (url, options) => {
@@ -98,6 +99,82 @@ test('licence obligations cannot be bypassed by client state', async () => {
   const result = await app.call({ hasLicence: true });
   assert.match(result.body.error, /SAPA licence/);
   assert.equal(app.writes.length, 0);
+});
+
+test('a saved entry in a full licensed division can load options and pay without a new place', async () => {
+  const entry = { id: 'saved', division_id: 'division-1', division: "Men's 40+", full_name: 'Test player',
+    email: 'player@example.com', status: 'registered', payment_status: 'pending' };
+  const app = server({ gateway: true, tables: {
+    event_registrations: [entry], commerce_config: { temp_license_enabled: true, temp_license_price: 120 },
+    tournament_divisions: [{ id: entry.division_id, name: entry.division, entry_fee: 600, entry_limit: 1, license_required: true }],
+  }, rpc: name => name === 'get_event_registrations_for_matching' ? [entry] : [] });
+  const discover = { mode: 'pay', divisionIds: [], selections: [] };
+  const options = await app.call(discover);
+  assert.equal(options.status, 200, JSON.stringify(options.body));
+  assert.equal(options.body.quote.entries[0].id, entry.id);
+  assert.equal(options.body.quote.entries[0].unitFee, 600);
+  assert.equal(options.body.quote.licenseTotal, 0);
+  const selected = { mode: 'pay', selections: [{ divisionId: entry.division_id, payForSelf: true, payForPartner: false }] };
+  const checkout = { action: 'checkout', agreed: true, acceptedTotal: 600, attemptId: '11111111-1111-4111-8111-111111111111' };
+  assert.match((await app.call(selected)).body.error, /Select a SAPA licence/);
+  assert.match((await app.call({ ...discover, ...checkout })).body.error, /Select a SAPA licence/);
+  assert.match((await app.call({ ...selected, ...checkout })).body.error, /Select a SAPA licence/);
+  const licensed = { ...selected, licenseChoice: 'temporary' };
+  assert.equal((await app.call(licensed)).body.quote.total, 720);
+  assert.equal((await app.call({ ...licensed, ...checkout })).status, 409);
+  assert.equal(app.gatewayCalls.length, 0);
+  const paid = await app.call({ ...licensed, ...checkout, acceptedTotal: 720 });
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  assert.equal(app.gatewayCalls.length, 1);
+  assert.equal(app.gatewayCalls[0].amount, 72000);
+  assert.deepEqual(app.gatewayCalls[0].metadata.covers.map(item => item.type), ['entry', 'license']);
+  assert.deepEqual(app.gatewayCalls[0].metadata.registration_rows, []);
+  assert.ok(!app.rpcCalls.some(call => call.name === 'reserve_event_registration_places'));
+});
+
+test('payment options load before a partner licence is chosen and only selected players need coverage', async () => {
+  const self = { id: 'self', email: 'player@example.com', division_id: 'division-1', division: 'Open',
+    payment_status: 'pending', status: 'registered', partner_email: 'partner@example.com', full_name: 'Test player' };
+  const partner = { ...self, id: 'partner', full_name: 'Partner', email: self.partner_email, partner_email: self.email, registered_by: self.email };
+  const app = server({ tables: {
+    event_registrations: [self, partner], commerce_config: { temp_license_enabled: true, temp_license_price: 120 },
+    tournament_divisions: [{ id: 'division-1', name: 'Open', entry_fee: 600, license_required: true }],
+  }, rpc: (name, args) => {
+    if (name === 'player_license_eligibility') return { full: args.p_player_id === 3 };
+    if (name === 'find_registration_partner') return [{ id: 4, email: partner.email, name: 'Partner' }];
+    return [];
+  } });
+  const options = await app.call({ mode: 'pay', divisionIds: [] });
+  assert.equal(options.status, 200, JSON.stringify(options.body));
+  assert.equal(options.body.quote.entries[0].partnerEmail, partner.email);
+  const request = { mode: 'pay', selections: [{ divisionId: self.division_id, payForSelf: true, payForPartner: false }] };
+  assert.equal((await app.call(request)).body.quote.total, 600);
+  const partnerOnly = { divisionId: self.division_id, payForSelf: false, payForPartner: true };
+  assert.match((await app.call({ mode: 'pay', selections: [partnerOnly] })).body.error, /SAPA licence for Partner/);
+  const chosen = await app.call({ mode: 'pay', selections: [{ ...partnerOnly, licenseChoice: 'temporary' }] });
+  assert.equal(chosen.body.quote.total, 720);
+  assert.equal(chosen.body.quote.entries[0].payForSelf, false);
+});
+
+test('a full division stops new teams at review but keeps an existing solo place usable', async () => {
+  const division = { id: 'division-1', name: "Men's 40+", entry_fee: 600, entry_limit: 16 };
+  const roster = Array.from({ length: 16 }, (_, i) => ({ id: String(i), division_id: division.id, division: division.name,
+    email: 'solo' + i + '@example.com', status: 'registered', payment_status: 'pending' }));
+  const app = server({ tables: { tournament_divisions: [division] }, rpc: (name, args) => {
+    if (name === 'get_event_registrations_for_matching') return roster;
+    if (name === 'find_registration_partner') return [{ id: 4, name: 'Partner', email: args.p_email }];
+    return [];
+  } });
+  for (const partnerEmail of ['', 'new@example.com']) {
+    const result = await app.call({ partnerEmail, payForPartner: false });
+    assert.equal(result.status, 400);
+    assert.match(result.body.error, /Men's 40\+.*16 team places/);
+  }
+  assert.equal((await app.call({ partnerEmail: roster[0].email, payForPartner: false })).status, 200);
+  roster[1].status = 'withdrawn';
+  assert.equal((await app.call({ partnerEmail: 'new@example.com' })).status, 200);
+  assert.equal(app.writes.length, 0);
+  assert.ok(!app.rpcCalls.some(call => call.name === 'reserve_event_registration_places'));
 });
 
 test('payment-only keeps the existing partner and rejects a division outside the user’s entries', async () => {

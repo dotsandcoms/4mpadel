@@ -29,7 +29,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     useCallback(fn) { cursor++; return fn; },
   };
   const event = { id: 524, event_name: 'Legends', is_manual: true, start_date: '2099-10-02', ...eventOptions };
-  const divisions = [{ id: 'men40', name: "Men's 40+", entry_fee: 600 }];
+  const divisions = [{ id: 'men40', name: "Men's 40+", entry_fee: 600, license_required: eventOptions.licenseRequired }];
   const partner = { id: '2', name: 'Brad', email: 'brad@example.com', license_type: 'full', paid_registration: true };
   const quote = { mode: mode === 'pay' ? 'pay' : 'register', total: 1200, base: 1200, fee: 0, entries: [{ id: 'reg1', divisionId: 'men40', division: "Men's 40+", playerName: 'Mark', partnerName: 'Brad', partnerEmail: partner.email, paymentStatus: 'pending', partnerPaymentStatus: 'pending', playerCount: 2, unitFee: 600, amount: 1200 }], divisionNames: ["Men's 40+"], lineItems: [], method: 'platform' };
   const router = Object.fromEntries(['back', 'push', 'replace', 'dismissTo'].map(k => [k, v => navigation.push([k, v])])); router.canGoBack = () => true;
@@ -52,7 +52,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     'expo-web-browser': { openBrowserAsync: async url => { browserVisits.push(url); return { type: 'cancel' }; } }, 'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 20, bottom: 20 }) },
     '@react-native-async-storage/async-storage': { default: { getItem: async () => savedCheckout, setItem: async () => {}, removeItem: async key => removed.push(key) } },
     '@/components/events/event-ui': { ActionButton: 'ActionButton', Chip: 'Chip', Notice: 'Notice' },
-    '@/components/events/registration-options': { Choices: 'Choices', DivisionOptions: 'DivisionOptions', LicencePicker: 'LicencePicker' },
+    '@/components/events/registration-options': { Choices: 'Choices', DivisionOptions: 'DivisionOptions', LicencePicker: 'LicencePicker', partnerLicenceOptions: options => options },
     '@/lib/home': { formatEventRange: () => '2–4 Oct' },
     '@/lib/events': { fetchEvent: async () => event, fetchDivisions: async () => divisions, currentEmail: async () => 'mark@example.com', fetchMyEventRegistrations: async () => mode === 'add-partner' ? [{ id: 'reg1', division_id: 'men40', tshirt_size: 'L', payment_status: 'paid' }] : mode === 'pay' ? [{ id: 'reg1', division_id: 'men40', partner_email: partner.email, partner_name: partner.name }] : [], setEventScheduled: async () => {}, eventImage: () => 1 },
     '@/lib/event-rules': { ...eventRules, formatMoney: n => `R ${n}`, entryFee: () => 600, registrationState: event => event.registration_closes_at && new Date(event.registration_closes_at) <= new Date() ? 'closed' : 'open' },
@@ -65,8 +65,9 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     '@/lib/notifications': { requestPushPermission: async () => true },
     '@/lib/profile-details': { fetchProfileDetails: async () => { if (profileOptions.levelError) throw new Error('Unavailable'); return { playtomic_level: savedLevel, playtomic_no_profile: profileOptions.playtomic_no_profile }; } },
     '@/lib/supabase': { supabase: {
-      from: table => { const q = { select: () => q, eq: () => q, ilike: () => q, maybeSingle: async () => ({ data: table === 'players' ? player : {} }) }; return q; },
-      rpc: async () => ({ data: [partner] }),
+      from: table => { const q = { select: () => q, eq: () => q, ilike: () => q, maybeSingle: async () => ({ data: table === 'players' ? player : table === 'commerce_config' ? { temp_license_enabled: true, temp_license_price: 120 } : {} }) }; return q; },
+      rpc: async (name, args) => ({ data: name === 'player_license_eligibility'
+        ? { full: args.p_player_id === player.id ? player.paid_registration : false } : [partner] }),
     } },
   };
   const source = ts.transpileModule(fs.readFileSync('src/app/events/register.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: false } }).outputText;
@@ -185,6 +186,39 @@ test('existing-entry payment opens the existing division step and Back returns t
   assert.equal(app.requests.at(-1).selections[0].payForSelf, true);
   assert.equal(app.requests.at(-1).selections[0].payForPartner, false);
   assert.equal(app.navigation.length, 0);
+});
+
+test('a licence is chosen after loading the entry, before payment review', async () => {
+  const app = await screen('pay', { licenseRequired: true }, null, null, { paid_registration: false });
+  assert.equal(app.requests[0].divisionIds.length, 0);
+  assert.equal(app.requests[0].licenseChoice, undefined);
+  assert.equal(app.find('ActionButton', p => p.label === 'Retry payment options'), undefined);
+  const review = () => app.find('ActionButton', p => p.label === 'Continue to Review & Pay');
+  assert.equal(review().props.disabled, true);
+  const picker = app.find('LicencePicker', p => p.name === 'You');
+  assert.equal(picker.props.value, undefined);
+  assert.equal(picker.props.options[0].amount, 120);
+  picker.props.onChange('temporary');
+  assert.equal(review().props.disabled, false);
+  await review().props.onPress(); await app.flush();
+  assert.equal(app.requests.at(-1).licenseChoice, 'temporary');
+  assert.equal(app.requests.at(-1).selections[0].payForSelf, true);
+  assert.equal(app.requests.at(-1).selections[0].payForPartner, false);
+  assert.ok(app.find('ActionButton', p => p.label === 'Pay & Complete Registration'));
+});
+
+test('only a selected partner without event coverage needs a partner licence', async () => {
+  const app = await screen('pay', { licenseRequired: true });
+  const review = () => app.find('ActionButton', p => p.label === 'Continue to Review & Pay');
+  assert.equal(app.find('LicencePicker'), undefined);
+  assert.equal(review().props.disabled, false);
+  app.find('Pressable', p => p.accessibilityRole === 'checkbox' && String(p.children?.[1]?.props?.children).includes('Brad')).props.onPress();
+  assert.equal(review().props.disabled, true);
+  app.find('LicencePicker', p => p.name === 'Brad').props.onChange('temporary');
+  assert.equal(review().props.disabled, false);
+  await review().props.onPress(); await app.flush();
+  assert.equal(app.requests.at(-1).selections[0].licenseChoice, 'temporary');
+  assert.equal(app.requests.at(-1).selections[0].payForPartner, true);
 });
 
 test('closed registration still opens existing-entry payment review', async () => {

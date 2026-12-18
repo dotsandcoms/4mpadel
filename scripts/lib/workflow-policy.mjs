@@ -25,7 +25,7 @@ export function isWorkflowPath(path) {
 }
 
 export function isSharedClient(path) {
-  return ['mobile/src/lib/protected-data-api.ts', 'mobile/supabase/functions/_shared/protected-data-api.ts'].includes(path);
+  return ['mobile/src/lib/protected-data-api.ts', 'mobile/supabase/functions/_shared/protected-data-api.ts', 'mobile/supabase/functions/_shared/division-capacity.mjs'].includes(path);
 }
 
 export function isMobileProduct(path) {

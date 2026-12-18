@@ -448,4 +448,37 @@ select pg_temp.identity(3);
 select pg_temp.reject($q$select pg_temp.pay_own('paid-stale-own-checkout')$q$,'an open event page cannot start an additional payment for the settled partner');
 reset role;
 select set_config('request.jwt.claims','{}',false);
+-- A full division can still collect the original player's fee and licence.
+update public.commerce_config set event_fee_percent=0,license_fee_percent=0,temp_license_price=120;
+insert into public.calendar(id,event_name,is_manual,is_visible,sanction_status,payment_method,allow_payments,start_date,registration_opens_at,registration_closes_at,entry_fee,allow_temporary_license)
+ values(216,'Saved solo payment',true,true,'approved','platform',true,current_date+30,now()-interval '1 day',now()+interval '2 days',600,true);
+insert into public.tournament_divisions(id,event_id,name,entry_fee,entry_limit,license_required)
+ values('60000000-0000-0000-0000-000000000216',216,'Masters',600,1,true);
+insert into public.event_registrations(id,event_id,division_id,division,email,full_name,registered_by,payment_status)
+ values('80000000-0000-0000-0000-000000000216',216,'60000000-0000-0000-0000-000000000216','Masters','actor3@example.test','Player Three','actor3@example.test','pending');
+set role authenticated;
+select pg_temp.identity(1);
+select pg_temp.reject($q$select public.reserve_event_registration_places(
+ '[{"event_id":216,"division_id":"60000000-0000-0000-0000-000000000216","division":"Masters","email":"actor1@example.test","registered_by":"actor1@example.test"}]')$q$,
+ 'the saved solo entry occupies the last team place');
+select pg_temp.identity(3);
+insert into public.payments(player_id,event_id,amount,status,payment_type,payment_method,reference,metadata)
+ values(3,216,720,'processing','event_entry_fee','paystack','licensed-solo',
+ '{"source":"manual_event","registrant_email":"actor3@example.test","registration_rows":[],
+   "covers":[{"type":"entry","division":"Masters","email":"actor3@example.test","event_id":216},
+             {"type":"license","license":"temporary","event_id":216,"email":"actor3@example.test","license_amount":120}]}');
+reset role;
+select set_config('request.jwt.claims','{}',false);
+select pg_temp.expect(not exists(select 1 from private.event_checkout_holds where event_id=216),'payment of the saved entry takes no extra place');
+select pg_temp.expect(not exists(select 1 from public.temporary_licenses where event_id=216),'licence awaits verification');
+set role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',false);
+update public.payments set status='success' where reference='licensed-solo';
+select pg_temp.expect((public.finalize_paid_event_checkout((select id from public.payments where reference='licensed-solo'))->>'persisted')::boolean,'verified payment confirms the saved licensed entry');
+select pg_temp.expect(not (public.finalize_paid_event_checkout((select id from public.payments where reference='licensed-solo'))->>'persisted')::boolean,'duplicate callback does not confirm twice');
+reset role;
+select set_config('request.jwt.claims','{}',false);
+select pg_temp.expect((select count(*)=1 and bool_and(id='80000000-0000-0000-0000-000000000216' and payment_status='paid') from public.event_registrations where event_id=216),'the original entry alone is paid');
+select pg_temp.expect((select count(*)=1 from public.temporary_licenses where event_id=216 and player_id=3),'the player receives one event licence');
+
 select 'Paid registration DB: '||count(*)||' assertions passed' from checks;

@@ -1,6 +1,7 @@
 // Native adapter for website ManualEventRegistration.jsx. Paystack confirmation
 // remains owned by the existing confirm-manual-payment and webhook functions.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { countDivisionPlaces, divisionTeamLimit } from '../_shared/division-capacity.mjs';
 import { nativeAppReference, nativePaystackReference, nativeCheckoutReturn, nativeCheckoutDetailsMatch } from './references.mjs';
 
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type' };
@@ -66,7 +67,7 @@ Deno.serve(async req => {
     const mine = await checked(client.from('event_registrations').select('*').eq('event_id', eventId).ilike('email', email).neq('status', 'withdrawn'));
     const createdPartners = payOnly ? await checked(client.from('event_registrations').select('*').eq('event_id', eventId).ilike('registered_by', email).neq('email', email).neq('status', 'withdrawn')) : [];
     const linkedPartner = (r: any) => r.partner_email ? createdPartners.find((p: any) => norm(p.email) === norm(r.partner_email) && norm(p.partner_email) === email && p.status !== 'withdrawn' && p.division_id === r.division_id) : undefined;
-    const unpaid = (status: unknown) => ['pending', 'failed'].includes(norm(status));
+    const unpaid = (status: unknown) => ['pending', 'unpaid', 'failed'].includes(norm(status));
     const payPartner = (r: any) => (selectionFor(r.division_id)?.payForPartner ?? input.payForPartner) === true || ((selectionFor(r.division_id)?.payForPartner ?? input.payForPartner) == null && !!linkedPartner(r) && unpaid(linkedPartner(r).payment_status));
     const payable = mine.filter((r: any) => norm(r.email) === email && r.status !== 'withdrawn' && (unpaid(r.payment_status) || (!!linkedPartner(r) && unpaid(linkedPartner(r).payment_status))));
     if (payOnly && !payable.length) fail('No outstanding entry payment found. Return to the event to refresh your entries.');
@@ -87,7 +88,8 @@ Deno.serve(async req => {
         || !closesAt || new Date(closesAt).getTime() > now;
     });
     // The initial quote discovers payable entries. Never silently drop a selected entry or change a checkout.
-    if (!divisions.length || (divisions.length !== requestedDivisions.length && (requestedPayIds || input.action !== 'quote'))) {
+    const loadingPaymentOptions = payOnly && input.action === 'quote' && !requestedPayIds;
+    if (!divisions.length || (divisions.length !== requestedDivisions.length && !loadingPaymentOptions)) {
       fail('Payments have closed. Contact the organiser about your outstanding entry fees.');
     }
     const divisionIds = divisions.map((d: any) => d.id);
@@ -102,7 +104,9 @@ Deno.serve(async req => {
 
     const licenceCovers: any[] = [], licenceItems: any[] = [];
     const requireLicence = async (personEmail: string, name: string, active: boolean, choice: string | undefined, personId?: number) => {
-      if (reserving || active || licenceCovers.some(c => c.email === personEmail)) return;
+      // Installed apps first request the entry list without any choices. The
+      // selected review and every checkout still require valid licence coverage.
+      if (loadingPaymentOptions || reserving || active || licenceCovers.some(c => c.email === personEmail)) return;
       if (!['full', 'temporary'].includes(choice || '')) fail(`Select a SAPA licence for ${name} before entering this division.`);
       const full = choice === 'full';
       if (full ? commerce.full_license_enabled !== true : commerce.temp_license_enabled !== true || event.allow_temporary_license === false) fail('That SAPA licence is not available for this event.');
@@ -203,7 +207,11 @@ Deno.serve(async req => {
               continue;
             }
             const name = other?.full_name || partnerProfile?.name || selfReg.partner_name;
-            if (paysPartnerEntry && d.license_required) await requireLicence(otherEmail, partnerProfile?.name || name, !!((partnerProfile?.license_type === 'full' && partnerProfile.paid_registration) || partnerProfile?.has_temp_license_for_event), selection?.licenseChoice, partnerProfile?.id);
+            if (paysPartnerEntry && d.license_required && !loadingPaymentOptions) {
+              if (!partnerProfile?.id) fail(`${d.name}: refresh your partner’s profile before paying for them.`);
+              const coverage = await checked(client.rpc('player_license_eligibility', { p_player_id: partnerProfile.id, p_event_id: eventId }));
+              await requireLicence(otherEmail, partnerProfile.name || name, !!(coverage?.full || coverage?.temporary), selection?.licenseChoice, partnerProfile.id);
+            }
             if (!other) {
               const tshirtSize = selection?.tshirtSize || input.partnerTshirtSize;
               if (paysPartnerEntry && event.collect_tshirt_size && !sizes.includes(tshirtSize)) fail(`Select a T-shirt size for ${name}.`);
@@ -270,7 +278,22 @@ Deno.serve(async req => {
       rows.forEach(r => emails.add(r.email));
       if (emails.size > Number(event.max_players)) fail('This event is full.');
     }
-    if (payOnly && !covers.length && !licenceCovers.length) fail('No outstanding entry fees found. Return to the event to refresh your entries.');
+    // Catch a sold-out roster before presenting Review & Pay. The database
+    // still checks private holds and concurrent bookings under lock at checkout.
+    if (!payOnly && input.action === 'quote' && !event.is_weekly && !event.is_quick_event) {
+      for (const d of divisions) {
+        const limit = divisionTeamLimit(d);
+        if (!limit) continue;
+        const roster = active.filter((r: any) => r.division_id === d.id || (r.division_id == null && r.division === d.name));
+        const used = countDivisionPlaces(roster);
+        if (used < limit) continue;
+        const proposed = rows.filter(r => r.division_id === d.id);
+        if (countDivisionPlaces([...roster, ...proposed]) > used) {
+          fail(`${d.name} is full. All ${limit} team ${limit === 1 ? 'place is' : 'places are'} taken. Each solo entry reserves a team place. Contact the organiser about availability.`);
+        }
+      }
+    }
+    if (payOnly && !loadingPaymentOptions && !covers.length && !licenceCovers.length) fail('No outstanding entry fees found. Return to the event to refresh your entries.');
     if (payOnly && licenceCovers.length) for (const r of payable) {
       if (divisionIds.includes(r.division_id) && divisionFees[r.division] === 0 && !rows.some(row => row.id === r.id)) rows.push(r);
     }

@@ -10,7 +10,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-rules.ts', 
 const paymentModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/payment-presentation.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText, { module: paymentModule, exports: paymentModule.exports });
 const entryAnalytics = require('../src/lib/entry-analytics.js');
-function screen(partner = true, open = true, higher = false, balance = undefined, registrations = undefined, refundResult = {}) {
+function screen(partner = true, open = true, higher = false, balance = undefined, registrations = undefined, refundResult = {}, event = {}, division = {}) {
   let cursor = 0;
   const state = [], routes = [], calls = [], manageCalls = [], analytics = [];
   const modules = {
@@ -33,7 +33,7 @@ function screen(partner = true, open = true, higher = false, balance = undefined
   const exports = {};
   const source = ts.transpileModule(fs.readFileSync('src/components/events/registration-entries.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   vm.runInNewContext(source, { exports, require: name => { assert.ok(modules[name], name); return modules[name]; } });
-  const props = { event: { id: 553, event_name: 'Test' }, divisions: [{ id: 'd1', entry_fee: 100 }, ...(higher ? [{ id: 'd2', name: 'Advanced', entry_fee: 250 }] : [])], registrations: registrations ?? [{ id: 'r1', division_id: 'd1', division: 'Open', full_name: 'Brad', email: 'brad@test.test', registered_by: 'brad@test.test', partner_email: partner ? 'partner@test.test' : null, partner_name: partner ? 'Partner' : null, payment_status: 'paid', balance }], profiles: [], onRefresh: async () => {}, onManage: (...args) => manageCalls.push(args) };
+  const props = { event: { id: 553, event_name: 'Test', ...event }, divisions: [{ id: 'd1', entry_fee: 100, ...division }, ...(higher ? [{ id: 'd2', name: 'Advanced', entry_fee: 250 }] : [])], registrations: registrations ?? [{ id: 'r1', division_id: 'd1', division: 'Open', full_name: 'Brad', email: 'brad@test.test', registered_by: 'brad@test.test', partner_email: partner ? 'partner@test.test' : null, partner_name: partner ? 'Partner' : null, payment_status: 'paid', balance }], profiles: [], onRefresh: async () => {}, onManage: (...args) => manageCalls.push(args) };
   function find(predicate) {
     cursor = 0;
     const tree = exports.RegistrationEntries(props);
@@ -86,16 +86,54 @@ test('solo entry adds a partner through the native registration route', () => {
   assert.equal(app.routes[0].params.mode, 'add-partner');
   assert.equal(app.routes[0].params.entry, 'r1');
 });
-test('entry summary keeps payments in Manage entry and offers one clear registration action', () => {
+test('a solo player can pay the saved R600 entry directly from the open event card', () => {
+  const app = screen(false, true, false, undefined, [{ id: 'r1', division_id: 'd1', division: "Men's 40+",
+    full_name: 'Player', email: 'player@example.com', payment_status: 'pending', balance: { known: true, due: 600, paid: 0, price: 600 } }]);
+  const pay = app.find(n => n.props?.accessibilityLabel === "Pay now for Men's 40+");
+  assert.ok(pay);
+  pay.props.onPress();
+  assert.equal(app.routes[0].pathname, '/events/register');
+  assert.deepEqual({ ...app.routes[0].params }, { id: '553', mode: 'pay', entry: 'r1' });
+});
+
+test('the event card keeps paid top-ups separate and never offers another charge for a settled entry', () => {
+  const app = screen(false, true, false, { known: true, due: 100, paid: 500, price: 600 });
+  app.find(n => n.props?.accessibilityLabel === 'Pay balance for Open').props.onPress();
+  assert.equal(app.routes[0].pathname, '/events/pay-balance');
+  assert.equal(app.routes[0].params.registrationId, 'r1');
+  for (const payment_status of ['paid', 'comped', 'refunded', 'processing']) {
+    const settled = screen(false, true, false, undefined, [{ id: 'r1', division_id: 'd1', division: 'Open',
+      full_name: 'Player', email: 'player@example.com', payment_status }]);
+    assert.equal(settled.find(n => n.props?.accessibilityLabel?.startsWith('Pay ')), undefined);
+  }
+});
+
+test('entry summary pays the selected division and keeps registration separate', () => {
   const registrations = ['Open', 'Advanced'].map((division, index) => ({ id: `r${index + 1}`, division_id: `d${index + 1}`, division, full_name: 'Brad', email: 'brad@test.test', registered_by: 'brad@test.test', partner_email: null, partner_name: null, payment_status: 'pending' }));
   const app = screen(false, true, true, undefined, registrations);
-  assert.equal(app.find(n => n.props?.accessibilityLabel?.startsWith('Pay now for')), undefined);
-  assert.equal(app.find(n => n.props?.children === 'Pay Entry'), undefined);
-  const register = app.find(n => n.props?.accessibilityLabel === 'Register another division');
+  app.find(n => n.props?.accessibilityLabel === 'Pay now for Advanced').props.onPress();
+  assert.equal(app.routes[0].params.entry, 'r2');
+  assert.equal(app.find(n => n.props?.accessibilityLabel === 'Register another division'), undefined);
+  const alternate = screen(false, true, true, undefined, [registrations[0]]);
+  const register = alternate.find(n => n.props?.accessibilityLabel === 'Register another division');
   assert.ok(register.props.style.minHeight >= 48);
   register.props.onPress();
-  assert.equal(app.manageCalls.length, 1);
+  assert.equal(alternate.manageCalls.length, 1);
 });
+test('entry payments respect cancellation, free entries and division-specific deadlines', () => {
+  const row = { id: 'r1', division_id: 'd1', division: 'Open', full_name: 'Player', email: 'player@example.com', payment_status: 'pending' };
+  const pay = (event, division, entry = row) => screen(false, true, false, undefined, [entry], {}, event, division)
+    .find(n => n.props?.accessibilityLabel === 'Pay now for Open');
+  assert.equal(pay({ event_status: 'cancelled' }, {}), undefined);
+  assert.equal(pay({}, { entry_fee: 0 }), undefined);
+  assert.ok(pay({}, { entry_fee: 0, license_required: true }));
+  assert.equal(pay({}, { entries_close_at: '2000-01-01', allow_payments_after_close: false }), undefined);
+  assert.ok(pay({}, { entries_close_at: '2000-01-01', allow_payments_after_close: true }));
+  const withPartner = { ...row, payment_status: 'paid', registered_by: row.email, partner_email: 'other@example.com', partner_payment_status: 'pending' };
+  assert.equal(pay({}, {}, withPartner).props.label, 'Pay for partner');
+  assert.equal(pay({}, {}, { ...withPartner, partner_payment_status: 'paid' }), undefined);
+});
+
 test('closed entry remains viewable without partner mutations', () => {
   const app = screen(true, false);
   assert.equal(app.find(n => n.props?.accessibilityLabel === 'Manage partner Partner').props.disabled, true);

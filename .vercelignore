@@ -55,4 +55,5 @@ mobile/supabase/functions/*
 !mobile/supabase/functions/_shared/
 mobile/supabase/functions/_shared/*
 !mobile/supabase/functions/_shared/protected-data-api.ts
+!mobile/supabase/functions/_shared/division-capacity.mjs
 supabase/.temp
