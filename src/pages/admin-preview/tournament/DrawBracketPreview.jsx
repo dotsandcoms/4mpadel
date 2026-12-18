@@ -1,10 +1,16 @@
-import React, { useMemo } from 'react';
-import { CalendarClock, Trophy } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { useAdminMobile } from '../useAdminMobile';
+import { CalendarClock, ChevronLeft, ChevronRight, Trophy } from 'lucide-react';
 
 const CARD_HEIGHT = 120;
 const ROW_PITCH = 142;
 const COLUMN_WIDTH = 252;
 const CONNECTOR_WIDTH = 36;
+
+const matchStatus = {
+    scheduled: 'Scheduled', in_progress: 'Live', completed: 'Complete', walkover: 'Walkover',
+    retired: 'Retired', cancelled: 'Cancelled', bye: 'Bye',
+};
 
 const teamName = (entry, fallback) => entry?.team_name || fallback;
 
@@ -24,6 +30,8 @@ const scheduleLabel = (match) => {
 };
 
 const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMatches = matches }) => {
+    const mobile = useAdminMobile();
+    const [selectedRound, setSelectedRound] = useState(0);
     const knockoutMatches = useMemo(() => matches.filter((match) => match.stage === 'knockout'), [matches]);
     const placementMatches = useMemo(() => matches.filter((match) => match.stage === 'placement' && !match.round_code?.startsWith('places_')), [matches]);
     const rounds = useMemo(() => {
@@ -56,6 +64,8 @@ const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMa
 
     if (rounds.length === 0) return null;
 
+    const roundIndex = Math.min(selectedRound, rounds.length - 1);
+    const current = rounds[roundIndex];
     const firstRoundCount = Math.max(1, rounds[0].matches.length);
     const canvasHeight = Math.max(220, firstRoundCount * ROW_PITCH);
     const fallbackForSlot = (match, slotIndex) => {
@@ -75,6 +85,35 @@ const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMa
 
     return (
         <section aria-label={title} className="overflow-hidden border-t tm-bracket-border tm-bracket-surface">
+            {mobile ? <div className="tm-bracket-mobile">
+                <h3>{title}</h3>
+                {rounds.length > 1 && <div className="tm-round-picker">
+                    <button type="button" className="tm-button" aria-label="Previous round" disabled={!roundIndex}
+                        onClick={() => setSelectedRound(roundIndex - 1)}><ChevronLeft size={18} /></button>
+                    <select className="tm-input" aria-label="Draw round" value={roundIndex}
+                        onChange={event => setSelectedRound(Number(event.target.value))}>
+                        {rounds.map((round, index) => <option key={round.number} value={index}>{round.label}</option>)}
+                    </select>
+                    <button type="button" className="tm-button" aria-label="Next round" disabled={roundIndex === rounds.length - 1}
+                        onClick={() => setSelectedRound(roundIndex + 1)}><ChevronRight size={18} /></button>
+                </div>}
+                <p aria-live="polite" className="muted">{current.label} · {current.matches.length} {current.matches.length === 1 ? 'match' : 'matches'}</p>
+                {current.matches.map(match => <article key={match.key || match.id}>
+                    <div className="tm-between tm-bracket-label">
+                        <strong>M{matchNumberByKey.get(match.key || match.id)}</strong>
+                        <span>{matchStatus[match.status] || 'Pending'}</span>
+                    </div>
+                    {[match.entry_one, match.entry_two].map((entry, index) => {
+                        const winner = entry && (match.winner?.id === entry.id || match.winner_entry_id === entry.id);
+                        return <div key={index} className={winner ? 'tm-bracket-winner' : ''}>
+                            {Boolean(entry?.seed_number) && <strong className="tm-bracket-heading">#{entry.seed_number} </strong>}
+                            <span className={entry ? 'tm-bracket-team' : 'tm-bracket-muted'}>{teamName(entry, fallbackForSlot(match, index))}</span>
+                            {winner && <strong> · Winner</strong>}
+                        </div>;
+                    })}
+                    <div className="tm-bracket-booked"><CalendarClock size={15} />{scheduleLabel(match)}</div>
+                </article>)}
+            </div> : <>
             <div className="flex flex-col gap-3 border-b tm-bracket-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <p className="flex items-center gap-2 font-bold tm-bracket-team"><Trophy size={17} className="tm-bracket-heading" /> {title}</p>
@@ -97,7 +136,7 @@ const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMa
                                         <div key={match.key || match.id} className="absolute left-0" style={{ top: `${top}px`, width: `${COLUMN_WIDTH}px`, height: `${CARD_HEIGHT}px` }}>
                                             <article className="h-full overflow-hidden rounded-xl border tm-bracket-border bg-white shadow-sm">
                                                 <div className="flex h-7 items-center justify-between border-b tm-bracket-border tm-bracket-label px-3 text-[9px] font-black uppercase tracking-wider tm-bracket-muted">
-                                                    <span>M{number}</span><span>{match.status === 'completed' || match.status === 'walkover' ? 'Complete' : 'Pending'}</span>
+                                                    <span>M{number}</span><span>{matchStatus[match.status] || 'Pending'}</span>
                                                 </div>
                                                 {[match.entry_one, match.entry_two].map((entry, slotIndex) => {
                                                     const winner = entry && (match.winner?.id === entry.id || match.winner_entry_id === entry.id);
@@ -120,6 +159,7 @@ const DrawBracketPreview = ({ matches = [], title = 'Bracket preview', contextMa
                     })}
                 </div>
             </div>
+            </>}
             {[...new Set(matches.filter(m=>m.stage==='placement' && m.round_code?.startsWith('places_')).map(m=>m.round_code.replace(/_r\d+$/, '')))].map(key=><DrawBracketPreview key={key} title={key.replace('places_', 'Places ').replace('_', '–')} contextMatches={contextMatches} matches={matches.filter(m=>m.round_code?.startsWith(`${key}_r`)).map(m=>({...m,stage:'knockout'}))} />)}
             {placementMatches.length > 0 && <div className="border-t border-amber-300/20 bg-amber-300/[0.04] p-5">
                 <p className="mb-3 text-xs font-black uppercase tracking-[0.16em] tm-bracket-placement-heading">Top 4 playoff</p>

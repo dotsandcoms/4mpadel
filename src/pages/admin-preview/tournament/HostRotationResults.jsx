@@ -1,3 +1,4 @@
+import RecordTable from '../RecordTable.jsx';
 import { useTableSort } from '../useTableSort.jsx';
 import { useEffect, useId, useRef, useState } from 'react';
 import SearchableDropdown from '../../../components/SearchableDropdown';
@@ -9,12 +10,15 @@ const SCORABLE = ['pending', 'scheduled', 'in_progress', 'completed'];
 export default function HostRotationResults({
     data, draw, client, act, busy, saving, error, title = 'Americano results', panelId, headingRef, onClose,
 }) {
+    const finished = draw.status === 'completed';
+    const editable = Boolean(data.event.is_visible && !finished);
     const standingsTable = useTableSort([
       ['Position', 'position'], [draw.scoring_rules.americano.variant === 'team' ? 'Team' : 'Player', 'name'],
       ['Played', 'played'], ['Won', 'won'], ['Points', 'points'],
     ]);
     const matchesTable = useTableSort([
       ['Round', 'round'], ['Pair 1', row => pairName(row.one)], ['Pair 2', row => pairName(row.two)], ['Score', 'score'],
+      ...(editable ? [['Actions']] : []),
     ]);
     const rotation = draw.scoring_rules.americano;
     const [round, setRound] = useState('all');
@@ -24,8 +28,6 @@ export default function HostRotationResults({
     const names = new Map(rotation.players.map(player => [player.id, player.name]));
     const pairName = pair => pair.map(id => names.get(id)).join(' / ');
     const matches = new Map(data.matches.filter(match => match.draw_id === draw.id).map(match => [match.americano_fixture_key, match]));
-    const finished = draw.status === 'completed';
-    const editable = Boolean(data.event.is_visible && !finished);
     const standings = rotation.variant === 'team' ? teamAmericanoStandings(rotation) : americanoStandings(rotation);
     const scored = rotation.fixtures.filter(fixture => matches.get(fixture.id)?.status === 'completed'
         && validateAmericanoScore(fixture.score, rotation.points)).length;
@@ -41,25 +43,23 @@ export default function HostRotationResults({
                 {onClose && <button type="button" className="tm-button quiet" onClick={onClose}>Close rotation scores</button>}
             </div>
         </div>
-        <div className="tm-table-wrap tm-rotation-matches"><table role="table" aria-label="Rotation match scores">
-            <thead role="rowgroup"><tr role="row">{matchesTable.headers}{editable && <th scope="col">Actions</th>}</tr></thead>
-            <tbody role="rowgroup">{matchesTable.order(rotation.fixtures.filter(fixture => round === 'all' || fixture.round === Number(round))).map(fixture => {
+        <div className="tm-table-wrap"><RecordTable sort={matchesTable} aria-label="Rotation match scores">
+            {matchesTable.order(rotation.fixtures.filter(fixture => round === 'all' || fixture.round === Number(round))).map(fixture => {
                 const match = matches.get(fixture.id);
-                return <tr key={fixture.id} role="row">
-                    <td role="cell" className="tm-rotation-round"><span className="tm-rotation-cell-label" aria-hidden="true">Round </span>{fixture.round}</td>
-                    <td role="cell"><span className="tm-rotation-cell-label" aria-hidden="true">Pair 1</span>{pairName(fixture.one)}</td>
-                    <td role="cell"><span className="tm-rotation-cell-label" aria-hidden="true">Pair 2</span>{pairName(fixture.two)}</td>
-                    <td role="cell" className="tm-rotation-score">{fixture.score?.join('–') || 'Awaiting score'}</td>
-                    {editable && <td role="cell" className="tm-rotation-action">{SCORABLE.includes(match?.status) && <button type="button" className="tm-button quiet" disabled={busy}
+                return <tr key={fixture.id}>
+                    <td>{fixture.round}</td>
+                    <td>{pairName(fixture.one)}</td>
+                    <td>{pairName(fixture.two)}</td>
+                    <td>{fixture.score?.join('–') || 'Awaiting score'}</td>
+                    {editable && <td>{SCORABLE.includes(match?.status) && <button type="button" className="tm-button quiet" disabled={busy}
                         onClick={event => setReview({ fixture, match, trigger: event.currentTarget })}>{match.status === 'completed' ? 'Correct score' : 'Enter score'}</button>}</td>}
                 </tr>;
-            })}</tbody>
-        </table></div>
+            })}
+        </RecordTable></div>
         <h4>{rotation.variant === 'team' ? 'Team standings' : 'Player standings'}</h4>
-        <div className="tm-table-wrap"><table>
-            <thead><tr>{standingsTable.headers}</tr></thead>
-            <tbody>{standingsTable.order(standings).map(row => <tr key={row.id}><td>{row.position}</td><td>{row.name}</td><td>{row.played}</td><td>{row.won}</td><td>{row.points}</td></tr>)}</tbody>
-        </table></div>
+        <div className="tm-table-wrap"><RecordTable sort={standingsTable}>
+            {standingsTable.order(standings).map(row => <tr key={row.id}><td>{row.position}</td><td>{row.name}</td><td>{row.played}</td><td>{row.won}</td><td>{row.points}</td></tr>)}
+        </RecordTable></div>
         {finished && <p className="tm-notice">This rotation is complete.</p>}
         {!finished && !editable && <p className="muted">Make the event public to record rotation scores.</p>}
         {editable && <div className="tm-between"><small>{!complete && 'Score every match to complete this rotation.'}</small>

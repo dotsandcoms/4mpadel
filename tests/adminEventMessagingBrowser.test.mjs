@@ -82,7 +82,7 @@ export const supabase = {
       if (action === 'escalate') { ticket.team = '4m'; ticket.recipient = '4M support'; }
       return { data: {} };
     }
-    if (name === 'tm_snapshot') return { data: snapshot };
+    if (name === 'tm_snapshot') return { data: window.tournamentFixture || snapshot };
     if (name === 'tm_host_schedule') return { data: { ...snapshot, hostDrawPreparation: true,
       organisationId: 'north', hostSchedule: true, capabilities: ['draws', 'schedule'] } };
     if (action === 'status') return { data: window.staffOnly
@@ -445,5 +445,91 @@ test('organisers can search for one event player, send privately and read replie
   assert.ok(await page.$eval('[aria-label="Compose event message"]', el =>
     [...el.querySelectorAll('label')].find(label => label.textContent === 'Individual player').querySelector('input').disabled));
   assert.doesNotMatch(await page.$eval('[aria-label="Event channel"]', el => el.textContent), /Player messages/);
+  assert.deepEqual(errors, []);
+});
+
+test('phone tournament navigation fits all workspaces with unread badges, long teams and a match tiebreak', async t => {
+  const { page, visit, waitForText, errors } = await openAdmin(t);
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
+  await page.setViewport({ width: 320, height: 740 });
+  await page.evaluate(() => {
+    const entries = Array.from({ length: 4 }, (_, i) => ({
+      id: 'team' + i, draw_id: 'draw', seed_number: i + 1,
+      team_name: 'Alexander van der Merwe / Charlotte Richardson ' + (i + 1),
+    }));
+    const matches = [0, 1, 2].map(i => ({
+      id: 'm' + i, draw_id: 'draw', status: 'pending', stage: 'knockout',
+      round_number: i === 2 ? 2 : 1, round_label: i === 2 ? 'Final' : 'Semi-finals',
+      bracket_position: i === 2 ? 1 : i + 1, court_name: 'Court ' + (i + 1),
+      scheduled_start: '2034-10-03T08:00:00Z', scheduled_end: '2034-10-03T09:00:00Z',
+      ...(i < 2 && { entry_one_id: entries[2 * i].id, entry_two_id: entries[2 * i + 1].id,
+        winner_to_match_id: 'm2', winner_to_slot: i + 1 }),
+    }));
+    matches[0].status = 'in_progress';
+    Object.assign(matches[1], { status: 'completed', result_type: 'played', result_summary: [1, 2], winner_entry_id: 'team3' });
+    window.tournamentFixture = {
+      event: { id: 77, event_name: 'Johannesburg Invitational Padel Championship', venue: 'Island Padel Arena',
+        is_visible: true, is_manual: true, start_date: '2034-10-03', end_date: '2034-10-03' },
+      capabilities: ['settings', 'players', 'seeds', 'draws', 'schedule', 'results', 'finance', 'access'],
+      divisions: [{ id: 'open', name: 'Open doubles championship' }], confirmations: [], registrations: [], audit: [], players: [],
+      access: [{ user_id: 'staff', email: 'longtournamentorganiser@example.test', capabilities: ['settings'] }],
+      draws: [{ id: 'draw', division_id: 'open', draw_kind: 'main', format: 'knockout', status: 'published', scoring_rules: { sets_to_win: 2 } }],
+      entries, matches, standings: [], sets: [[6, 2], [4, 6], [8, 10]].map(([entry_one_games, entry_two_games], i) =>
+        ({ match_id: 'm1', set_number: i + 1, entry_one_games, entry_two_games })),
+      playDays: [{ play_date: '2034-10-03', start_time: '08:00', end_time: '22:00', courts_count: 6, is_active: true }],
+      sourceFingerprint: 'test', schedule: { revision: 1, status: 'published', source_fingerprint: 'test',
+        assignments: Object.fromEntries(matches.map(m => [m.id, m])) },
+    };
+  });
+  await visit('admin', '/admin/tournaments?event=77&division=open&workspace=overview');
+  await page.waitForSelector('.tm-tabs [title="3 unread messages"]');
+  await page.waitForSelector('.tm-tabs [title="1 open help request"]');
+  const tabs = await page.$$eval('.tm-tabs a', links => links.map(link => new URL(link.getAttribute('href'), 'https://fixture.test').searchParams.get('workspace')));
+  assert.equal(tabs.length, 12);
+  const fits = el => el.scrollWidth <= el.clientWidth + 1;
+  for (const width of [320, 390, 768]) {
+    await page.setViewport({ width, height: 740 });
+    await page.waitForFunction(() => {
+      const nav = document.querySelector('.tm-tabs');
+      return nav.offsetHeight <= 250 && [...nav.children].every(link => {
+        const box = link.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.height >= 44;
+      });
+    });
+    assert.ok(await page.$eval('.tm-phases', fits));
+  }
+  await page.setViewport({ width: 320, height: 740 });
+  for (const tab of tabs) {
+    const link = '.tm-tabs [href*="workspace=' + tab + '"]';
+    await page.click(link);
+    await page.waitForSelector(link + '[aria-current=page]');
+    assert.ok(await page.$eval('.tm-body', fits), tab);
+    if (tab === 'draws') {
+      await page.waitForSelector('.tm-bracket-mobile');
+      assert.match(await page.$eval('.tm-bracket-mobile', e => e.innerText), /Charlotte Richardson 4/);
+      assert.deepEqual(await page.$$eval('.tm-bracket-mobile .tm-bracket-label span', labels => labels.map(el => el.innerText)), ['Live', 'Complete']);
+      await page.click('button[aria-label="Next round"]');
+      await waitForText('Winner of M1');
+      assert.ok(await page.$eval('.tm-bracket-mobile', fits));
+      await page.select('select[aria-label="Draw round"]', '0');
+      await waitForText('Charlotte Richardson 4');
+    }
+    if (tab === 'results') {
+      assert.ok(await page.$eval('.tm-court-list > div', fits));
+      await page.click('.tm-court-list button:first-child');
+      await page.locator('.tm-court-detail button::-p-text(Enter result)').click();
+      await page.waitForSelector('.ap-native-match-score');
+      assert.ok(await page.$eval('dialog[open]', fits));
+      assert.ok(await page.$eval('dialog[open] header button', el => el.offsetHeight <= 48));
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog[open]', { hidden: true });
+      await page.locator('.tm-result-switch button:nth-child(2)').click();
+      await page.waitForSelector('.tm-set-total');
+      assert.ok(await page.$$eval('.tm-set-score', scores => scores.some(score =>
+        score.textContent.endsWith('10') && getComputedStyle(score).whiteSpace === 'nowrap' && score.scrollWidth <= score.clientWidth)));
+      await page.click('.tm-result-switch button:last-child');
+      await waitForText('Search matches');
+    }
+  }
   assert.deepEqual(errors, []);
 });
