@@ -1,3 +1,4 @@
+import { SapaEventPoints } from '@/components/players/sapa-event-points';
 import { useRouter } from 'expo-router';
 import { FlashList, type FlashListRef } from '@shopify/flash-list';
 import { SymbolView } from 'expo-symbols';
@@ -633,6 +634,7 @@ function AgendaList({
 }
 
 export function ProfileSectionPager({
+  playerId,
   width,
   height,
   section,
@@ -678,6 +680,7 @@ export function ProfileSectionPager({
   pendingEventIds: Set<number>;
   upcomingMatches: PlayerMatch[];
   completedMatches: PlayerMatch[];
+  playerId: string;
   rankings: RankingRow[];
   selectedRanking: RankingRow | null;
   onSelectRanking: (row: RankingRow) => void;
@@ -892,6 +895,7 @@ export function ProfileSectionPager({
             bottomPad={bottomPad}
             header={
               <View className="px-5 pt-4">
+                {section === 'rankings' && <SapaEventPoints playerId={playerId} refreshing={refreshing} />}
                 <Text className="mb-3 text-[11px] font-normal text-court-ink">RANKINGS POINTS BREAKDOWN</Text>
                 {rankings.length ? (
                   <ScrollView

@@ -59,9 +59,11 @@ export default function TournamentWorkspace(props) {
     }, [raw, userId, sessionId, scopeId, hostEventId, hostOrganisationId, context]);
     const rankingAccess = props.canAwardRankingPoints && userId && scopeId === 'all' && !hostEventId && raw.from
         ? { client: raw, session: props.session, scopeId } : undefined;
-    return <TournamentController key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
+    const reviewAccess = rankingAccess || (hostEventId && userId && raw.rpc && scopeId === 'org:' + hostOrganisationId
+        ? { client: raw, session: props.session, scopeId } : undefined);
+    return <TournamentController reviewAccess={reviewAccess} key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
 }
-function TournamentController({ client, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, renderEventMessages, renderEventHelp, hostEvent, returnHref, rankingAccess, initialEvents }) {
+function TournamentController({ client, reviewAccess, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, renderEventMessages, renderEventHelp, hostEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
     const eventId = hostEvent?.id || params.get('event');
     const canOpenRankingQueue = Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
@@ -289,7 +291,7 @@ function TournamentController({ client, onPlayer, demo = false, canBuildEvents =
                     {workspace === 'schedule' && <Schedule key={data.event.id + ":" + (data.schedule?.revision || 0)} data={resultData} client={client} act={act} busy={busy || needsRefresh} go={go} href={href} error={error} selectedDivision={selectedDivision} hostResults={hostResults} onOpenEventMessages={canMessage ? () => go('messaging') : undefined} />}
                     {workspace === 'messaging' && renderEventMessages(data.event)}
                     {workspace === 'help' && eventHelp}
-                    {workspace === 'results' && <Results key={hostResultsView} onPlayer={onPlayer} daySteps={visibleSteps} needsRefresh={needsRefresh}
+                    {workspace === 'results' && <Results reviewAccess={reviewAccess} key={hostResultsView} onPlayer={onPlayer} daySteps={visibleSteps} needsRefresh={needsRefresh}
                         onSchedule={tabs.some(([id]) => id === 'schedule') ? () => go('schedule') : undefined} host={hostResults} rankingAccess={rankingAccess} selectedDivision={selectedDivision} go={go} data={resultData} client={client} act={act} busy={busy || needsRefresh} saving={busy} error={error} />}
                     {workspace === 'access' && (hostEvent
                         ? <TournamentScoringStaff eventName={data.event.event_name} client={client.scoringStaff} disabled={busy || needsRefresh} />

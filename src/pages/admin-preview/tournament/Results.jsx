@@ -14,6 +14,7 @@ import MatchDayGuide from './MatchDayGuide';
 import LiveCourts, { LiveCourtScore } from './LiveCourts';
 import HostRotationResults from './HostRotationResults';
 import TournamentPublishedPoints from './TournamentPublishedPoints.jsx';
+import { SapaReview } from '../SapaReview.jsx';
 import TournamentRankingHandoff from './TournamentRankingHandoff.jsx';
 import { teamAmericanoStandings } from './utils/teamAmericano';
 import { canReviewNativeRanking } from '../nativeDrawRanking.js';
@@ -82,7 +83,7 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
     </>;
 }
 
-export default function Results({ data, client, act, busy, saving, error, rankingAccess, selectedDivision, go, onSchedule, onPlayer, host = false, daySteps = [], needsRefresh }) {
+export default function Results({ data, client, act, busy, saving, error, rankingAccess, reviewAccess, selectedDivision, go, onSchedule, onPlayer, host = false, daySteps = [], needsRefresh }) {
     const timedTable = useTableSort([
         ['Position', 'position'], ['Team', row => data.entries.find(entry => entry.id === row.entry_id)?.team_name],
         ['Played', 'played'], ['Wins', 'won'], ['Games won', 'games_for'], ['Games lost', 'games_against'],
@@ -111,6 +112,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const [selected, setSelected] = useState(null);
     const [matchControls, setMatchControls] = useState(null);
     const [ranking, setRanking] = useState(null);
+    const [reviewRevision, setReviewRevision] = useState(0);
     const [rankingReadbackRevision, setRankingReadbackRevision] = useState(0);
     const [finalisation, setFinalisation] = useState(null);
     const [tournamentFinish, setTournamentFinish] = useState(null);
@@ -321,7 +323,9 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     <Trophy size={21} aria-hidden="true" />
                     <h2 ref={finishHeading} tabIndex={-1}>Tournament finished</h2>
                 </header>
+                {reviewAccess && <SapaReview key={resultsKey} event={data.event} access={reviewAccess} revision={rankingReadbackRevision + reviewRevision} />}
                 <TournamentRankingHandoff key={'status-' + resultsKey} data={data} client={client}
+                    onRefresh={() => setReviewRevision(value => value + 1)}
                     selectedDivision={selectedDivision} readbackRevision={rankingReadbackRevision}>
                     {renderDivisions}
                 </TournamentRankingHandoff>

@@ -13,7 +13,7 @@ import WeeklyEventDraftsDialog from './WeeklyEventDraftsDialog.jsx';
 import { loadOrganisationHosts } from './organisationHostEvents.js';
 
 function publicStatus(event) {
-  if (event.event_status === 'cancelled') return 'Cancelled';
+  if (event.event_status === 'cancelled') return event.cancellation_refund_status === 'complete' ? 'Archive' : 'Cancelled';
   if (event.sanction_status === 'pending') return 'Under review by 4M';
   if (event.sanction_status === 'rejected') return 'Declined by 4M';
   if (event.sanction_status === 'draft') return 'Draft';

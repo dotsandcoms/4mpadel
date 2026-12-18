@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { rankingHandoffStates } from './rankingHandoff.js';
 
-export default function TournamentRankingHandoff({ client, data, selectedDivision, readbackRevision, children }) {
+export default function TournamentRankingHandoff({ client, data, selectedDivision, readbackRevision, onRefresh, children }) {
     const [retry, setRetry] = useState(0);
     const [result, setResult] = useState({ loading: true });
 
@@ -33,7 +33,7 @@ export default function TournamentRankingHandoff({ client, data, selectedDivisio
             {result.error && <p role="alert" className="tm-notice">{result.error}</p>}
             {rows?.some(row => ['awaiting_review', 'needs_review'].includes(row.state))
                 && <p>A platform administrator needs to review the outstanding points.</p>}
-            <button type="button" className="tm-button quiet" disabled={result.loading} onClick={() => setRetry(attempt => attempt + 1)}>
+            <button type="button" className="tm-button quiet" disabled={result.loading} onClick={() => { setRetry(attempt => attempt + 1); onRefresh?.(); }}>
                 <RefreshCw size={14} aria-hidden="true" />{result.error ? 'Retry ranking status' : 'Refresh ranking status'}
             </button>
         </div>}

@@ -23,6 +23,31 @@ test('playing dates and payment actions are independent, including at South Afri
   assert.notEqual(settlementAction(null, settlement).target, 'pay');
 });
 
+test('only a fully repaid cancellation goes to Archive', () => {
+  for (const value of [null, 'processing', 'needs_attention', 'complete']) {
+    const event = { event_status: 'cancelled', cancellation_refund_status: value };
+    const expected = value === 'complete' ? 'Archive' : 'Cancelled';
+    assert.equal(managedEventStage(event), expected);
+    assert.equal(financialRow(event, null, { stage: 'Cancelled' }).stage, expected);
+  }
+});
+
+test('SAPA status requires finish, current sign-off and a fully reconciled transfer', () => {
+  const state = { stage: 'Complete', sapa: true, finished_at: '2026-12-16', signed_at: '2026-12-17', hold: null };
+  const paid = { issues: [], pendingAmount: 0, refundReserve: 0, interimPaid: 300, dueToOrg: 0 };
+  const status = (review, amounts) => financialRow({}, { settlement: { ...paid, ...amounts } }, { ...state, ...review }).stage;
+  assert.equal(status({ finished_at: null, hold: 'finish' }), 'Complete');
+  assert.equal(status({ sapa: false }), 'Complete');
+  assert.equal(status({ hold: 'rankings' }), 'Complete – In Review');
+  assert.equal(status({ hold: 'signoff' }), 'Complete – In Review');
+  assert.equal(status({}), 'Complete – Paid');
+  assert.equal(status({}, { interimPaid: 0, organiserRetained: 300 }), 'Complete');
+  assert.equal(financialRow({}, null, state).stage, 'Complete');
+  for (const partial of [{ dueToOrg: 1 }, { dueToOrg: -1 }, { pendingAmount: 1 }, { refundReserve: 1 }, { issues: ['review'] }]) {
+    assert.equal(status({}, partial), 'Complete – Pending Payout');
+  }
+});
+
 test('positive balances are totalled separately from overpayments and exclude direct collections', () => {
   const settlement = { activeEntries: 3, paid4M: 2, paidClub: 1, grossEntryFees: 300, totalAmountBilled: 300,
     organiserRetained: 100, commission: 10, dueToOrg: 89.95, interimPaid: 100.05, issues: [] };
@@ -101,7 +126,7 @@ test('only the platform view can review, sign off and open the correct payment w
         if (name === 'event_settlement_status') return { data: args.p_event_ids.map(id => {
           const e = get(id);
           return { event_id: id, stage: e.stage, days: id === 3 ? 2 : id+1, sapa: e.sapa_status !== 'None',
-            draws:1, outstanding: e.hold === 'results' ? 2 : 0, matches:28, hold:e.hold, review_key:'review-'+id,
+            draws:1, ...(id === 4 ? { profile_awards: 12, finished_at: '2026-12-15' } : {}), outstanding: e.hold === 'results' ? 2 : 0, matches:28, hold:e.hold, review_key:'review-'+id,
             signed_at: !e.hold && id !== 6 ? '2026-12-16T12:15:00Z' : null };
         }) };
         if (name === 'sign_off_event_settlement') {
@@ -130,7 +155,7 @@ test('only the platform view can review, sign off and open the correct payment w
   await page.evaluate(() => window.show(true, false));
   await page.waitForSelector('.em-table .em-settlement button');
   await page.click('.ap-record-tabs button:last-child');
-  const sign = '[aria-label^="Review & sign off for Durban"]';
+  const sign = '[aria-label^="Finalise SAPA event for Durban"]';
   await page.waitForSelector(sign);
   assert.match(await page.$eval('.em-finance', n => n.innerText), /2 scores missing/);
   assert.match(await page.$eval('.em-finance', n => n.innerText), /5 days ago/);
@@ -149,7 +174,9 @@ test('only the platform view can review, sign off and open the correct payment w
   await page.keyboard.press('Escape');
   await page.click('.em-finance th:last-child button');
   assert.equal(await page.$eval('.em-finance tbody tr:first-child td:first-child button', n => n.textContent), 'Eastern Cape Open');
+  assert.match(await page.$eval(sign, el => el.closest('tr').innerText), /Complete – In Review/);
   await page.click(sign);
+  assert.match(await page.$eval('dialog', node => node.textContent), /12 player awards/);
   const submit = 'dialog footer .ap-primary';
   assert.equal(await page.$eval(submit, n => n.disabled), true);
   await page.click('dialog label:first-of-type input');
@@ -163,6 +190,7 @@ test('only the platform view can review, sign off and open the correct payment w
   const pay = '[aria-label^="Pay organiser for Durban"]';
   await page.waitForSelector(pay);
   assert.equal(await page.$eval(pay, el => getComputedStyle(el).color), 'rgb(172, 52, 56)');
+  assert.match(await page.$eval(pay, el => el.closest('tr').innerText), /Complete – Pending Payout/);
   await page.click(pay);
   assert.deepEqual(await page.evaluate(() => window.opened.slice(0, 2)), ['payouts', 4]);
   await page.setViewport({ width: 390, height: 844 });

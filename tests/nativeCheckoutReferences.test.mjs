@@ -355,3 +355,75 @@ test('a subaccount refund without funding approval never reaches Paystack', asyn
   assert.equal(result.status, 409);
   assert.match((await result.json()).error, /funding review/);
 });
+
+for (const method of ['cash', 'eft']) {
+  test('managed event cancellation verifies host and reserves the ' + method + ' refund exactly once', async () => {
+    const calendar = { ...event, event_status: 'active', cancelled_at: null, organisation_id: 'host' };
+    const registration = { id: 'entry', email: user.email, status: 'registered', payment_status: 'paid', event_id: 517, division: 'Open' };
+    const payment = { id: 'payment', event_id: 517, amount: 300, status: 'success', payment_method: method, reference: 'manual',
+      metadata: { division_entry_fees: { Open: 300 }, covers: [{ type: 'entry', email: user.email, division: 'Open' }] } };
+    const refunds = [], calls = [];
+    let approved = false;
+    const caller = {
+      auth: { getUser: async () => ok({ user }) },
+      rpc: async (name, args) => {
+        if (name === 'account_is_active') return ok(true);
+        if (name === 'is_super_admin') return ok(false);
+        assert.equal(args.p_event_id, 517);
+        if (name === 'can_manage_event') return ok(true);
+        assert.equal(name, 'admin_organisation_host_builder');
+        assert.equal(args.p_organisation_id, 'host');
+        return ok({ organisation: { id: 'host', status: approved ? 'approved' : 'pending' }, event_id: 517 });
+      },
+    };
+    const service = { from(table) {
+      const q = query((filters, changes) => {
+        if (table === 'calendar') {
+          if (changes?.event_status) {
+            assert.equal(filters.organisation_id, 'host');
+            assert.equal(filters.event_status, 'active');
+            assert.equal(filters.cancelled_at, null);
+          }
+          Object.assign(calendar, changes);
+          return { ...calendar };
+        }
+        if (table === 'player_schedule_events') return [];
+        if (table === 'tournament_divisions') return [{ name: 'Open' }];
+        if (table === 'payments') return [payment];
+        if (table === 'payment_refunds') return refunds;
+        assert.equal(table, 'event_registrations');
+        if (filters.id) return { ...Object.assign(registration, changes) };
+        return [{ ...registration }];
+      });
+      q.is = q.eq;
+      q.in = q.delete = () => q;
+      q.insert = rows => { refunds.push(...rows); return ok(null); };
+      return q;
+    } };
+    const handler = refundHandler((_url, key) => key === 'service' ? service : caller, async url => {
+      calls.push(url);
+      return Response.json({});
+    });
+    const cancel = (organisation = 'host') => handler(post('paystack-refund',
+      { action: 'cancel_managed_event', expected_organisation_id: organisation, event_id: 517 }));
+    assert.equal((await cancel('other')).status, 403);
+    assert.equal((await cancel()).status, 403);
+    assert.equal(calendar.event_status, 'active');
+    approved = true;
+    const response = await cancel();
+    const body = await response.json();
+    assert.equal(response.status, 200, body.error);
+    assert.equal(body.event_id, 517);
+    assert.equal(body.refund_status, 'needs_attention');
+    assert.equal(body.refunds, undefined);
+    assert.equal(body.total_refunded_rands, 0);
+    assert.equal(registration.status, 'withdrawn');
+    assert.equal(registration.payment_status, 'paid');
+    assert.equal((await cancel()).status, 409);
+    assert.equal(refunds.length, 1);
+    assert.equal(refunds[0].metadata.manual_cancellation, true);
+    assert.equal(refunds[0].amount, 300);
+    assert.equal(refunds[0].status, 'needs_attention');
+    assert.deepEqual(calls, [endpoint + '/send-email']);
+  });
+}

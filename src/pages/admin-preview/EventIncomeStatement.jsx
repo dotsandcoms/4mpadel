@@ -9,6 +9,7 @@ import { canRecordEventPayout, canRemoveRecordedPayout } from './payoutOperation
 import { eventPayoutRequestLimit } from '../../utils/eventSettlement.admin.js';
 import { buildEventIncomeLines, reconcileEventReceipts, summarizeEventCheckouts } from './eventIncomeCalculations.js';
 import { formatEventFee } from '../../utils/registrationFinance.js';
+import ManualCancellationRefunds from './ManualCancellationRefunds.jsx';
 import EventFeeEditor from './EventFeeEditor.jsx';
 import './EventIncomeStatement.css';
 
@@ -144,7 +145,7 @@ function SubaccountPayoutCheck({ client, session, scopeId, eventId }) {
 }
 
 export default function EventIncomeStatement({
-    client, session, scopeId, eventId, onRequestPayout, onRegistration, canManagePayments = false, includeClubFees = false,
+    client, session, scopeId, eventId, onRequestPayout, onRegistration, onSettlementRefresh, canManagePayments = false, includeClubFees = false,
     read = loadEventIncomeStatement, prepare = prepareEventIncomeWorkbook, download = downloadWorkbook,
 }) {
     const table = useTableSort([
@@ -241,6 +242,8 @@ export default function EventIncomeStatement({
         </div>
         {feedback?.error && <p className="ap-table-foot" role="alert">{feedback.error}</p>}
         {feedback?.message && <p className="ap-table-foot" role="status">{feedback.message}</p>}
+        {canManageFinance && <ManualCancellationRefunds key={key} client={client} session={session} data={data}
+            refresh={() => { setRevision(value => value + 1); onSettlementRefresh?.(); }} />}
         {!!issueRows.length && <section className="ap-section ap-settlement" role="alert"><h2>Reconciliation needs review</h2>
             <ul>{issueRows.map(issue => <li key={issue}>{issue}</li>)}</ul></section>}
         <section className="ap-section ap-income-summary ap-income-summary--eight">{cards.map(([label, value, tone]) =>
@@ -331,14 +334,14 @@ export default function EventIncomeStatement({
         {canManageFinance && receiptReview?.key === key && receiptReview.client === client && <EventReceiptRecipientDialog client={client} session={session}
             scopeId={scopeId} event={data.event} review={receiptReview.receipt} onClose={({ refresh }) => {
                 setReceiptReview(null);
-                if (refresh) setRevision(value => value + 1);
+                if (refresh) { setRevision(value => value + 1); onSettlementRefresh?.(); }
             }} />}
         {canRecordInterim && payoutReview?.key === key && payoutReview.client === client && <EventInterimPayoutDialog client={client} session={session}
             scopeId={scopeId} event={data.event} balance={settlement.dueToOrg} payout={payoutReview.payout} draft={payoutReview.draft}
             onClose={({ refresh, saved }) => {
                 setPayoutReview(null);
                 if (saved) setFeedback({ message: payoutReview.payout ? 'Organiser payment removed.' : 'Organiser payment recorded.' });
-                if (refresh) setRevision(value => value + 1);
+                if (refresh) { setRevision(value => value + 1); onSettlementRefresh?.(); }
             }} />}
     </div>;
 }

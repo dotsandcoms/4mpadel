@@ -170,6 +170,12 @@ const client = {
                 awards: [{ id: 'award-one', playerId: player.id, points: rule.points, roundCode: rule.round_code }],
             });
         }
+        if (name === 'event_settlement_status' && (isHost || isPlatform)) {
+            if (args.p_event_ids.length !== 1 || args.p_event_ids[0] !== eventId) throw new Error('Wrong event');
+            return reply([{ event_id: eventId, stage: 'Complete', sapa: true, finished_at: finishedAt, days: 0,
+                hold: awarded ? 'signoff' : 'rankings', draws: 1, matches: 3,
+                ...(awarded && isPlatform ? { profile_awards: 1, review_key: 'checked' } : {}) }]);
+        }
         if (name === 'tm_rankings_handoff_status' && (isHost || isPlatform)) {
             if (window.handoffMissing) return { error: { code: 'PGRST202' } };
             return { data: { eventId: String(eventId), rows: [{
@@ -440,7 +446,7 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 const seen = await requests(page);
                 assert.ok(seen.some(([name]) => name === 'get_event_points_sheet'));
                 for (const [name, args] of seen) {
-                    assert.ok(['tm_host_schedule', 'tm_rankings_handoff_status', 'get_event_points_sheet'].includes(name), name);
+                    assert.ok(['tm_host_schedule', 'tm_rankings_handoff_status', 'event_settlement_status', 'get_event_points_sheet'].includes(name), name);
                     if (name === 'tm_host_schedule') assert.equal(args.p_action, 'snapshot');
                 }
             }));
@@ -448,6 +454,8 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
 
     await t.test('organiser sees and refreshes the exact event status without a points award RPC', () => withRole('organiser', {}, async page => {
         await waitForText(page, 'Awaiting ranking review');
+        await waitForText(page, 'Complete – In Review');
+        assert.equal(await page.$eval('body', el => el.innerText.includes('Finalise SAPA event')), false);
         await page.evaluate(() => { window.pointsState = 'recorded'; });
         await click(page, 'Refresh ranking status');
         await waitForText(page, 'Points recorded');
@@ -484,6 +492,7 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 await waitForText(page, '1 player award recorded.');
                 await click(page, 'Done');
                 await waitForText(page, 'Points recorded');
+                await waitForText(page, 'Finalise SAPA event');
                 assert.ok(await page.$eval(review, button => document.activeElement === button));
                 if (open) {
                     await waitForText(page, 'Player One');

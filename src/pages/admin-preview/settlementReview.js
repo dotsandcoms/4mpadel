@@ -1,6 +1,21 @@
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 
-export const eventStages = ['Upcoming', 'Live', 'Complete', 'Cancelled', 'Check dates'];
+export const eventStages = ['Upcoming', 'Live', 'Complete', 'Cancelled', 'Archive', 'Check dates'];
+export const sapaStages = ['Complete – In Review', 'Complete – Pending Payout', 'Complete – Paid'];
+
+export function eventLifecycleStage(event, state, settlement) {
+  if (state?.stage === 'Cancelled' || event.cancelled_at || event.event_status === 'cancelled') {
+    return event.cancellation_refund_status === 'complete' ? 'Archive' : 'Cancelled';
+  }
+  if (!state?.sapa || state.stage !== 'Complete' || !state.finished_at) return state?.stage;
+  if (state.hold === 'rankings' || state.hold === 'signoff') return sapaStages[0];
+  if (state.hold || !state.signed_at || !settlement) return state.stage;
+  const cleared = settlement.dueToOrg === 0 && settlement.pendingAmount === 0
+    && settlement.refundReserve === 0 && settlement.issues?.length === 0;
+  if (!cleared) return sapaStages[1];
+  // Direct receipts and zero-fee entries are not evidence of a bank transfer.
+  return settlement.interimPaid > 0 ? sapaStages[2] : state.stage;
+}
 
 export async function loadSettlementStates(client, eventIds, signal) {
   const results = new Map();
@@ -30,7 +45,7 @@ export function payoutHold(state) {
     case 'results': return state.draws ? 'Complete all scores and draws before payment.' : 'Confirm the results and mark the event complete in Event Manager.';
     case 'rankedin': return 'Publish and sync the RankedIn results before payment.';
     case 'finish': return 'Finalise each division and finish the tournament before payment.';
-    case 'rankings': return 'Ranking points are outstanding. Review them before SAPA sign-off.';
+    case 'rankings': return state.missing_setup ? 'Set the ranking tier and category for every eligible division before review.' : 'Ranking points are outstanding. Review them before SAPA sign-off.';
     case 'signoff': return 'A Super Admin must sign off the SAPA results and ranking points before payment.';
     default: return state.sapa ? 'Payment requires a completed SAPA event and Super Admin sign-off.' : 'This event is not eligible for payment.';
   }
@@ -64,8 +79,9 @@ export function settlementAction(state, settlement) {
       : !state.draws ? 'Confirm completion' : state.hold === 'finish' ? 'Finish tournament' : 'Check draws';
     return { label: 'Results outstanding', target: 'results', detail };
   }
+  if (state.missing_setup) return { label: 'Check ranking setup', target: 'results', detail: 'Missing tier or category' };
   if (state.hold === 'rankings') return { label: 'Points outstanding', target: 'results', detail: 'Review ranking points' };
-  if (state.hold === 'signoff') return { label: 'Review & sign off', target: 'signoff', detail: 'SAPA' };
+  if (state.hold === 'signoff') return { label: state.profile_awards != null ? 'Finalise SAPA event' : 'Review & sign off', target: 'signoff', detail: 'SAPA' };
   if (!settlement) return { label: 'Checking…' };
   if (state.hold) return { label: 'Check finances', target: 'statement' };
   if (settlement.issues.length || settlement.dueToOrg < 0 || settlement.refundReserve > 0 || settlement.pendingAmount > 0) {
@@ -89,7 +105,11 @@ export function financialRow(event, snapshot, state) {
     owing: Math.round((s.dueToOrg + s.interimPaid) * 100) / 100,
     paidOut: s.interimPaid, balance: Math.max(0, s.dueToOrg),
   };
-  return { event, state, ...figures, action: settlementAction(state, s),
+  const stage = eventLifecycleStage(event, state, s);
+  const action = stage === 'Archive' ? { label: 'Refunds complete' }
+    : stage === 'Cancelled' && event.cancellation_refund_status === 'needs_attention'
+      ? { label: 'Review refunds', target: 'statement' } : settlementAction(state, s);
+  return { event, state, stage, ...figures, action,
     organiser: event.organisations?.name || event.organiser_name || '',
     tier: event.sapa_status || 'None', date: event.start_date?.slice(0, 10) || '' };
 }

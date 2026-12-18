@@ -3,7 +3,7 @@ import { Banknote, ChevronDown, Clock3, Coins, Columns3, Landmark, Percent, Sear
 import SearchableDropdown from '../../components/SearchableDropdown.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { dateLabel } from './playersData.js';
-import { eventStages, financialRow, financialTotals } from './settlementReview.js';
+import { eventStages, sapaStages, financialRow, financialTotals } from './settlementReview.js';
 import EventSettlementAction, { EventStage } from './EventSettlementAction.jsx';
 import './EventFinancialView.css';
 
@@ -39,7 +39,7 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
   const visible = amounts.filter(([key]) => !hidden.includes(key));
   const table = useTableSort([
     ['Event / organiser', row => [row.event.event_name, row.organiser]], ['Date', 'date'],
-    ['Event status', row => [row.state?.stage, row.state?.days]], ['Next action', row => row.action.label],
+    ['Event status', row => [row.stage, row.state?.days]], ['Next action', row => row.action.label],
     ...visible.map(([key, label]) => [label, key, { className: 'em-number' }]),
   ], { onChange: () => changePage(1) });
   const rows = events.map(event => {
@@ -48,10 +48,10 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
     return row;
   });
   const query = filters.query.trim().toLowerCase();
-  const filtered = rows.filter(({ event, organiser, date, tier, state, action }) =>
+  const filtered = rows.filter(({ event, organiser, date, tier, state, stage, action }) =>
     (!query || [event.event_name, organiser, event.organiser_name, event.venue, event.city, event.clubs?.name, event.clubs?.short_name]
       .some(value => value?.toLowerCase().includes(query)))
-    && (!filters.stage || state?.stage === filters.stage) && (!filters.action || action.label === filters.action)
+    && (!filters.stage || stage === filters.stage || (filters.stage === 'Complete' && state?.stage === 'Complete')) && (!filters.action || action.label === filters.action)
     && (!filters.tier || tier === filters.tier) && (!filters.month || date.startsWith(filters.month)));
   const loading = events.length && (snapshots?.size !== events.length || (!checks && (filters.stage || filters.action)));
   const totals = loading ? null : financialTotals(filtered);
@@ -69,7 +69,7 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
       <div className="ap-filter-bar">
         <label className="ap-filter-search"><Search size={16} /><span className="ap-visually-hidden">Search event finances</span>
           <input type="search" value={filters.query} placeholder="Search event, organiser or venue" onChange={e => update('query')(e.target.value)} /></label>
-        <Filter label="Event status" all="All events" value={filters.stage} onChange={update('stage')} items={eventStages} />
+        <Filter label="Event status" all="All events" value={filters.stage} onChange={update('stage')} items={[...eventStages, ...sapaStages]} />
         <Filter label="Next action" all="All actions" value={filters.action} onChange={update('action')}
           items={options(rows.map(row => row.action.label).filter(label => label !== 'Checking…').concat(filters.action))} />
         <Filter label="Event tier" all="All tiers" value={filters.tier} onChange={update('tier')} items={options(rows.map(row => row.tier))} />
@@ -94,7 +94,7 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
               <td><button className="ap-text-button" type="button" onClick={() => go('event', { event: row.event, tab: 'statement' })}>
                 {row.event.event_name || 'Unnamed event'}</button><small>{row.organiser || 'Organiser not recorded'}</small></td>
               <td>{dateLabel(row.date)}<small>{row.tier === 'None' ? 'Untiered' : row.tier}</small></td>
-              <td>{row.state ? <EventStage stage={row.state.stage} days={row.state.days} /> : '—'}</td>
+              <td>{row.state ? <EventStage stage={row.stage} days={row.state.days} /> : '—'}</td>
               <td><EventSettlementAction {...{ row, go, client, session, refresh }} /></td>
               {figures(row)}
             </tr>)}</tbody>

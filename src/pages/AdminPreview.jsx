@@ -13,6 +13,7 @@ import { hostDirectoryInviteDivision, readHostDirectoryInvite } from './admin-pr
 import EventTeamManagementDialog from "./admin-preview/EventTeamManagementDialog.jsx";
 import EventCompletionControl from "./admin-preview/EventCompletionControl.jsx";
 import { eligibleRegistrationTeamPartners, findRegistrationTeammate, isExactMovePair } from "./admin-preview/registrationTeamManagement.js";
+import { useSapaStatus } from './admin-preview/SapaReview.jsx';
 import { loadManagedEventCompletions, managedEventStage } from "./admin-preview/eventManagementCompletion.js";
 import { verifyEventOperationAccess } from "./admin-preview/eventOperationAccess.js";
 import { canOpenHostTournamentEditor } from './admin-preview/organisationHostEvents.js';
@@ -265,7 +266,7 @@ const readinessFor = (event, regs = []) => {
 const EVENT_RELATIONS = 'organisations:organisation_id(id,name,slug), clubs:club_id(id,name,short_name,slug)';
 const EVENT_INDEX_FIELDS = [
   'id,event_name,slug,venue,city,organiser_name,organisation_id,club_id,start_date,end_date,registration_closes_at',
-  'sapa_status,is_manual,is_quick_event,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,event_status,cancelled_at',
+  'sapa_status,is_manual,is_quick_event,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,event_status,cancelled_at,cancellation_refund_status',
   EVENT_RELATIONS,
 ].join(',');
 
@@ -1166,8 +1167,12 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     return counts;
   }, { full: 0, temp: 0, none: 0 });
   const hasLicenseBreakdown = uniqueRegistrations.length > 0 && !financeRestricted;
-  const stage = managedEventStage(managedEvent);
-  const phase = event.event_status === 'cancelled' ? { label: 'Cancelled', tone: 'danger' }
+  const baseStage = managedEventStage(managedEvent);
+  const reviewAccess = session?.user && event.is_manual && event.sapa_status && ['Complete', 'Live'].includes(baseStage)
+    && ((canManagePayments && scopeId === 'all') || (event.organisation_id && scopeId === 'org:' + event.organisation_id));
+  const lifecycle = useSapaStatus(event, reviewAccess ? { client, session, scopeId } : null, tab);
+  const stage = lifecycle.stage || baseStage;
+  const phase = event.event_status === 'cancelled' ? { label: stage, tone: stage === 'Archive' ? 'neutral' : 'danger' }
     : completion.loading || completion.error ? { label: completion.loading ? 'Loading status…' : 'Status unavailable', tone: 'neutral' }
     : { label: stage, tone: { Complete: 'positive', Live: 'positive', Upcoming: 'info', 'Check dates': 'amber' }[stage] || 'neutral' };
   const tabs = ['Overview', ...(canManageLeague && tab === 'League' ? ['League'] : []),
@@ -1352,6 +1357,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     <EventIncomeStatement key={`${scopeId}:${event.id}:${session?.user?.id}`}
       client={client} session={session} scopeId={scopeId} eventId={event.id} onRequestPayout={onOpenPayouts}
       includeClubFees={canReadClubFees} canManagePayments={canManagePayments}
+      onSettlementRefresh={event.event_status === 'cancelled' ? onRefresh : lifecycle.reload}
       onRegistration={row => { const registration = registrations.find(candidate => candidate.id === row.id) || row; setAction({ type: 'team', registration, team: teamFor(registration) }); }}/>
   </>
     : <section className="ap-section ap-live-loading"><h2>Income statement access is required</h2>
@@ -1393,6 +1399,8 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
   return <><section className="ap-event-demo-header"><div className="ap-event-demo-top"><button className="ap-back-button" onClick={() => go('events')}><ArrowLeft size={16} /> Events</button><div className="ap-event-title"><span>Operate / Events</span><h1>{eventName(event)}</h1><p><CalendarDays size={14} /> {formatDate(event.start_date)} - {formatDate(event.end_date || event.start_date)}<i /><MapPin size={14} /> {event.venue || event.city || 'Venue to confirm'}</p></div><div className="ap-event-demo-actions">{!canManageLeague && operationAccess && !completion.loading && !completion.error && <EventCompletionControl client={client} session={session} scopeId={scopeId} event={managedEvent} onSaved={receipt => setCompletion({ loading: false, value: receipt.completed_at })} onClose={result => { if (result?.refresh) onRefresh?.(); }} />}{canManageLeague ? (tab !== leagueTab && <button className="ap-primary" onClick={() => setTab(leagueTab)}><Users size={16} />{leagueTab === 'Team league' ? 'Manage team league' : leagueTab === 'Club league' ? 'Manage Club League' : 'Manage league'}</button>) : canAddEntry && <button className="ap-primary" onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}{canSyncRankedin && <button className="ap-secondary" onClick={() => setAction({ type: 'sync' })}><RefreshCw size={16} /> Sync</button>}<button className="ap-secondary" onClick={() => setAction({ type: 'export' })}><Download size={16} /> Export</button><button ref={eventOptionsTrigger} className="ap-icon-button" onClick={() => setAction({ type: 'settings' })} aria-label="Event options"><MoreHorizontal size={18} /></button></div></div>
     <div className={clubRound ? "ap-event-demo-meta ap-club-event-meta" : "ap-event-demo-meta"}>
       <Status tone={phase.tone}>{phase.label}</Status>
+      {stage === 'Cancelled' && <small>{event.cancellation_refund_status === 'needs_attention' ? 'Refunds need attention' : 'Refunds pending'}</small>}
+      {lifecycle.error && <button className="ap-text-button" onClick={lifecycle.reload}>Retry SAPA status</button>}
       {clubRound ? <>
         <div className="ap-event-meta-group" role="group" aria-label={clubRosterLabel}>
           <span>{clubRosterLabel}</span><span><b data-tone="entries">{clubEntries.length}</b> {clubEntryLabel}</span><span><b data-tone="entries">{clubPlayerCount}</b> {clubPlayerCount === 1 ? 'player' : 'players'}</span>

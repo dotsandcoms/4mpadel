@@ -353,6 +353,7 @@ function PlayerProfileScreen() {
                 pendingEventIds={pendingEventIds}
                 upcomingMatches={upcomingMatches}
                 completedMatches={pastMatches}
+                playerId={String(player.id)}
                 rankings={rankings}
                 selectedRanking={selectedRanking}
                 onSelectRanking={setSelectedRanking}

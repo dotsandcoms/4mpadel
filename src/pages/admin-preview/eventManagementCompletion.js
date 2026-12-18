@@ -19,7 +19,7 @@ const eventDay = (value) => {
 };
 
 export function managedEventStage(event, now = new Date()) {
-    if (event.cancelled_at || ['cancelled', 'canceled', 'withdrawn'].includes(event.event_status?.toLowerCase())) return 'Cancelled';
+    if (event.cancelled_at || ['cancelled', 'canceled', 'withdrawn'].includes(event.event_status?.toLowerCase())) return event.cancellation_refund_status === 'complete' ? 'Archive' : 'Cancelled';
     const today = dayFormatter.format(now);
     const start = eventDay(event.start_date);
     const end = eventDay(event.end_date) || start;
