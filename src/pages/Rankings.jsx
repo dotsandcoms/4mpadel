@@ -61,7 +61,7 @@ const RankingExplanation = () => (
       {
         icon: <TrendingUp className="w-7 h-7 text-padel-green" />,
         title: 'Climb the Ranks',
-        desc: 'Your best eight tournaments count towards your national ranking.',
+        desc: 'SAPA Main counts your best 8 results over 12 months. From 2027, your best 10 events count.',
       }
     ].map((step, idx) => (
       <motion.div

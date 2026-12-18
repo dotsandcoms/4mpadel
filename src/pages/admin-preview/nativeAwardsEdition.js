@@ -1,6 +1,7 @@
 import { isRankingEntityId, verifyRankingPublicationScope } from './sapaMainPublication.js';
+import { sapaCountedLimit } from '../../utils/sapaRankingPolicy.js';
 
-export const SAPA_COUNTED_LIMIT = 8;
+export { sapaCountedLimit };
 export const awardDivisionPageSize = 25;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const token = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -28,7 +29,7 @@ const isAwardDivision = row => isRankingEntityId(row?.eventId) && typeof row.div
     : (row.source === undefined || row.source === 'native') && uuid.test(row.divisionId) && row.awardCount > 0);
 const matchesScope = (data, payload) => data?.category === payload.p_category && data.edition === payload.p_edition;
 const validPage = (data, payload, archived) => matchesScope(data, payload) && data.from === payload.p_from && data.through === payload.p_through
-  && data.query === payload.p_query && data.policy === 'sapa_main_best_8_rolling_12_months'
+  && data.query === payload.p_query && data.policy === `sapa_main_best_${sapaCountedLimit(payload.p_edition)}_rolling_12_months`
   && Array.isArray(data.divisions) && data.divisions.length <= payload.p_limit
   && data.divisions.every(row => isAwardDivision(row) && isArchivedAwardSource(row) === archived && row.eventDate >= data.from && row.eventDate <= data.through)
   && new Set(data.divisions.map(awardSourceKey)).size === data.divisions.length && typeof data.hasMore === 'boolean'
@@ -109,6 +110,9 @@ function verifiedCutoffs(data, selected) {
 export async function requestNativeAwardsEdition(client, context, action, payload, snapshot = {}) {
   await verifyRankingPublicationScope(client, context);
   if (!isSapaMainCategory(payload.p_category) || !isEditionDay(payload.p_edition)) throw new Error('Choose a SAPA Main category and edition date.');
+  if ((action === 'review' || action === 'reviewMixed') && payload.p_counted_limit !== sapaCountedLimit(payload.p_edition)) {
+    throw new Error('Check the event limit for the selected SAPA Main edition.');
+  }
   const request = client.rpc(methods[action], payload);
   const { data, error } = await (typeof request.abortSignal === 'function' ? request.abortSignal(context.signal) : request);
   const auth = await client.auth.getUser();
@@ -127,7 +131,7 @@ export async function requestNativeAwardsEdition(client, context, action, payloa
     if (data.baseRevision !== previousRevision || !verifiedSources(data, snapshot.selected, mixed)) {
       throw Object.assign(new Error('The current edition or selected award divisions changed. Reload current editions and recheck your sources.'), { code: '40001' });
     }
-    if (data.nextRevision === previousRevision + 1 && data.reference === payload.p_reference && data.countedLimit === SAPA_COUNTED_LIMIT
+    if (data.nextRevision === previousRevision + 1 && data.reference === payload.p_reference && data.countedLimit === sapaCountedLimit(payload.p_edition)
         && count(data.standingCount) && data.standingCount > 0 && count(data.resultCount) && data.resultCount >= data.standingCount
         && data.resultCount === data.divisions.reduce((total, row) => total + row.awardCount, 0)
         && typeof data.reviewToken === 'string' && token.test(data.reviewToken) && validTime(data.expiresAt)

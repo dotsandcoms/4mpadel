@@ -909,7 +909,7 @@ export const useRankedin = () => {
 
     /**
      * Player ranking points breakdown from Rankedin.
-     * showAll=false is "counted for ranking" (best 8). showAll=true is every event.
+     * showAll=false returns the results counted for this edition. showAll=true is every event.
      * @param {string|number} rankingParticipantId
      * @param {number} ageGroup
      * @param {boolean} [showAll]

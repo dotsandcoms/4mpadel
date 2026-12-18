@@ -38,6 +38,44 @@ test('a failed results fetch preserves the existing player snapshot and fails th
     const h=syncHarness({fail:true});await h.run();assert.equal(h.updates.length,0);assert.equal(h.invalidations.length,0);assert.equal(h.context.syncFailures,1);
 });
 
+test('SAPA sync keeps the last good rank and points when the counted breakdown disagrees', async () => {
+    for (const [edition, n, total, valid] of [['2026-12-31',9,90,false], ['2027-01-01T00:00:00',10,100,true],
+        ['2027-01-01',11,110,false], ['2027-01-01',10,200,false]]) {
+        const h = syncHarness({remote:{...hit,ParticipantPoints:{RankingDate:edition,Points:total}}});
+        h.context.fetchCountedResults = async () => Array.from({length:n}, () => ({ points:10 }));
+        await h.run();
+        assert.equal(h.updates.length, valid ? 1 : 0);
+        assert.equal(h.invalidations.length, valid ? 1 : 0);
+        assert.equal(h.context.syncFailures, valid ? 0 : 1);
+    }
+    const over = Array.from({length:11}, () => ({points:10}));
+    assert.throws(() => results.verifySapaCountedResults({ orgId:15809, age:83, type:4 },'2027-01-01',over,110), /best 10/);
+    assert.doesNotThrow(() => results.verifySapaCountedResults({ orgId:16317, age:83, type:4 },'2027-01-01',over,110));
+});
+
+test('SAPA compares counted scores with all results, including excluded and repeated tournaments', async () => {
+    const ranking = { orgId: 15809, type: 4, age: 83 };
+    const fetchResults = (edition, scores) => results.fetchCountedResults(1, { ...ranking, edition }, async url => {
+        assert.equal(new URL(url).searchParams.get('showAll'), 'true');
+        const Payload = scores.map(([id, points, counted]) => ({
+            EventUrl: '/en/tournament/' + id + '/open',
+            EventPoint: { Points: String(points), IsInCalculation: counted },
+        }));
+        return { ok: true, json: async () => ({ ParticipantWithPoints: { EventPoints: { Payload } } }) };
+    });
+    const eight = Array.from({length: 8}, (_, i) => [i + 1, 10 + i, true]);
+    const extra = [...eight, [9, 10, false], [10, 9, false]];
+    assert.deepEqual((await fetchResults('2026-12-31', extra)).map(r => r.points), eight.map(r => r[1]));
+    await assert.rejects(fetchResults('2026-12-31', [...eight, [9, 11, false]]), /best 8/);
+    await assert.rejects(fetchResults('2027-01-01', extra), /best 10/);
+    const ten = [...eight, [9, 10, true], [10, 9, true]];
+    assert.equal((await fetchResults('2027-01-01', [...ten, [9, 10, false], [11, 8, false]])).length, 10);
+    await assert.rejects(fetchResults('2027-01-01', [...ten, [9, 20, false]]), /best 10/);
+    const repeated = [[1, 10, true], [1, 15, true]];
+    assert.equal((await fetchResults('2026-12-31', repeated)).length, 2);
+    await assert.rejects(fetchResults('2027-01-01', repeated), /same event twice/);
+});
+
 test('a name match cannot assign an ID or receive points from the interday leaderboard', async () => {
     const h = syncHarness({ remote: { ...hit, Name: 'Chris Bodenham', RankedinId: 'R000352558' }, linked: [
         { id: 1476, name: 'J Bodenham', rankedin_id: null },
@@ -91,16 +129,16 @@ test('daily repair identity omissions force a refresh even when total points mat
 
 test('counted detail fetch paginates and rejects failures instead of substituting empty results',async()=>{
     const calls=[];const page=Array.from({length:100},()=>({EventPoint:{Points:10,Standing:1}}));
-    const rows=await results.fetchCountedResults(201351,82,async url=>{calls.push(url);return {ok:true,json:async()=>({ParticipantWithPoints:{EventPoints:{Payload:calls.length===1?page:[]}}})};});
+    const rows=await results.fetchCountedResults(201351,{age:82},async url=>{calls.push(url);return {ok:true,json:async()=>({ParticipantWithPoints:{EventPoints:{Payload:calls.length===1?page:[]}}})};});
     assert.equal(rows.length,100);assert.equal(calls.length,2);assert.match(calls[1],/skip=100/);
-    await assert.rejects(results.fetchCountedResults(201351,82,async()=>({ok:false,status:503}),async()=>{}),/503/);
-    await assert.rejects(results.fetchCountedResults(201351,82,async()=>({ok:true,json:async()=>({})})),/Malformed/);
+    await assert.rejects(results.fetchCountedResults(201351,{age:82},async()=>({ok:false,status:503}),async()=>{}),/503/);
+    await assert.rejects(results.fetchCountedResults(201351,{age:82},async()=>({ok:true,json:async()=>({})})),/Malformed/);
 });
 
 test('counted detail fetch retries timeouts with a fresh signal and keeps pagination intact', async () => {
     const calls = [], waits = [];
     const firstPage = Array.from({ length: 100 }, () => ({ EventPoint: { Points: 10 } }));
-    const rows = await results.fetchCountedResults(201351, 82, async (url, { signal }) => {
+    const rows = await results.fetchCountedResults(201351, { age: 82 }, async (url, { signal }) => {
         calls.push({ url, signal });
         if (calls.length === 1) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
         if (calls.length === 3) return { ok: false, status: 503 };
@@ -128,7 +166,7 @@ test('counted detail fetch bounds retries for temporary provider failures', asyn
     ]) {
         let calls = 0;
         const waits = [];
-        await assert.rejects(results.fetchCountedResults(201351, 82, async () => {
+        await assert.rejects(results.fetchCountedResults(201351, { age: 82 }, async () => {
             calls++;
             if (failure instanceof Error) throw failure;
             return failure;
@@ -147,7 +185,7 @@ test('counted detail fetch does not retry permanent errors or invalid data', asy
         { ok: true, json: async () => { throw new SyntaxError('Invalid JSON'); } },
     ]) {
         let calls = 0;
-        await assert.rejects(results.fetchCountedResults(201351, 82, async () => {
+        await assert.rejects(results.fetchCountedResults(201351, { age: 82 }, async () => {
             calls++;
             return response;
         }, async () => assert.fail('Permanent errors must not be retried')));
@@ -172,7 +210,7 @@ function repairHarness({fail=false,skipDetails=false,playerOverrides={},extraPla
         LISTS:[{orgId:15809,orgName:'SAPA ranking',type:3,age:82,ageLabel:'Men-Main',match:'Men-Doubles'}],
         fetchList:async()=>[hit],sleep:async()=>{},keepUncoveredRows:rows=>rows.filter(row=>row.org!=='SAPA ranking'),
         findPreferredRanking,rankingRowKey:row=>`${row.org}|${row.age_group}|${row.match_type}`,
-        fetchCountedResults:async()=>{if(fail)throw new Error('Provider unavailable');return [{name:'Nationals',points:2600}];},
+        fetchCountedResults:async()=>{if(fail)throw new Error('Provider unavailable');return [{name:'Nationals',points:2600},{name:'Other counted events',points:11720}];},
     };
     vm.createContext(context);vm.runInContext(code,context);
     return {updates,context,run:()=>context.run()};

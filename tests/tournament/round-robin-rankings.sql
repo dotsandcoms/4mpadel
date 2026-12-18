@@ -2,6 +2,7 @@
 -- and timed standings, using four pairs, six matches and the real points grid.
 savepoint rankings_check;
 reset role;
+\ir ../../supabase/migrations/20261218091517_sapa_ranking_event_limits.sql
 select test_fixture.claims(6,6) as claims \gset
 insert into public.players(id,name,email,approved,notification_prefs)
   select n,'Fixture '||n,'fixture-'||n||'@example.invalid',true,
@@ -30,9 +31,10 @@ begin
   assert not has_table_privilege('service_role','private.tournament_result_emails','select');
   -- Cover the prior Advanced schedule, revised Bronze 3, and a revised-date
   -- tournament with explicit per-place points agreed before the cutoff.
-  for scenario in 1..3 loop
+  -- Repeat the fixed awards so the cutoff falls inside a tie in both years.
+  for scenario in 1..12 loop
     event:=960100+scenario;
-    update public.ranking_tiers set revised_from=current_date+case when scenario=1 then 1 else 0 end where code='bronze';
+    update public.ranking_tiers set revised_from=date '2026-12-10'+case when scenario=1 then 1 else 0 end where code='bronze';
     division:=gen_random_uuid();
     draw:=gen_random_uuid();
     pool:=gen_random_uuid();
@@ -40,14 +42,14 @@ begin
     expected:=case scenario when 1 then array[120,72,43,43] when 2 then array[11,6,5,4] else array[48,29,17,17] end;
     perform test_fixture.claims(6,6);
     insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,sapa_status)
-      values(event,'Test Bronze',current_date,current_date,'Test club','bronze-'||scenario,true,org,'Bronze');
+      values(event,'Test Bronze','2026-12-10','2026-12-10','Test club','bronze-'||scenario,true,org,'Bronze');
     insert into public.tournament_divisions(id,event_id,name,format,gender,ranking_tier_id,ranking_category)
       select division,event,'Men''s Advanced','doubles','Men',id,case when scenario=1 then 2 else 3 end
         from public.ranking_tiers where code='bronze';
     insert into public.draws(id,event_id,division_id,format,status,group_count,scoring_rules)
       values(draw,event,division,'group_only','published',1,
         case when scenario>1 then '{"match_format":{"group":"timed_games_30"}}'::jsonb else '{}'::jsonb end
-        ||case when scenario=3 then '{"ranking_points":{"placements":{"1st":48,"2nd":29,"3rd":17,"4th":17},"basis":"Bronze 3"}}'::jsonb
+        ||case when scenario>=3 then '{"ranking_points":{"placements":{"1st":48,"2nd":29,"3rd":17,"4th":17},"basis":"Bronze 3"}}'::jsonb
           else '{}'::jsonb end);
     insert into public.draw_groups(id,draw_id,name) values(pool,draw,'A');
     insert into public.event_registrations(event_id,division_id,division,full_name,email,partner_name,partner_email,status,payment_status)
@@ -126,9 +128,10 @@ begin
     assert (select count(*)=8 and bool_and(points=expected[((player_id-960001)/2+1)::int]) from public.player_ranking_points where event_id=event);
     sheet:=public.get_event_points_sheet(event);
     assert sheet is not null;
-    plan:=private.native_sapa_award_division('men',current_date,division);
+    plan:=private.native_sapa_award_division('men',date '2026-12-10',division);
     assert plan#>>'{summary,awardCount}' is not distinct from '8',plan::text;
   end loop;
 end $$;
+\ir sapa-ranking-limits.sql
 rollback to rankings_check;
 \echo Round-robin review, finish-only emails and pushes, exact placements, idempotent awards and SAPA edition proof passed.

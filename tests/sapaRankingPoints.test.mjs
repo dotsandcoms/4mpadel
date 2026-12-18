@@ -4,6 +4,29 @@ import { rankingDivisions, rankingTiers, sapaWinnerPoints } from '../mobile/src/
 import { deriveKnockoutPlacementProposals } from '../src/utils/nativeDrawPlacements.js';
 import { sapaBuilderSchedule, sapaRuleApplies } from '../src/utils/sapaSchedule.js';
 import { pricePlacement } from '../src/utils/matchResult.js';
+import { requestNativeAwardsEdition, sapaCountedLimit } from '../src/pages/admin-preview/nativeAwardsEdition.js';
+
+test('SAPA Main uses the edition date for the catalogue and rejects the wrong review limit', async () => {
+  const context = { scopeId: 'all', userId: 'admin', isCurrent: () => true };
+  for (const [edition, limit] of [['2026-12-31', 8], ['2027-01-01', 10]]) {
+    assert.equal(sapaCountedLimit(edition), limit);
+    let policy = 'sapa_main_best_' + limit + '_rolling_12_months';
+    const client = {
+      auth: { getUser: async () => ({ data: { user: { id: 'admin', email: 'admin@example.org' } } }) },
+      rpc(name) {
+        if (['account_is_active', 'is_super_admin'].includes(name)) return { data: true };
+        assert.equal(name, 'list_admin_native_sapa_award_divisions');
+        return { data: { category: 'women', edition, from: '2026-01-01', through: edition,
+          query: null, policy, divisions: [], hasMore: false, nextOffset: null } };
+      },
+    };
+    const args = { p_category: 'women', p_edition: edition, p_from: '2026-01-01', p_through: edition, p_query: null, p_limit: 25 };
+    assert.equal((await requestNativeAwardsEdition(client, context, 'list', args)).policy, policy);
+    policy = 'sapa_main_best_' + (18 - limit) + '_rolling_12_months';
+    await assert.rejects(requestNativeAwardsEdition(client, context, 'list', args), /Could not verify/);
+    await assert.rejects(requestNativeAwardsEdition(client, context, 'review', { ...args, p_counted_limit: 18 - limit }), /event limit/);
+  }
+});
 
 // Independently transcribed SAPA tables. Each column lists places 1–16,
 // followed by the round-of-32 value. Shared finishes use 4th, 8th and 16th.

@@ -39,7 +39,7 @@ const resolveRankingParticipantId = (player, playerRecord) => {
 const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, categoryLabel, ageGroup }) => {
   const [refresh, retry] = useVisibleRefresh();
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' or 'tournaments'
-  const [showBest8, setShowBest8] = useState(true);
+  const [showCounted, setShowCounted] = useState(true);
   const [calendarEvents, setCalendarEvents] = useState(null);
   const [calendarError, setCalendarError] = useState(false);
   const [countedDetails, setCountedDetails] = useState(null);
@@ -91,7 +91,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
         }
       } catch (err) {
         console.error('Error fetching ranking points:', err);
-        if (!cancelled) setDetailsError('Could not refresh results. Best 8 shows saved results; All is unavailable.');
+        if (!cancelled) setDetailsError('Could not refresh results. Showing saved results. All results are unavailable.');
       } finally {
         if (!cancelled) setDetailsLoading(false);
       }
@@ -176,9 +176,9 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   const displayPoints = detailsSnapshot?.points ?? player.points ?? rankingData?.points;
   const storedDetails = rankingData?.details || [];
   const countedList = countedDetails !== null ? countedDetails : storedDetails;
-  const waitingForAll = !showBest8 && detailsLoading && allDetails === null;
+  const waitingForAll = !showCounted && detailsLoading && allDetails === null;
   const allList = allDetails ?? [];
-  const details = showBest8 ? countedList : allList;
+  const details = showCounted ? countedList : allList;
 
   const displayDetails = details;
 
@@ -345,14 +345,14 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
                     <h3 className="text-xs font-black uppercase text-padel-green tracking-widest m-0">Points Breakdown</h3>
                     <div className="flex bg-white/5 rounded-lg p-0.5 border border-white/10">
                       <button
-                        onClick={() => setShowBest8(true)}
-                        className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-md transition-all ${showBest8 ? 'bg-padel-green text-black shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}
+                        onClick={() => setShowCounted(true)}
+                        className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-md transition-all ${showCounted ? 'bg-padel-green text-black shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}
                       >
-                        Best 8
+                        Counted
                       </button>
                       <button
-                        onClick={() => setShowBest8(false)}
-                        className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-md transition-all ${!showBest8 ? 'bg-padel-green text-black shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}
+                        onClick={() => setShowCounted(false)}
+                        className={`px-3 py-1.5 text-[10px] font-black uppercase tracking-widest rounded-md transition-all ${!showCounted ? 'bg-padel-green text-black shadow-sm' : 'text-gray-400 hover:text-white hover:bg-white/5'}`}
                       >
                         All
                       </button>
@@ -366,11 +366,11 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
                         const isLeague = item.event_type === 'team league';
                         const hasPoints = Number(item.points) > 0;
                         return (
-                        <div key={`${item.date}-${item.name}-${idx}`} className={`flex justify-between items-center gap-3 p-4 border-b border-white/5 last:border-0 ${!hasPoints && !showBest8 ? 'opacity-70' : ''}`}>
+                        <div key={`${item.date}-${item.name}-${idx}`} className={`flex justify-between items-center gap-3 p-4 border-b border-white/5 last:border-0 ${!hasPoints && !showCounted ? 'opacity-70' : ''}`}>
                           <div className="min-w-0 flex-1 pr-2">
                             <span className="text-sm font-medium text-gray-300 truncate block">{item.name}</span>
                             {item.date && <span className="mt-1 block text-[10px] text-gray-400">{item.date}</span>}
-                            {!showBest8 && (
+                            {!showCounted && (
                               <span className={`mt-1 inline-block text-[9px] font-black italic uppercase px-2 py-0.5 rounded ${isLeague ? 'bg-slate-600 text-white' : 'bg-[#7C3AED] text-white'}`}>
                                 {isLeague ? 'Team league' : 'Tournament'}
                               </span>

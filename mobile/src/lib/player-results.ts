@@ -39,7 +39,7 @@ export async function fetchPlayerTournamentResults(ranking: PublicRanking, ranke
     fetchPoints(participant, age, true),
   ]);
   // RankedIn orders its counted results newest first. Keep that order so
-  // Best 8 matches the source instead of moving recent lower-point events down.
+  // the counted list matches the source even when recent results scored fewer points.
   return { counted, all };
 }
 
