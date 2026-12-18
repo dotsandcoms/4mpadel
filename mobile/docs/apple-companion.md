@@ -119,11 +119,15 @@ reconnection during a draft, permissions declined and granted, a rescheduled
 departure, and a workout started before scoring and saved afterwards.
 Verify HealthKit signing for the Watch app target on the device build.
 
-Run `npm run check` in mobile and the native checks below. A paired-device
+Run `npm run check` in mobile and the native checks below. The first check
+uses Xcode's iOS and watchOS SDKs to verify that shared sources compile
+in the iPhone app without importing widget-only types. It then checks both
+widget extensions and the Watch app separately. A paired-device
 test should cover an interrupted score save, a competing phone edit, a court
 change, sign-out and remote Live Activity updates.
 
 ```sh
+bash scripts/test-apple-targets.sh
 xcrun swiftc -module-cache-path /tmp/4m-watch-module-cache targets/watch/AmericanoGame.swift scripts/test-watch-americano.swift -o /tmp/4m-watch-americano-tests
 /tmp/4m-watch-americano-tests
 ```
