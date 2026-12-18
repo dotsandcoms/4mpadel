@@ -66,14 +66,47 @@ export function TournamentDrawMatch({ match, roundLabel, highlighted = false, li
     {!!match.court && <View style={s.courtRow}><Ionicons name="location-outline" size={14} color={b.muted} /><Text style={s.court}>{match.court}</Text></View>}
   </View>;
 }
+function GroupStandings({ standings }: Pick<DrawSection, 'standings'>) {
+  if (!standings.length) return <Text style={s.emptyCopy}>Group standings will appear here when published.</Text>;
+  const started = standings.some(row => row.played > 0);
+  const review = started && standings.some(row => row.needsReview);
+  return <View style={s.standings}>
+    <View style={s.standingHeader}>
+      <Text accessibilityRole="header" style={s.columnLabel}>Group standings</Text>
+      {['P', 'W', 'L', 'Pts'].map(label => <Text key={label} style={[s.tableNumber, s.tableLabel]}>{label}</Text>)}
+    </View>
+    {standings.map(row => {
+      const rank = started && !row.needsReview ? row.position : null;
+      const names = row.team.players.map(player => player.name).join(' and ') || row.team.placeholder;
+      const position = rank ? `Position ${rank}` : started && row.needsReview ? 'Tie under review' : 'Unranked';
+      return <View key={row.id} accessible style={s.standingRow}
+        accessibilityLabel={`${position}, ${names}, played ${row.played}, won ${row.won}, lost ${row.lost}, ${row.points} points`}>
+        <Text style={s.position}>{rank ?? '–'}</Text>
+        <View style={s.standingTeam}>
+          {row.team.players.length ? row.team.players.map((player, index) => {
+            const flag = localPlayerCountryFlag(player.country);
+            return <Text key={index} style={s.standingName}>{flag ? `${flag} ` : ''}{player.name}</Text>;
+          }) : <Text style={s.standingName}>{row.team.placeholder}</Text>}
+        </View>
+        {[row.played, row.won, row.lost, row.points].map((value, i) =>
+          <Text key={i} style={[s.tableNumber, i === 3 && s.winningScore]}>{value}</Text>)}
+      </View>;
+    })}
+    <Text style={s.standingNote}>P played · W won · L lost · Pts points</Text>
+    {!started && <Text style={s.standingNote}>Positions appear after the first result.</Text>}
+    {review && <Text style={s.standingNote}>Tied positions await organiser review.</Text>}
+  </View>;
+}
+
 export function TournamentDrawBoard({ sections, results = false, matchId, onPlayerOpen }: { sections: DrawSection[]; results?: boolean; matchId?: string; onPlayerOpen?: () => void }) {
   const [sectionId, setSectionId] = useState(''), [roundId, setRoundId] = useState(''), [visible, setVisible] = useState(24);
   const [showPending, setShowPending] = useState(false);
+  const [showStandings, setShowStandings] = useState(false);
   const focusMatch = matchId;
-  const available = useMemo(() => results ? sections.map(section => ({ ...section, rounds: orderedResultRounds(section.rounds.map(round => ({ ...round, matches: round.matches.filter(m => m.completed) })).filter(round => round.matches.length)) })).filter(section => section.rounds.length || section.standings.length) : sections, [sections, results]);
+  const available = useMemo(() => results ? sections.map(section => ({ ...section, rounds: orderedResultRounds(section.rounds.map(round => ({ ...round, matches: round.matches.filter(m => m.completed) })).filter(round => round.matches.length)) })).filter(section => section.rounds.length || section.standings.some(row => row.played > 0)) : sections, [sections, results]);
   const section = available.find(x => x.id === sectionId) || available.find(x => x.rounds.some(r => r.matches.some(m => m.id === focusMatch))) || available[0];
   const round = section?.rounds.find(x => x.id === roundId) || section?.rounds.find(r => r.matches.some(m => m.id === focusMatch)) || section?.rounds[0];
-  useEffect(() => { setSectionId(''); setRoundId(''); }, [matchId]);
+  useEffect(() => { setSectionId(''); setRoundId(''); setShowStandings(false); }, [matchId]);
   useEffect(() => {
     setSectionId(previous => available.some(item => item.id === previous) ? previous : '');
     setRoundId(previous => section?.rounds.some(item => item.id === previous) ? previous : '');
@@ -85,16 +118,30 @@ export function TournamentDrawBoard({ sections, results = false, matchId, onPlay
   const focusedIndex = focusMatch ? displayed.findIndex(m => m.id === focusMatch) : -1;
   if (focusedIndex > 0) displayed.unshift(...displayed.splice(focusedIndex, 1));
   if (!section) return <View style={s.empty}><Ionicons name="trophy-outline" size={32} color={b.faint} /><Text style={s.emptyTitle}>{results ? 'No results yet' : 'Draw being prepared'}</Text><Text style={s.emptyCopy}>{results ? 'Completed matches will appear here as results are published.' : 'This draw will appear here when the organiser publishes it.'}</Text></View>;
+  const group = section.kind === 'group';
+  const standingsOpen = group && (showStandings || !round);
   return <View style={s.board}>
     {available.length > 1 && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{available.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === section.id }} onPress={() => { setSectionId(item.id); setRoundId(''); }} style={[s.chip, item.id === section.id && s.selectedChip]}><Text style={[s.chipText, item.id === section.id && s.selectedChipText]}>{item.name}</Text></Pressable>)}</ScrollView>}
     <View style={s.sectionHeader}><Text accessibilityRole="header" style={s.sectionTitle}>{section.name}</Text><Text style={s.matchCount}>{section.rounds.reduce((sum, r) => sum + r.matches.length, 0)} {section.rounds.reduce((sum, r) => sum + r.matches.length, 0) === 1 ? 'match' : 'matches'}</Text></View>
-    {!!section.standings.length && <View style={s.standings}><View style={s.standingHeader}><Text style={[s.columnLabel, { flex: 1 }]}>STANDINGS</Text>{['P', 'W', 'L', 'PTS'].map(label => <Text key={label} style={s.tableNumber}>{label}</Text>)}</View>{section.standings.map(row => <View key={row.id} style={s.standingRow}><Text style={s.position}>{row.position}</Text><View style={s.people}>{row.team.players.map(p => <Text key={p.name} style={s.standingName}>{localPlayerCountryFlag(p.country)} {p.name}</Text>)}</View>{[row.played, row.won, row.lost, row.points].map((value, i) => <Text key={i} style={[s.tableNumber, i === 3 && s.winningScore]}>{value}</Text>)}</View>)}</View>}
-    {!!round && <>
+    {group && <View style={s.groupTabs}>
+      {round && <Pressable accessibilityRole="tab" accessibilityState={{ selected: !standingsOpen }}
+        onPress={() => setShowStandings(false)} style={[s.roundChip, !standingsOpen && s.activeRound]}>
+        <Text style={[s.roundText, !standingsOpen && s.activeRoundText]}>Group matches</Text>
+      </Pressable>}
+      <Pressable accessibilityRole="tab" accessibilityState={{ selected: standingsOpen }}
+        onPress={() => setShowStandings(true)} style={[s.roundChip, standingsOpen && s.activeRound]}>
+        <Text style={[s.roundText, standingsOpen && s.activeRoundText]}>Standings</Text>
+      </Pressable>
+    </View>}
+    {standingsOpen && <GroupStandings standings={section.standings} />}
+    {!!round && !standingsOpen && <>
+      {!group && <>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chips}>{section.rounds.map(item => <Pressable key={item.id} accessibilityRole="button" accessibilityState={{ selected: item.id === round.id }} onPress={() => setRoundId(item.id)} style={[s.roundChip, item.id === round.id && s.activeRound]}><Text style={[s.roundText, item.id === round.id && s.activeRoundText]}>{item.name}</Text></Pressable>)}</ScrollView>
       <View style={s.roundHeader}><Text accessibilityRole="header" style={s.roundTitle}>{round.name}</Text><View style={s.arrows}>{[-1, 1].map(direction => {
         const index = section.rounds.indexOf(round), next = index + direction, disabled = next < 0 || next >= section.rounds.length;
         return <Pressable key={direction} disabled={disabled} accessibilityRole="button" accessibilityLabel={results ? direction < 0 ? 'Later round' : 'Earlier round' : direction < 0 ? 'Previous round' : 'Next round'} onPress={() => setRoundId(section.rounds[next].id)} style={[s.arrow, disabled && { opacity: .3 }]}><Ionicons name={direction < 0 ? 'chevron-back' : 'chevron-forward'} size={19} color={b.accent} /></Pressable>;
       })}</View></View>
+      </>}
       {!!pending.length && <Pressable accessibilityRole="button" accessibilityState={{ expanded: showPending }} onPress={() => setShowPending(value => !value)} style={{ padding: 16, backgroundColor: b.panel, borderRadius: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}><Ionicons name={showPending ? 'chevron-up' : 'chevron-down'} size={18} color={b.accent} /><Text style={{ flex: 1, color: b.accent, fontSize: 13, fontWeight: '700' }}>{pending.length} {pending.length === 1 ? 'match awaiting players' : 'matches awaiting players'}</Text></Pressable>}
       <View style={{ gap: 12 }}>{displayed.slice(0, visible).map(item => <TournamentDrawMatch key={item.id} match={item} roundLabel={round.name} highlighted={item.id === focusMatch} onPlayerOpen={onPlayerOpen} />)}</View>
       {displayed.length > visible && <Pressable accessibilityRole="button" onPress={() => setVisible(n => n + 24)} style={s.retry}><Text style={s.retryText}>Show more matches</Text></Pressable>}
@@ -304,7 +351,17 @@ const s = StyleSheet.create({
   people: { flex: 1, gap: 7 }, person: { minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 8 }, portrait: { width: 34, height: 34, borderRadius: 10 }, initialsBox: { backgroundColor: b.surface, alignItems: 'center', justifyContent: 'center' }, initials: { color: b.muted, fontWeight: '700', fontSize: 11 }, playerName: { flex: 1, fontSize: 13, lineHeight: 18, fontWeight: '600', color: b.premium },
   pending: { color: b.faint, fontSize: 13, paddingVertical: 13 }, seed: { color: b.faint, fontSize: 10 }, scores: { flexDirection: 'row', gap: 6 }, score: { width: 22, textAlign: 'center', fontSize: 18, fontWeight: '700', color: b.muted, fontVariant: ['tabular-nums'] }, winningScore: { color: b.accent, fontWeight: '800' }, divider: { height: 1, backgroundColor: b.edge, marginBottom: 10 },
   matchFooter: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 4 }, when: { flex: 1, color: b.muted, fontSize: 11, lineHeight: 16 }, courtRow: { flexDirection: 'row', alignItems: 'center', gap: 6 }, court: { flex: 1, color: b.muted, fontSize: 11 },
-  standings: { backgroundColor: '#FFF', borderRadius: 16, borderWidth: 1, borderColor: b.edge, padding: 12 }, standingHeader: { flexDirection: 'row', alignItems: 'center', paddingBottom: 12 }, columnLabel: { color: b.muted, fontSize: 10, letterSpacing: 1, fontWeight: '700' }, tableNumber: { color: b.muted, fontSize: 11, width: 24, textAlign: 'center' }, standingRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, borderTopWidth: 1, borderTopColor: b.edge }, standingName: { color: b.premium, fontSize: 12 }, position: { color: b.accent, width: 20, fontSize: 13, fontWeight: '700' },
+  groupTabs: { flexDirection: 'row', gap: 8, borderBottomWidth: 1, borderBottomColor: b.edge },
+  standings: { backgroundColor: '#FFF', borderRadius: 16, borderWidth: 1, borderColor: b.edge, overflow: 'hidden', paddingBottom: 12 },
+  standingHeader: { flexDirection: 'row', alignItems: 'center', padding: 12, backgroundColor: b.surface },
+  columnLabel: { flex: 1, color: b.premium, fontSize: 14, fontWeight: '700' },
+  tableNumber: { color: b.muted, fontSize: 13, minWidth: 28, textAlign: 'center', fontVariant: ['tabular-nums'] },
+  tableLabel: { fontSize: 12, fontWeight: '700' },
+  standingRow: { flexDirection: 'row', alignItems: 'center', padding: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: b.edge },
+  standingTeam: { flex: 1, gap: 3, paddingRight: 4 },
+  standingName: { color: b.premium, fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  position: { color: b.accent, minWidth: 22, fontSize: 13, fontWeight: '700' },
+  standingNote: { color: b.muted, fontSize: 12, lineHeight: 17, marginHorizontal: 12, marginTop: 8 },
   points: { padding: 16, gap: 8, borderRadius: 16, backgroundColor: b.elevated },
   empty: { padding: 24, paddingVertical: 40, alignItems: 'center', gap: 12, backgroundColor: '#FFF', borderRadius: 18, borderWidth: 1, borderColor: b.edge }, emptyTitle: { fontSize: 17, fontWeight: '700', color: b.premium }, emptyCopy: { fontSize: 14, lineHeight: 21, color: b.muted, textAlign: 'center' }, error: { padding: 20, gap: 10 }, retry: { minHeight: 44, justifyContent: 'center', alignItems: 'center' }, retryText: { color: b.accent, fontSize: 14, fontWeight: '700' }, updated: { color: b.faint, fontSize: 11, textAlign: 'right' },
 });

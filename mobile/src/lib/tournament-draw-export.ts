@@ -86,6 +86,7 @@ function knockoutBracket(section: DrawSection) {
 
 function groupTables(section: DrawSection) {
   const rounds = section.rounds.filter(round => round.matches.length);
+  const started = section.standings.some(row => row.played > 0);
   const standingsHeight = section.standings.length ? 40 + section.standings.reduce((height, row) =>
     height + 15 + 13 * Math.ceil(teamLabel(row.team).length / 12), 0) : 0;
   const roundsHeight = rounds.reduce((height, round) => height + 64 + round.matches.reduce((roundHeight, match) =>
@@ -94,7 +95,7 @@ function groupTables(section: DrawSection) {
   const html = `
     ${section.standings.length ? `<table>
       <thead><tr><th>Pos.</th><th>Team</th><th>Played</th><th>Won</th><th>Lost</th><th>Points</th></tr></thead>
-      <tbody>${section.standings.map(row => `<tr><td>${row.position}</td><td>${escape(teamLabel(row.team))}</td>
+      <tbody>${section.standings.map(row => `<tr><td>${started && !row.needsReview ? row.position ?? '–' : '–'}</td><td>${escape(teamLabel(row.team))}</td>
         <td>${row.played}</td><td>${row.won}</td><td>${row.lost}</td><td>${row.points}</td></tr>`).join('')}</tbody>
     </table>` : ''}
     ${rounds.map(round => `<h3>${escape(round.name)}</h3>

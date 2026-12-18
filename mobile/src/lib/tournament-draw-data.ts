@@ -55,10 +55,10 @@ export async function fetchTournamentDraw(event: EventDetail, source: EventDrawS
   }
   // Published-only table policies are the same ones used by the website's native draw.
   const [entries, matches, groups, standings] = await Promise.all([
-    allRows((from, to) => supabase.from('draw_entries').select('id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number').eq('draw_id', choice.id).order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_entries').select('id,group_id,player_one_id,player_two_id,player_one_name,player_two_name,team_name,seed_number').eq('draw_id', choice.id).order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_matches').select('id,group_id,stage,round_number,round_code,round_label,bracket_position,entry_one_id,entry_two_id,winner_entry_id,winner_to_match_id,status,result_type,scheduled_start,court_name,americano_fixture_key').eq('draw_id', choice.id).order('round_number').order('bracket_position').order('id').range(from, to)),
     allRows((from, to) => supabase.from('draw_groups').select('id,name,display_order').eq('draw_id', choice.id).order('display_order').order('id').range(from, to)),
-    allRows((from, to) => supabase.from('draw_standings').select('entry_id,group_id,position,played,won,lost,standings_points').eq('draw_id', choice.id).order('id').range(from, to)),
+    allRows((from, to) => supabase.from('draw_standings').select('entry_id,group_id,position,played,won,lost,standings_points,requires_manual_resolution').eq('draw_id', choice.id).order('id').range(from, to)),
   ]);
   if (matches.some(m => m.americano_fixture_key)) {
     // A rotation stores team membership by fixture key instead of fixed entry IDs.

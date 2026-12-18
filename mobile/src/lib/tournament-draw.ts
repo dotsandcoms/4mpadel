@@ -6,7 +6,7 @@ export type DrawTeam = { players: DrawPerson[]; seed: string | null; placeholder
 export type DrawMatch = { id: string; round: number; order: number; winnerToMatchId?: string | null; one: DrawTeam; two: DrawTeam; start: string | null; court: string | null;
   status: string; completed: boolean; scores: number[][]; summary: boolean; winner: 1 | 2 | null };
 export type DrawRound = { id: string; name: string; matches: DrawMatch[] };
-export type DrawStanding = { id: string; position: number; team: DrawTeam; played: number; won: number; lost: number; points: number };
+export type DrawStanding = { id: string; position: number | null; needsReview?: boolean; team: DrawTeam; played: number; won: number; lost: number; points: number };
 export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group'; rounds: DrawRound[]; standings: DrawStanding[] };
 export type DrawChoice = { id: string; classId: string; name: string; divisionName?: string; publishedAt?: string | null; stage: number; strength: number };
 
@@ -97,6 +97,15 @@ function groupedRounds(matches: DrawMatch[], playoff: string | false = false): D
       matches: matches.filter(m => m.round === n).sort((a, b) => a.order - b.order) };
   });
 }
+// A published group can have fixtures before the first standings update.
+// Never infer a rank from the seed or show zeroes over completed results.
+function openingTable(teams: { id: string; team: DrawTeam }[], matches: DrawMatch[]): DrawStanding[] {
+  if (matches.some(match => match.completed && match.status !== 'Bye')) return [];
+  return teams.filter(({ team }) => team.players.length).map(entry => ({
+    ...entry, position: null, played: 0, won: 0, lost: 0, points: 0,
+  }));
+}
+
 /** Parses a published class/stage snapshot, including placement draws and repeated bracket cells. */
 export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[] = []): DrawSection[] {
   return rows(payload).flatMap<DrawSection>((b, index) => {
@@ -123,12 +132,16 @@ export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[]
         if (!unique.has(id)) unique.set(id, rankedinMatch(cell.MatchCell, directory, grid[i]?.[0]?.ParticipantCell, grid[0]?.[j]?.ParticipantCell));
       }
     }));
-    const standings = rows(pool.Standings).map((s, i) => ({ id: String(s.ParticipantId || i), position: Number(s.Standing || i + 1),
+    const matches = [...unique.values()];
+    const standings = rows(pool.Standings).map((s, i) => ({ id: String(s.ParticipantId || i), position: Number(s.Standing) || null,
       team: team({ FirstPlayer: s.DoublesPlayer1Model || { Name: s.ParticipantName }, SecondPlayer: s.DoublesPlayer2Model }, directory),
       played: Number(s.Played || 0), won: Number(s.Wins || 0), lost: Number(s.Losses || 0), points: Number(s.MatchPoints || 0),
-    })).sort((a, b) => a.position - b.position);
+    })).sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity));
     return [{ id: `group:${index}`, name: pool.Name || `Group ${index + 1}`, kind: 'group' as const,
-      rounds: unique.size ? [{ id: 'group', name: 'Group matches', matches: [...unique.values()] }] : [], standings }];
+      rounds: matches.length ? [{ id: 'group', name: 'Group matches', matches }] : [],
+      standings: standings.length ? standings : openingTable(grid.slice(1).map((row: Row[], i: number) => ({
+        id: String(i), team: team(row[0]?.ParticipantCell, directory),
+      })), matches) }];
   });
 }
 
@@ -166,8 +179,15 @@ export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], 
   const sections: DrawSection[] = [];
   for (const g of groups) {
     const groupMatches = matches.filter(m => m.group_id === g.id).map(normalized);
-    sections.push({ id: g.id, name: g.name, kind: 'group', rounds: groupMatches.length ? [{ id: 'group', name: 'Group matches', matches: groupMatches }] : [],
-      standings: standings.filter(s => s.group_id === g.id).sort((a, b) => a.position - b.position).map(s => ({ id: s.entry_id, position: s.position, team: entryTeam(s.entry_id), played: s.played, won: s.won, lost: s.lost, points: s.standings_points })) });
+    const published = standings.filter(s => s.group_id === g.id)
+      .sort((a, b) => (a.position ?? Infinity) - (b.position ?? Infinity))
+      .map(s => ({ id: s.entry_id, position: s.position, needsReview: s.requires_manual_resolution,
+        team: entryTeam(s.entry_id), played: s.played, won: s.won, lost: s.lost, points: s.standings_points }));
+    sections.push({ id: g.id, name: g.name, kind: 'group',
+      rounds: groupMatches.length ? [{ id: 'group', name: 'Group matches', matches: groupMatches }] : [],
+      standings: published.length ? published : openingTable(entries.filter(e => e.group_id === g.id)
+        .sort((a, b) => (a.seed_number ?? Infinity) - (b.seed_number ?? Infinity))
+        .map(e => ({ id: e.id, team: entryTeam(e.id) })), groupMatches) });
   }
   // Use the same sections as a published elimination draw. Placement matches
   // can share a round number with the final, but never feed the main bracket.
