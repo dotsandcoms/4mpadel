@@ -1,3 +1,4 @@
+import { validSapaCategory } from '../../utils/sapaSubmission.js';
 import { requires4MReview } from '../../utils/organiserApproval.js';
 import { readAll } from './playersData.js';
 import { entityEqual, verifyEntityAccess } from './organisationFederationData.js';
@@ -6,11 +7,11 @@ import { loadSanctionHistory } from './organisationActivityData.js';
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible,start_date,venue,city,sapa_status';
 const sanctionIdField = 'event_id_text:id::text';
-const sanctionFields = `${eventFields},event_status,cancelled_at,sapa_review_key,${sanctionIdField}`;
+const sanctionFields = `${eventFields},event_status,cancelled_at,sapa_review_key,sapa_sanction_key,${sanctionIdField}`;
 const federationSanctionFields = [
   sanctionFields, 'organisations(name)', 'organiser_name', 'end_date', 'start_time', 'end_time',
   'entry_fee', 'early_bird_fee', 'early_bird_ends_at', 'category_fees',
-  'tournament_divisions(id,name,entry_fee,sort_order,is_active,cancelled_at)',
+  'tournament_divisions(id,name,entry_fee,sort_order,is_active,cancelled_at,requested_ranking_category,ranking_category)',
   'default_match_format', 'points', 'license_required_default', 'sanctioning_details',
 ].join(',');
 const amendmentFields = [
@@ -145,7 +146,7 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     : federation ? 'federation_sanction_status' : 'sanction_status';
   const fields = action === 'amendment'
     ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',')
-    : federation ? federationSanctionFields : sanctionFields;
+    : federationSanctionFields;
   const exactTarget = action === 'sanction' ? sanctionEventId(target) : null;
   if (action === 'sanction' && !exactTarget) throw new Error('The selected event could not be verified.');
   const targetId = action === 'sanction' && target.event_id_text != null ? exactTarget : target.id;
@@ -162,14 +163,17 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
       ? await loadSanctionHistory(client, context, access, exactTarget, data.organisation_id) : null;
     ensureCurrent(context);
     const row = { ...data, id: targetId };
-    if (federation) row.tournament_divisions = sanctionDivisions(data);
+    if (federation || row.sapa_sanction_key) row.tournament_divisions = sanctionDivisions(data);
     // A platform reviewer in SAPA's own queue can make the Bronze/Silver
     // publication decision here. Other federation endorsements stay separate.
     const sapaReview = access.superAdmin && entity.slug === 'sapa'
       && ['bronze', 'silver'].includes(String(data.sapa_status).trim().toLowerCase());
     return {action,name:data.event_name,row,scope,viaHost,decisionField,history,
-      federationOnly: federation && !sapaReview && !!data.organisation_id && requires4MReview(data.sapa_status),
-      approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
+      federationOnly: federation && !row.sapa_sanction_key && !sapaReview && !!data.organisation_id && requires4MReview(data.sapa_status),
+      approvalBlock: row.sapa_sanction_key && (!row.tournament_divisions.length
+        || row.tournament_divisions.some(d => !validSapaCategory(d.requested_ranking_category)))
+        ? 'Every active division needs a category. Return the request to the organiser for correction.'
+        : federation || row.sapa_sanction_key ? undefined : platformSanctionBlock(data.federation_sanction_status)};
   }
 
   const draft = data.pending_changes;
@@ -254,7 +258,17 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
   const returning = [...new Set(['id',...(action === 'sanction' ? [sanctionIdField] : []),...Object.keys(patch)])].join(',');
   ensureCurrent(context);
   context.onAttempt?.();
-  if (approved && fresh.plan) {
+  if (action === 'sanction' && row.sapa_sanction_key) {
+    const categories = Object.fromEntries(row.tournament_divisions.map(d =>
+      [d.id, Number(review.categories?.[d.id] ?? d.requested_ranking_category)]));
+    const { data, error } = await client.rpc('decide_sapa_sanction', {
+      p_event_id: row.id, p_key: row.sapa_sanction_key, p_federation_id: row.federation_id,
+      p_approve: approved, p_reason: normalizedNotes, p_categories: approved ? categories : {},
+    });
+    if (error || !same(data?.event_id, row.id) || data?.status !== status || data?.published !== approved) {
+      throw new Error(error?.message || 'The SAPA decision could not be confirmed. Refresh the review.');
+    }
+  } else if (approved && fresh.plan) {
     const {data,error} = await requestAmendment(client,kind,entity.id,row.id,review.plan.token);
     if (error || !same(data?.event_id,row.id) || data?.status !== 'approved') {
       throw new Error(error?.message || 'The backend did not confirm this amendment. Refresh decisions.');

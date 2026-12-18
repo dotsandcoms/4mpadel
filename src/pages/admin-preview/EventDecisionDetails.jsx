@@ -1,3 +1,4 @@
+import { categoryChoices, sapaCategoryLabel } from '../../utils/sapaSubmission.js';
 import DOMPurify from 'dompurify';
 import { CalendarClock } from 'lucide-react';
 import { eventPhase } from './calendarData.js';
@@ -61,20 +62,30 @@ function entryFeeLabel(fee) {
   return Number(fee) === 0 ? 'Free' : moneyLabel(fee);
 }
 
-function DivisionFees({ divisions, defaultFee }) {
+function DivisionFees({ divisions, defaultFee, categories, onCategory, disabled }) {
   return <table className="of-division-fees" aria-label="Divisions and entry fees">
     <thead><tr>
       <th scope="col">Requested divisions ({divisions.length})</th>
+      {onCategory && <th scope="col">SAPA category</th>}
       <th scope="col">Entry fee per player</th>
     </tr></thead>
     <tbody>{divisions.map(division => <tr key={division.id}>
       <th scope="row">{division.name || 'Unnamed division'}</th>
+      {onCategory && <td className="of-sapa-category">
+        <small>Requested {sapaCategoryLabel(division.requested_ranking_category)}</small>
+        <select aria-label={`Approved category for ${division.name}`} disabled={disabled}
+          value={categories?.[division.id] ?? division.requested_ranking_category ?? ''}
+          onChange={event => onCategory(division.id, Number(event.target.value))}>
+          <option value="" disabled>Choose a category</option>
+          {categoryChoices.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}
+        </select>
+      </td>}
       <td>{entryFeeLabel(division.entry_fee ?? defaultFee)}</td>
     </tr>)}</tbody>
   </table>;
 }
 
-export function SanctionReview({ review, federation }) {
+export function SanctionReview({ review, federation, onCategory, disabled }) {
   const { row, history, federationOnly } = review;
   const divisions = row.tournament_divisions;
   const tier = row.sapa_status?.trim();
@@ -111,12 +122,14 @@ export function SanctionReview({ review, federation }) {
     {phase === 'Past' && <div className="of-date-warning"><CalendarClock size={18} aria-hidden="true" />
       {row.end_date ? 'The event dates have passed.' : 'The start date has passed.'} Check the dates before approving.
     </div>}
+    {review.approvalBlock && <p role="status">{review.approvalBlock}</p>}
     <SavedEdits history={history} />
     <dl className="of-review-facts">
       {!ranked && <div><dt>Requested tier</dt><dd>{tier ? 'Unranked' : 'No tier supplied'}</dd></div>}
       {details.map(([label, value]) => (value || value === 0) && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
-    {divisions.length > 0 && <DivisionFees divisions={divisions} defaultFee={row.entry_fee} />}
+    {divisions.length > 0 && <DivisionFees divisions={divisions} defaultFee={row.entry_fee} categories={review.categories}
+      onCategory={row.sapa_sanction_key ? onCategory : null} disabled={disabled} />}
     {row.sanctioning_details && <details className="of-sanction-terms">
       <summary>Sanctioning details</summary><p>{reviewValue('sanctioning_details', row.sanctioning_details)}</p>
     </details>}
