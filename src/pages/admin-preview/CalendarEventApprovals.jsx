@@ -96,7 +96,7 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
     <header className="pp-heading">
       <h1 tabIndex={-1} ref={queueHeading}>Event approvals</h1>
       <div className="cw-actions">
-        <button type="button" className="ap-secondary" onClick={onBack} disabled={saving}><ChevronLeft size={16} aria-hidden="true" /> Back to Calendar</button>
+        <button type="button" className="ap-secondary" data-tour="calendar-back" onClick={onBack} disabled={saving}><ChevronLeft size={16} aria-hidden="true" /> Back to Calendar</button>
         {!reviewEventId && <button type="button" className="ap-secondary" disabled={!current} onClick={refresh}><RefreshCw size={16} aria-hidden="true" /> Refresh approvals</button>}
       </div>
     </header>

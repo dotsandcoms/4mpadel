@@ -121,7 +121,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     }
   }
   const copy = async () => { try { await navigator.clipboard.writeText(url); setNotice('Public event link copied.'); } catch { setNotice('Clipboard unavailable. Use the Public event link below.'); } };
-  return <><Dialog title="Calendar event" onClose={onClose} drawer>
+  return <><Dialog tour="Calendar event" title="Calendar event" onClose={onClose} drawer>
     <div className="cw-record-heading"><EventImage event={event} large /><div><h3>{event.event_name || 'Unnamed event'}</h3><p>{dateLabel(event.start_date)}{event.end_date && event.end_date !== event.start_date ? ` – ${dateLabel(event.end_date)}` : ''}</p><dl className="cw-record-statuses">
       <div><dt>Event tier</dt><dd>{event.is_sapa_pro_tour && <Tag tone="spt">SPT</Tag>} <Tag tone={tierTone(event.sapa_status)}>{event.sapa_status || 'Untiered'}</Tag></dd></div>
       <div><dt>Event status</dt><dd><Tag tone={phaseTone(phase)}>{phase}</Tag></dd></div>
@@ -129,7 +129,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     </dl></div></div>
     {event.sanction_status === 'rejected' && event.rejection_notes && <p className="pp-notice">{event.rejection_notes}</p>}
     {!canManageRecords && pendingApproval && <OrganiserReviewBanner events={[event]} />}
-    <nav className="pp-tabs cw-record-tabs" aria-label="Calendar event sections">{['Overview', 'Registration', 'Divisions', 'Publishing', 'Source'].map(t => <button key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t}</button>)}</nav>
+    <nav className="pp-tabs cw-record-tabs" aria-label="Calendar event sections">{['Overview', 'Registration', 'Divisions', 'Publishing', 'Source'].map(t => <button data-tour-tab={t} key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t}</button>)}</nav>
     <div className="cw-record-body">
       {tab === 'Overview' && scopeId === 'org:' + event.organisation_id &&
         <RulesQueue expanded events={[event]} hostId={event.organisation_id}
@@ -355,9 +355,9 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
   if (!sessionId) return <section className="pp-gate"><LockKeyhole size={28} /><h1>Calendar</h1><p>Sign in to read the calendar using your existing admin permissions.</p><a className="ap-primary" href="/admin">Sign in</a></section>;
   return <div className="cw-workspace"><header className="pp-heading"><div><p className="ap-eyebrow">Operate / Calendar</p><h1>Calendar</h1><p>Plan dates. Check setup. Control what players see.</p></div><div className="cw-actions"><button className="ap-secondary" disabled={!data || exporting} onClick={exportCalendar}><Download size={16} />{exporting ? 'Exporting…' : 'Export Excel'}</button>{canManageRecords && <button className="ap-secondary" onClick={() => setAction({ mode: 'weekly-drafts' })}>Weekly drafts</button>}
       {canCreate && <>
-        <button className="ap-secondary" onClick={() => newEvent(false, true)}>Create league</button>
-        <button className="ap-secondary" onClick={() => newEvent(true)}>Create quick event</button>
-        <button className="ap-primary" onClick={() => newEvent(false)}><Plus size={16} />Create event</button>
+        <button className="ap-secondary" data-tour="league" onClick={() => newEvent(false, true)}>Create league</button>
+        <button className="ap-secondary" data-tour="quick" onClick={() => newEvent(true)}>Create quick event</button>
+        <button className="ap-primary" data-tour="full" onClick={() => newEvent(false)}><Plus size={16} />Create event</button>
       </>}
     </div></header>
     <div className="pp-notice"><LockKeyhole size={16} />{canManageRecords
@@ -366,8 +366,8 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
       : 'You can view this calendar. Creating events requires access to an approved host organisation.'}</div>
     {host && !selected && <RulesQueue events={events} hostId={host.id} client={client} session={session} refresh={() => setRefresh(n => n + 1)} />}
     {host && !selected && <OrganiserReviewBanner events={pendingHostEvents(events, host.id)} />}
-    <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}
-      {canManageRecords && <button type="button" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>
+    <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button data-tour-tab={name} key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}
+      {canManageRecords && <button type="button" data-tour-tab="Event approvals" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>
         Event approvals<PendingTabCount count={approvalCount} />
       </button>}
     </nav>

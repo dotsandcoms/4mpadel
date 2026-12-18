@@ -54,7 +54,7 @@ export default function CoachesWorkspace({ session, permissions, scopeId, client
     <p className="pp-notice">Review applications, edit coach profiles and manage approval status. Changes are saved only after confirmation.</p>
     {notice?.context === context && <p className="pp-notice" role="status">{notice.message}</p>}
     {loading ? <RecordLoading label="Loading coach applications…"/> : state.error ? <p role="alert">{state.error}</p> : <>
-      <div className="co-counts" role="group" aria-label="Application status totals">{[['', 'All applications'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(([value, label]) => <button className="ap-secondary" key={label} aria-pressed={filters.status === value} onClick={() => {
+      <div className="co-counts" role="group" aria-label="Application status totals">{[['', 'All applications'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected']].map(([value, label]) => <button className="ap-secondary" key={label} aria-pressed={filters.status === value} data-tour-tab={label} onClick={() => {
         if (value === 'pending' && pendingCount != null && pendingCount !== localPending) setReload(n => n + 1);
         filter('coach_status', value);
       }}>{label} {value === 'pending' ? <PendingTabCount count={pendingCount ?? localPending} description="" /> : <b>{value ? rows.filter(row => row.status === value).length : rows.length}</b>}</button>)}</div>

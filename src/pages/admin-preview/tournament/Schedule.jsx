@@ -825,9 +825,9 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
         </section>}
         </div>
         {mobileSchedule && <div className="tm-schedule-view" role="group" aria-label="Schedule view">
-            <button type="button" className={'tm-button' + (!showGrid ? ' primary' : '')} aria-pressed={!showGrid}
+            <button type="button" className={'tm-button' + (!showGrid ? ' primary' : '')} aria-pressed={!showGrid} data-tour-tab="Day list"
                 onClick={() => setShowGrid(false)}>Day list</button>
-            <button type="button" className={'tm-button' + (showGrid ? ' primary' : '')} aria-pressed={showGrid}
+            <button type="button" className={'tm-button' + (showGrid ? ' primary' : '')} aria-pressed={showGrid} data-tour-tab="Court grid"
                 onClick={() => setShowGrid(true)}>Court grid</button>
         </div>}
         {mobileSchedule && !showGrid ? <section ref={calendar} className="tm-day-list" aria-label="Bookings in time order">

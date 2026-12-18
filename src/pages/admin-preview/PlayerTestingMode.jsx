@@ -176,7 +176,7 @@ export default function PlayerTestingMode({ client, player, scopeId, userId, can
   const profile = state?.profile || player;
   const licence = directoryLicense(profile);
   const title = state?.error ? 'Player view unavailable' : (player.name || 'Player #' + player.id);
-  return <><Dialog className="pp-testing" title={title}
+  return <><Dialog tour="Player account" className="pp-testing" title={title}
     headerBrand={<div className="ap-brand" role="img" aria-label="4M Padel Admin">
       <strong>4M</strong><span>Padel<small>Admin</small></span>
     </div>}
@@ -217,7 +217,7 @@ export default function PlayerTestingMode({ client, player, scopeId, userId, can
       </section>}
       {notice && <p className="pp-notice" role="status">{notice}</p>}
       <nav aria-label="Player account">{tabs.map(([name, Icon]) =>
-        <button type="button" key={name} aria-label={name} aria-current={tab === name ? 'page' : undefined} onClick={() => { if (name !== tab) { setNotice(''); setState(null); setTab(name); } }}>
+        <button data-tour-tab={name} type="button" key={name} aria-label={name} aria-current={tab === name ? 'page' : undefined} onClick={() => { if (name !== tab) { setNotice(''); setState(null); setTab(name); } }}>
           {createElement(Icon, { size: 18, 'aria-hidden': true })}<span>
             {name.startsWith('My ') && <span className="pp-test-prefix">My </span>}{name.replace(/^My /, '')}
           </span>

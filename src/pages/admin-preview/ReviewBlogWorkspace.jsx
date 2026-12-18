@@ -203,7 +203,7 @@ export default function ReviewBlogWorkspace({ client, session, refreshRevision }
         <button className="ap-secondary" disabled={selectedPage === pages} onClick={() => setPage(selectedPage + 1)}>Next <ChevronRight size={16}/></button>
       </div>}
     </>}
-    {editor && <ReviewDialog title={editor.record ? 'Edit post' : 'New post'} onClose={closeEditor}>
+    {editor && <ReviewDialog tour="Blog editor" title={editor.record ? 'Edit post' : 'New post'} onClose={closeEditor}>
       <form className="ap-settings-content" onSubmit={save}>
         {error && <p className="ap-data-notice" role="alert">{error}</p>}
         <fieldset disabled={busy} className="ap-settings-fields ap-settings-social">

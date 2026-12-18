@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
@@ -64,7 +65,7 @@ export default function ClubDetails({ club, client, session, permissions, scopeI
       if (event.shiftKey && (document.activeElement === first || document.activeElement === heading.current)) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     }}>
-    <header className="fo-heading fo-drawer-header"><div><h2 ref={heading} id={titleId} tabIndex={-1}>{data?.name || club.name || 'Club details'}</h2><p>Club profile</p></div><button className="ap-icon-button" aria-label="Close club details" disabled={saving} onClick={close}><X size={22}/></button></header>
+    <header className="fo-heading fo-drawer-header"><div><h2 ref={heading} id={titleId} tabIndex={-1}>{data?.name || club.name || 'Club details'}</h2><p>Club profile</p></div><RecordTour name="Club profile" /><button className="ap-icon-button" aria-label="Close club details" disabled={saving} onClick={close}><X size={22}/></button></header>
     <div className="fo-drawer-body" tabIndex={0} aria-label="Club details content">
       {data && <label className="fo-status-filter clubs-jump">Jump to section<SearchableDropdown defaultValue="" onChange={event => {
         const target = [...dialogRef.current.querySelectorAll('h3')].find(node => node.textContent === event.target.value);

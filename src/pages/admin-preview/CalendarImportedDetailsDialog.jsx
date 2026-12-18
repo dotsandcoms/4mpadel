@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import { useEffect, useId, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { useEventOperation } from './useEventOperation.js';
@@ -81,6 +82,7 @@ export default function CalendarImportedDetailsDialog({ client, event, session, 
   return <dialog ref={bindDialog} className="ap-payment-dialog cw-imported-editor" aria-labelledby={title}
     onCancel={event => { event.preventDefault(); close(); }}>
     <header><div><p>{load.source?.record.event_name || event.event_name}</p><h2 id={title}>Edit imported event</h2></div>
+      {load.source && !result && <RecordTour name="Imported event" />}
       <button type="button" className="ap-icon-button" disabled={busy} aria-label="Close imported event editor" onClick={close}>×</button></header>
     <form className="cw-editor" onSubmit={submit}>
       {load.pending && <p role="status">Checking the event and organisation directory…</p>}
@@ -93,7 +95,7 @@ export default function CalendarImportedDetailsDialog({ client, event, session, 
       </> : <>
         {load.source.record.rankedin_id && <p>RankedIn event {load.source.record.rankedin_id}</p>}
         <nav className="pp-tabs" aria-label="Imported event settings">{Object.keys(importedCalendarFields).map(name =>
-          <button key={name} type="button" aria-current={name === section ? 'page' : undefined} onClick={() => setSection(name)}>{name}</button>)}</nav>
+          <button data-tour-tab={name} key={name} type="button" aria-current={name === section ? 'page' : undefined} onClick={() => setSection(name)}>{name}</button>)}</nav>
         <div className="pp-form-grid">{importedCalendarFields[section].map(definition => <MetadataField key={definition[0]}
           definition={definition} draft={draft} organisations={load.source.organisations} change={change} />)}</div>
       </>)}

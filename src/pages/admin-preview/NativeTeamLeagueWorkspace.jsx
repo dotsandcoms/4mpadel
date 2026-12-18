@@ -783,7 +783,7 @@ export default function NativeTeamLeagueWorkspace({ client, session, scopeId, ev
   return <div className="ap-team-league" aria-label="Team league workspace">
     <header className="ap-tab-heading"><div><h2>Team league</h2><p>{statusNames[season.state]}</p></div></header>
     <nav className="ap-league-nav" aria-label="Team league workspaces">{Object.entries(stages).filter(([id]) => id !== 'signup' || showSignup).map(([id, name]) =>
-      <button className={active === id ? 'ap-primary' : 'ap-secondary'} key={id} type="button" aria-current={active === id ? 'step' : undefined}
+      <button className={active === id ? 'ap-primary' : 'ap-secondary'} key={id} type="button" aria-current={active === id ? 'step' : undefined} data-tour-tab={name}
         onClick={() => { setParticipation(null); setPanel(id); }}>{name}</button>)}</nav>
     {active === 'setup' && <LeagueSetup season={season} context={context} teams={teams} setTeams={setTeams} rules={rules} setRules={setRules}
       pools={pools} setPools={setPools}

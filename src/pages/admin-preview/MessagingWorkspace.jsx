@@ -244,11 +244,11 @@ function EventMessages({ view, eventOnly, accountPreview, canOpenPushBroadcasts,
         <section className="ap-section ap-comms-panel" aria-label="Event message activity">
           <div className="ap-comms-inline-row">
             <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Event channel">
-              <button type="button" aria-pressed={announcements} className={announcements ? 'is-active' : ''} onClick={() => onKind('event_announcements')}>Announcements {count(summary?.announcements)}</button>
-              <button type="button" aria-pressed={!announcements && !players} className={!announcements && !players ? 'is-active' : ''} onClick={() => onKind('event_discussion')}>
+              <button data-tour-tab="Announcements" type="button" aria-pressed={announcements} className={announcements ? 'is-active' : ''} onClick={() => onKind('event_announcements')}>Announcements {count(summary?.announcements)}</button>
+              <button data-tour-tab="Discussions" type="button" aria-pressed={!announcements && !players} className={!announcements && !players ? 'is-active' : ''} onClick={() => onKind('event_discussion')}>
                 Discussions {count(summary?.discussionMessages)}{unread?.discussions > 0 && <span className="ap-tab-count" data-tone="entries">{unread.discussions} unread</span>}
               </button>
-              {view.playerAccess && <button type="button" aria-pressed={players} className={players ? 'is-active' : ''} onClick={() => onKind('players')}>
+              {view.playerAccess && <button data-tour-tab="Player messages" type="button" aria-pressed={players} className={players ? 'is-active' : ''} onClick={() => onKind('players')}>
                 Player messages{unread?.players > 0 && <span className="ap-tab-count" data-tone="entries">{unread.players} unread</span>}
               </button>}
             </nav>
@@ -306,8 +306,8 @@ function Messenger({ actor, initialEventId, eventOnly, canPreviewOrganiserAccess
         <div className="ap-comms-actions"><button className="ap-primary" type="button" disabled={busy} onClick={() => void state.act('accept_rules', { version: '2026-11-05' }, 'Messaging rules accepted.')}>Accept messaging rules</button></div>
       </section>}
       {canUsePlayerMessages && <nav className="ap-record-tabs ap-comms-tab-bar" aria-label="Messaging workspace">
-        <button type="button" className={workspace === 'events' ? 'is-active' : ''} aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button>
-        <button type="button" className={workspace === 'players' ? 'is-active' : ''} aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button>
+        <button data-tour-tab="Event messages" type="button" className={workspace === 'events' ? 'is-active' : ''} aria-pressed={workspace === 'events'} onClick={() => setWorkspace('events')}>Event messages</button>
+        <button data-tour-tab="Player messages" type="button" className={workspace === 'players' ? 'is-active' : ''} aria-pressed={workspace === 'players'} onClick={() => setWorkspace('players')}>Player messages</button>
       </nav>}
       {workspace === 'players' && (status.needsBirthDate
         ? <div className="ap-section ap-comms-panel"><h2>Complete your private profile</h2><p>Add your date of birth to use private player messages.</p><div className="ap-comms-actions"><a className="ap-primary" href={`${FOURM_PUBLIC_ORIGIN}/profile`}>Update my profile</a></div></div>

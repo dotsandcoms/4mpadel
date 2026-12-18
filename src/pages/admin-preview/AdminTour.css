@@ -141,3 +141,67 @@ html:has(.ap-tour[open]) { overflow: hidden; scrollbar-gutter: stable; }
   .ap-tour-ring { outline: 3px solid Highlight; }
   .ap-tour-card { border-color: CanvasText; }
 }
+
+.ap-tour-page {
+  margin-top: 16px;
+  border: 1px solid var(--ap-line);
+  border-radius: var(--ap-radius);
+  background: var(--ap-surface-2);
+}
+.ap-tour-page-title, .ap-tour-sections button, .ap-tour-explore {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+}
+.ap-tour-page-title { padding: 12px; color: var(--ap-ink); }
+.ap-tour-sections {
+  max-height: min(25dvh, 172px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ap-tour-sections button, .ap-tour-explore {
+  min-height: 44px;
+  padding: 8px 12px;
+  justify-content: space-between;
+  width: 100%;
+  background: transparent;
+  color: var(--ap-accent);
+  border: none;
+  border-top: 1px solid var(--ap-line);
+}
+.ap-tour-explore {
+  margin-top: 14px;
+  border: 1px solid var(--ap-line-strong);
+  border-radius: var(--ap-radius);
+}
+.ap-tour-record { display: none; }
+.ap-root:has(.ap-tour-launch) .ap-tour-record {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  margin-left: auto;
+  margin-right: 6px;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--ap-line);
+  border-radius: var(--ap-radius);
+  background: var(--ap-surface);
+  color: var(--ap-accent);
+}
+.ap-tour-sections button:hover, .ap-tour-explore:hover, .ap-root .ap-tour-record:hover {
+  color: var(--ap-on-accent);
+  background: var(--ap-accent);
+}
+.ap-tour-sections button:focus-visible { outline: 3px solid var(--ap-focus); outline-offset: -3px; }
+.ap-tour-caption { min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .ap-tour-card { padding: 16px; }
+  .ap-tour-description h2 { font-size: 21px; margin-top: 12px; }
+  .ap-tour-progress { margin-top: 12px; }
+  .ap-root .ap-tour .ap-tour-jump { margin-block: 12px; font-size: 16px; }
+  .ap-tour-caption { letter-spacing: .04em; }
+}

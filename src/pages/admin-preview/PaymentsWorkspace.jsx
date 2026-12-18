@@ -33,9 +33,9 @@ export default function PaymentsWorkspace(props) {
   if (!hasLedger && hasGateway) return <PaystackGateway {...props} client={props.client || supabase}/>;
   return <div className="fo-root">
     <nav className="fo-report-actions" aria-label="Payment views">
-      <button className="ap-secondary" aria-pressed={view==='recorded'} onClick={()=>setView('recorded')}>Recorded payments</button>
-      {hasGateway && <button className="ap-secondary" aria-pressed={view==='gateway'} onClick={()=>setView('gateway')}>Paystack gateway</button>}
-      {hasGateway && <button className="ap-secondary" aria-pressed={view==='settings'} onClick={()=>setView('settings')}>Gateway settings</button>}
+      <button data-tour-tab="Recorded payments" className="ap-secondary" aria-pressed={view==='recorded'} onClick={()=>setView('recorded')}>Recorded payments</button>
+      {hasGateway && <button data-tour-tab="Paystack gateway" className="ap-secondary" aria-pressed={view==='gateway'} onClick={()=>setView('gateway')}>Paystack gateway</button>}
+      {hasGateway && <button data-tour-tab="Gateway settings" className="ap-secondary" aria-pressed={view==='settings'} onClick={()=>setView('settings')}>Gateway settings</button>}
     </nav>
     {view==='recorded' ? <RecordedPayments {...props}/> : view==='settings' ? <section className="ap-section" style={{padding:18}}>
       <h1>Gateway settings</h1><label><input type="checkbox" checked={gatewayEnabled} onChange={event=>setGatewayEnabled(event.target.checked)}/> Load Paystack in this workspace</label>

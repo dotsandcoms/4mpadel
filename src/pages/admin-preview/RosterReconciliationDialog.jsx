@@ -106,7 +106,7 @@ export default function RosterReconciliationDialog({ client, event, session, sco
   }, []);
 
   return <Dialog title={guest ? 'Review RankedIn guest' : savedOpen ? 'Recorded guest links' : 'Compare RankedIn roster'} kicker={event.event_name}
-    className="rr-dialog" busy={guestBusy} onClose={guest ? closeGuest : savedOpen ? closeSavedLinks : onClose}>
+    className="rr-dialog" tour={!guest && !savedOpen && report && 'Roster review'} busy={guestBusy} onClose={guest ? closeGuest : savedOpen ? closeSavedLinks : onClose}>
     <div className="rr-body" hidden={Boolean(guest || savedOpen)}>
       {!current && <RecordLoading label="Comparing RankedIn and 4M entries…" detail="Checking division links and registered doubles partners." />}
       {error && <p role="alert">{error}</p>}
@@ -130,8 +130,8 @@ export default function RosterReconciliationDialog({ client, event, session, sco
           </div>)}
         </dl>
         <nav className="pp-tabs rr-filters" aria-label="Roster comparison filter">
-          <button type="button" aria-current={selected === 'review' ? 'page' : undefined} onClick={() => setFilter('review')}>Needs review <PendingTabCount count={report.summary.needsReview} description="" /></button>
-          <button type="button" aria-current={selected === 'all' ? 'page' : undefined} onClick={() => setFilter('all')}>All entries</button>
+          <button type="button" data-tour-tab="Needs review" aria-current={selected === 'review' ? 'page' : undefined} onClick={() => setFilter('review')}>Needs review <PendingTabCount count={report.summary.needsReview} description="" /></button>
+          <button type="button" data-tour-tab="All entries" aria-current={selected === 'all' ? 'page' : undefined} onClick={() => setFilter('all')}>All entries</button>
         </nav>
         {divisions.length ? divisions.map((division, index) => <DivisionComparison key={`${selected}:${division.classId}`}
           division={division} filter={selected} initiallyOpen={index === 0} guestLinks={guestLinks} openGuest={openGuest} />)

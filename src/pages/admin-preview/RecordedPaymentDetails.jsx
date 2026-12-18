@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import React,{useEffect,useId,useRef,useState} from 'react';
@@ -41,7 +42,7 @@ export default function RecordedPaymentDetails({payment,client,session,permissio
     if(e.shiftKey && (document.activeElement===first || document.activeElement===heading.current)){e.preventDefault();last?.focus();}
     else if(!e.shiftKey && document.activeElement===last){e.preventDefault();first?.focus();}
   }}>
-    <header className="fo-heading fo-drawer-header"><div><h2 id={titleId} ref={heading} tabIndex={-1}>Payment details</h2><p style={{overflowWrap:'anywhere'}}>{payment.reference || `Payment #${payment.id}`}</p></div><button className="ap-icon-button" aria-label="Close payment details" onClick={onClose}><X size={22}/></button></header>
+    <header className="fo-heading fo-drawer-header"><div><h2 id={titleId} ref={heading} tabIndex={-1}>Payment details</h2><p style={{overflowWrap:'anywhere'}}>{payment.reference || `Payment #${payment.id}`}</p></div><RecordTour name="Recorded payment" /><button className="ap-icon-button" aria-label="Close payment details" onClick={onClose}><X size={22}/></button></header>
     <div className="fo-drawer-body" style={{gridAutoRows:'max-content'}}>
       <p className="fo-note">Read-only 4M record · No gateway verification, sync or refund action is performed.</p>
       <dl style={{display:'grid',gridTemplateColumns:'minmax(110px, 1fr) minmax(0, 3fr)',gap:'12px 24px',margin:0,overflowWrap:'anywhere'}}>{[

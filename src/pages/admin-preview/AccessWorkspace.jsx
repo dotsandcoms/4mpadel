@@ -90,7 +90,7 @@ function AccessEditor({ record, operator, session, onClose, onSaved, client }) {
   const pickerPages = Math.max(1, Math.ceil(events.length / 4));
   const pickerPage = Math.min(eventPickerPage, pickerPages);
   const close = () => { if (!busy) { if (editorChanged) setConfirmClose(true); else onClose(); } };
-  return <Dialog title="Access & permissions" onClose={close} busy={busy} drawer>
+  return <Dialog tour="Access and permissions" title="Access & permissions" onClose={close} busy={busy} drawer>
     <div className="ax-editor">
       <div className="ax-person"><Avatar profile={record.profile} /><div><h2>{record.profile?.name || record.email}</h2><p>{record.email}</p></div><span className="ap-status ap-status--info">Local draft</span></div>
       <p className="ax-note">Review direct permissions before applying a change.</p>

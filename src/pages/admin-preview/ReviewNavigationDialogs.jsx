@@ -1,10 +1,11 @@
+import { RecordTour } from './AdminTour.jsx';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarDays, X, Zap, Banknote, Users, CheckCheck, ClipboardCheck, ChevronRight, MessageSquare } from 'lucide-react';
 import './ReviewNavigationDialogs.css';
 import { calendarApprovalPath } from './calendarApprovalNavigation.js';
 
-export function ReviewDialog({ title, onClose, children }) {
+export function ReviewDialog({ title, onClose, children, tour }) {
   const dialog = useRef(null);
   useEffect(() => {
     const element = dialog.current;
@@ -17,6 +18,7 @@ export function ReviewDialog({ title, onClose, children }) {
   }}>
     <header>
       <h2>{title}</h2>
+      {tour && <RecordTour name={tour} />}
       <button type="button" className="ap-icon-button" onClick={onClose} aria-label={`Close ${title.toLowerCase()}`}><X size={19} /></button>
     </header>
     {children}
@@ -24,7 +26,7 @@ export function ReviewDialog({ title, onClose, children }) {
 }
 
 export function CreateEventMenu({ onClose, onSelect }) {
-  return <ReviewDialog title="Create an event" onClose={onClose}>
+  return <ReviewDialog tour="Create an event" title="Create an event" onClose={onClose}>
     <div className="ap-export-options ap-create-choices">
       <button type="button" onClick={() => onSelect('full')}>
         <CalendarDays size={21} /><span><b>Full event</b><small>Set up divisions, registration and payments</small></span>
@@ -71,7 +73,7 @@ export function ReviewNotifications({ inbox, onClose, go }) {
     ['Needs attention', items.filter(item => item.read && item.pending)],
     ['Recent activity', items.filter(item => item.read && !item.pending)],
   ];
-  return <ReviewDialog title="Notifications" onClose={onClose}>
+  return <ReviewDialog tour="Notifications" title="Notifications" onClose={onClose}>
     <div className="ap-inbox">
       <div className="ap-inbox-tools">
         <strong role="status">{loading ? 'Loading notifications…' : unread.length + ' unread'}</strong>
