@@ -1,5 +1,6 @@
 import { courtNames, venueDays } from '../../../utils/timedRoundRobin.js';
 import { isTimedRoundRobin, TIMED_GAMES } from '../../../utils/matchFormat.js';
+import { useAdminMobile } from '../useAdminMobile';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -385,6 +386,29 @@ function DrawReleaseReview({ data, rows, client, act, busy, go }) {
     </details>;
 }
 
+function DayList({ fixtures, assignments, divisions, colours, selected, select, centreCourt }) {
+    const ordered = [...fixtures].sort((a, b) => {
+        const first = assignments[a.id];
+        const second = assignments[b.id];
+        return Date.parse(first.scheduled_start) - Date.parse(second.scheduled_start)
+            || String(first.court_name).localeCompare(String(second.court_name), 'en', { numeric: true });
+    });
+    if (!ordered.length) return <p className="tm-panel muted">No bookings for this day and division.</p>;
+    return ordered.map(match => {
+        const slot = assignments[match.id];
+        const division = divisions.find(d => d.id === match.division_id);
+        return <button type="button" key={match.id} aria-pressed={selected === match.id}
+            style={{ '--division-color': colours.get(match.division_id)?.color }} onClick={() => select(match.id)}>
+            <span className="tm-between">
+                <strong>{localTime(slot.scheduled_start)}–{localTime(slot.scheduled_end)}</strong>
+                <strong>{slot.court_name}{centreCourt === slot.court_name && ' · Centre'}</strong>
+            </span>
+            <span className="muted">{[division?.name, match.groupName, match.round_label, slot.pinned && 'Pinned'].filter(Boolean).join(' · ')}</span>
+            <span>{match.label === match.round_label ? 'Teams to be confirmed' : match.label}</span>
+        </button>;
+    });
+}
+
 export default function Schedule({ data: source, client, act, busy, error, go, href, selectedDivision, hostResults, onOpenEventMessages }) {
     const data = useMemo(() => ({ ...source, playDays: venueDays(source.playDays, source.draws) }), [source]);
     const finished = isFinished(data);
@@ -437,6 +461,10 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
     const day = days.find(d => d.play_date === date) || days[0];
     const { expanded, inlineHeight, frame, calendar, toggleButton, toggle } =
         useScheduleScreen(hasBoard && Boolean(day));
+    const mobile = useAdminMobile();
+    const [showGrid, setShowGrid] = useState(false);
+    const bookingPanel = useRef(null);
+    const mobileSchedule = mobile && !expanded && Boolean(data.schedule);
     const shiftDay = !finished && workflow.canPlanSchedule && days.find(d => d.play_date === shiftScope?.playDate);
     if (shiftScope && !shiftDay) setShiftScope(null);
     const selectedMatch = fixtures.find(f => f.id === selected);
@@ -668,6 +696,8 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
     const slots = Array.from({ length: Math.ceil((lastMinute - firstMinute) / 30) }, (_, i) => {
         const m = firstMinute + i * 30; return String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
     });
+    const dayFixtures = fixtures.filter(f => inSelectedDivision(f) && assignments[f.id]
+        && localDay(assignments[f.id].scheduled_start) === day.play_date);
     const Frame = expanded ? 'dialog' : 'div';
     return <div style={expanded ? { height: inlineHeight } : undefined}>
         <Frame ref={frame} className={expanded ? 'tm-schedule-screen' : 'tm-stack'}
@@ -750,7 +780,7 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
                 : <div className="tm-actions">{days.map(d => <button key={d.play_date} aria-pressed={d.play_date === day.play_date} className={'tm-button ' + (d.play_date === day.play_date ? 'primary' : 'quiet')} onClick={() => setDate(d.play_date)}><CalendarDays size={13} />{dateLabel(d.play_date)}</button>)}</div>}
             <label className="tm-field"><span className={expanded ? 'tm-sr-only' : undefined}>Show division</span><SearchableDropdown className="tm-input" value={selectedDivision == null ? 'all' : String(selectedDivision)} onChange={e => go('schedule', e.target.value === 'all' ? null : e.target.value)}><option value="all">All divisions</option>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>
         </div>
-        {data.schedule && <section className="tm-panel tm-stack tm-schedule-booking" aria-label="Court booking">
+        {data.schedule && <section className="tm-panel tm-stack tm-schedule-booking" aria-label="Court booking" ref={bookingPanel} tabIndex={-1}>
             <label className="tm-field"><span className={expanded ? 'tm-sr-only' : undefined}>{canChangePublishedBooking ? 'Find a match' : 'Find a scheduled match'}</span><SearchableDropdown className="tm-input" value={selectedMatch && inSelectedDivision(selectedMatch) ? selected : ''}
                 onChange={e => selectBooking(e.target.value)}>
                 <option value="">{expanded ? 'Find a match' : canChangePublishedBooking ? 'Choose a match' : 'Choose a booking'}</option>
@@ -794,7 +824,20 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
             </>}
         </section>}
         </div>
-        <div ref={calendar} className="tm-calendar-scroll" role="region" aria-label="Court timetable" tabIndex={0}><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(var(--tm-court-width, 190px), 1fr))', minWidth: 70 + day.courts_count * 190 }}>
+        {mobileSchedule && <div className="tm-schedule-view" role="group" aria-label="Schedule view">
+            <button type="button" className={'tm-button' + (!showGrid ? ' primary' : '')} aria-pressed={!showGrid}
+                onClick={() => setShowGrid(false)}>Day list</button>
+            <button type="button" className={'tm-button' + (showGrid ? ' primary' : '')} aria-pressed={showGrid}
+                onClick={() => setShowGrid(true)}>Court grid</button>
+        </div>}
+        {mobileSchedule && !showGrid ? <section ref={calendar} className="tm-day-list" aria-label="Bookings in time order">
+            <DayList fixtures={dayFixtures} assignments={assignments} divisions={data.divisions} colours={colours}
+                selected={selected} centreCourt={settings.centreCourt} select={id => {
+                    selectBooking(id);
+                    bookingPanel.current?.focus({ preventScroll: true });
+                    bookingPanel.current?.scrollIntoView({ block: 'start' });
+                }} />
+        </section> : <div ref={calendar} className="tm-calendar-scroll" role="region" aria-label="Court timetable" tabIndex={0}><div style={{ display: 'grid', gridTemplateColumns: '70px repeat(' + day.courts_count + ', minmax(var(--tm-court-width, 190px), 1fr))', minWidth: 70 + day.courts_count * 190 }}>
             <div className="tm-court-head">SAST</div>{courtNames(day).map(court => <div className="tm-court-head" key={court}>{court}{settings.centreCourt === court && <small> · Centre</small>}</div>)}
             <div className="tm-schedule-hours" style={{ height }}>{slots.map(time => <div key={time} style={{ height: 30 * scale, fontSize: 11, color: 'var(--tm-muted)', padding: '5px 10px', borderBottom: '1px solid var(--tm-border)' }}>{time}</div>)}</div>
             {courtNames(day).map(court => <div key={court} style={{ position: 'relative', height }}>
@@ -803,7 +846,7 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
                     tabIndex={canMoveSelection ? undefined : -1} aria-disabled={!canMoveSelection}
                     onClick={() => move(selected, day.play_date, court, time)} onDragOver={e => e.preventDefault()}
                     onDrop={e => { e.preventDefault(); move(e.dataTransfer.getData('text/plain'), day.play_date, court, time); }} />)}
-                {fixtures.filter(f => assignments[f.id]?.court_name === court && localDay(assignments[f.id].scheduled_start) === day.play_date && inSelectedDivision(f)).map(f => {
+                {dayFixtures.filter(f => assignments[f.id].court_name === court).map(f => {
                     const booking = assignments[f.id]; const top = (Date.parse(booking.scheduled_start) - localStamp(day.play_date, day.start_time)) / 60000 * scale;
                     const duration = (Date.parse(booking.scheduled_end) - Date.parse(booking.scheduled_start)) / 60000 * scale;
                     const cardHeight = Math.max(24, duration - 4);
@@ -822,7 +865,7 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
                     </button>;
                 })}
             </div>)}
-        </div></div>
+        </div></div>}
         {!finished && !expanded && <details className="tm-panel" open={advanced} onToggle={e => setAdvanced(e.currentTarget.open)}><summary>Advanced settings</summary><div className="tm-stack"><p className="muted">Defaults work for most tournaments. Changes here affect the complete tournament schedule.</p>{data.schedule && stageEstimates}<div className="tm-field-row">
             <label className="tm-field">Finals start · last day<input className="tm-input" type="time" value={settings.finalsTime} onChange={e => setSettings(s => ({ ...s, finalsTime: e.target.value }))} /><small>Leave blank to schedule finals automatically after earlier rounds.</small></label>
             <label className="tm-field">Centre court<SearchableDropdown className="tm-input" value={settings.centreCourt} onChange={e => setSettings(s => ({ ...s, centreCourt: e.target.value }))}>{Array.from({ length: Math.max(...days.map(d => d.courts_count)) }, (_, i) => <option key={i}>Court {i + 1}</option>)}</SearchableDropdown></label>

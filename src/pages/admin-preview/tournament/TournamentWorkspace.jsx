@@ -259,7 +259,22 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
         </> : <>
             <header className="tm-header">
                 <div className="tm-header-top"><Link className="tm-back" to={hostEvent ? returnHref : href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{hostEvent ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.canPlanSchedule ? 'done' : '')}>{tournamentPhase}</span></div>
-                <div className="tm-between tm-event-heading"><div className="tm-event-identity"><span className="tm-event-art">{data.event.custom_image_url ? <img src={data.event.custom_image_url} alt="" /> : <Trophy size={24} />}</span><div><h1>{data.event.event_name}</h1><div className="tm-meta"><span><CalendarDays size={13} style={{ display: 'inline' }} /> {data.event.start_date} — {data.event.end_date}</span><span><MapPin size={13} style={{ display: 'inline' }} /> {data.event.venue || 'Venue to be confirmed'}</span></div></div></div><button className="tm-button quiet" disabled={busy} onClick={refresh}><RefreshCw size={14} />Refresh</button></div>
+                <div className="tm-between tm-event-heading">
+                    <div className="tm-event-identity">
+                        <span className="tm-event-art">{data.event.custom_image_url ? <img src={data.event.custom_image_url} alt="" /> : <Trophy size={24} />}</span>
+                        <div>
+                            <h1>{data.event.event_name}</h1>
+                            <div className="tm-meta">
+                                <span><CalendarDays size={13} style={{ display: 'inline' }} /> {data.event.start_date}
+                                    {data.event.end_date && data.event.end_date !== data.event.start_date && ' — ' + data.event.end_date}</span>
+                                <span><MapPin size={13} style={{ display: 'inline' }} /> {data.event.venue || 'Venue to be confirmed'}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <button className="tm-button quiet" aria-label="Refresh" disabled={busy} onClick={refresh}>
+                        <RefreshCw size={16} /><span>Refresh</span>
+                    </button>
+                </div>
                 <ol className="tm-phases" role="list" aria-label="Tournament phase">{PHASES.map((phase, i) => <li key={phase}
                     className={'tm-phase ' + (phaseStep === phase ? 'current' : '')}
                     aria-current={phaseStep === phase ? 'step' : undefined}><span aria-hidden="true">{i + 1}</span>{phase}</li>)}</ol>

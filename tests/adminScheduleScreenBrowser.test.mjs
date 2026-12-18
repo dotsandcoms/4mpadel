@@ -8,6 +8,9 @@ import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './src/pages/admin-preview/tournament/TournamentWorkspace.css';
 import Schedule from './src/pages/admin-preview/tournament/Schedule.jsx';
+import HostRotationSchedule from './src/pages/admin-preview/tournament/HostRotationSchedule.jsx';
+import HostRotationResults from './src/pages/admin-preview/tournament/HostRotationResults.jsx';
+import { generateAmericano } from './src/pages/admin-preview/tournament/utils/americano.js';
 
 const data = {
     event: { id: 77, event_name: 'Fixture', is_visible: true },
@@ -78,6 +81,20 @@ window.startPrivatePlan = (dedicated = false) => {
         data={snapshot} client={client} act={async save => { await save(); render(); }} />);
     render();
 };
+window.showRotation = () => {
+    const players = Array.from({ length: 4 }, (_, id) => ({ id, name: 'Fictional Long Player Name ' + id }));
+    const americano = generateAmericano(players);
+    const draw = { ...data.draws[0], format: 'americano', scoring_rules: { americano } };
+    const matches = americano.fixtures.map(({ id }) => ({ id, draw_id: draw.id, americano_fixture_key: id, status: 'pending' }));
+    const client = { previewRotationSchedule: async () => ({
+        bookings: [{ matchId: matches[0].id, round: 1, wave: 1, court: 'Centre court',
+            starts: '2034-10-03T08:00:00Z', finishes: '2034-10-03T08:15:00Z' }],
+    }) };
+    root.render(<div className="ap-root">
+        <HostRotationSchedule data={{ ...data, matches }} draw={draw} client={client} />
+        <HostRotationResults data={{ ...data, matches }} draw={draw} client={client} />
+    </div>);
+};
 window.leave = () => root.unmount();
 `;
 
@@ -89,6 +106,7 @@ async function openSchedule(t) {
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
     t.after(() => browser.close());
     const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 800 });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -167,6 +185,15 @@ test('schedule fills the viewport without losing draft moves, scroll or nested d
     const offset = () => page.$eval(board, node => [node.scrollLeft, node.scrollTop]);
     for (const [width, height] of [[1280, 800], [768, 1024], [844, 390], [360, 700]]) {
         await page.setViewport({ width, height });
+        if (width <= 820) await page.locator('.tm-schedule-view button:last-child').click();
+        await page.waitForSelector(board);
+        const aligned = await page.$eval(board, node => {
+            const times = node.querySelector('.tm-schedule-hours');
+            const slots = times.nextElementSibling.querySelectorAll('.tm-slot');
+            return [...times.children].every((label, i) =>
+                Math.abs(label.getBoundingClientRect().top - slots[i].getBoundingClientRect().top) < 1);
+        });
+        assert.ok(aligned, width + 'px court slots must line up with every time label');
         await page.$eval(board, node => node.scrollTo(95, 112));
         await page.click(toggle);
         await page.waitForSelector(modal);
@@ -212,6 +239,31 @@ test('schedule fills the viewport without losing draft moves, scroll or nested d
     await page.click(toggle);
     await page.evaluate(() => window.leave());
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).overflow), 'visible');
+});
+
+test('phone day list opens the right booking, filters days and keeps selection across grid and full screen', async t => {
+    const page = await openSchedule(t);
+    await page.setViewport({ width: 320, height: 680 });
+    await page.evaluate(() => window.showLongNames());
+    const first = '.tm-day-list button';
+    await page.waitForFunction(() => document.querySelector('.tm-day-list button')?.innerText.includes('Player 3'));
+    assert.match(await page.$eval(first, item => item.innerText), /10:00–11:00[\s\S]*Court 1[\s\S]*Player 0 .* vs .*Player 3/);
+    assert.ok(await page.$eval(first, item => item.scrollWidth <= item.clientWidth && item.scrollHeight <= item.clientHeight));
+    await page.click('.tm-schedule-filters button:nth-child(2)');
+    await page.waitForSelector('.tm-day-list p');
+    assert.equal(await page.$(first), null);
+    await page.click('.tm-schedule-filters button:first-child');
+    await page.click(first);
+    await page.waitForSelector('.tm-schedule-booking h3');
+    assert.ok(await page.$eval('.tm-schedule-booking', el => el === document.activeElement && el.scrollWidth <= el.clientWidth));
+    await page.click('.tm-screen-toggle');
+    await page.waitForSelector('dialog[open] .tm-match-card.selected');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.tm-day-list button[aria-pressed=true]');
+    await page.click('.tm-schedule-view button:last-child');
+    await page.waitForSelector('.tm-match-card.selected');
+    await page.click('.tm-schedule-view button:first-child');
+    await page.waitForSelector('.tm-day-list button[aria-pressed=true]');
 });
 
 test('phone timetables keep results, exit and match times visible with long names', async t => {
@@ -262,7 +314,11 @@ test('only a verified tournament finish locks the timetable and removes draft in
     await page.evaluate(() => window.showHistory('draft', null, false));
     await waitForText('Shift bookings');
     for (const status of ['published', 'draft']) {
+        // Both snapshots say "Tournament finished". Wait for the previous
+        // timetable to unmount before interacting with the replacement.
+        const previous = await page.$('.tm-screen-toggle');
         await page.evaluate((state, time) => window.showHistory(state, time), status, finished);
+        await page.waitForFunction(button => !button.isConnected, {}, previous);
         await waitForText('Tournament finished');
         await assertReadOnly();
         await page.click('.tm-screen-toggle');
@@ -288,4 +344,29 @@ test('only a verified tournament finish locks the timetable and removes draft in
     await waitForText('No court timetable is available');
     await assertReadOnly();
     await waitForText('Open results');
+});
+
+test('mobile Americano court times, score entry and standings share labelled, sortable rows', async t => {
+    const page = await openSchedule(t);
+    await page.setViewport({ width: 320, height: 680 });
+    await page.evaluate(() => window.showRotation());
+    await page.locator('button::-p-text(Automatically assign courts)').click();
+    await page.waitForSelector('table[aria-label="Reviewed rotation court times"]');
+    const layout = await page.$$eval('.tm-table-wrap', wrappers => wrappers.map(wrapper => ({
+        fits: wrapper.scrollWidth <= wrapper.clientWidth,
+        sort: Boolean(wrapper.querySelector('select[aria-label="Sort records"]')),
+        labels: [...wrapper.querySelectorAll('tbody tr:first-child td')].map(cell => cell.dataset.columnLabel),
+    })));
+    assert.deepEqual(layout, [
+        { fits: true, sort: true, labels: ['Round', 'Wave', 'Court', 'Starts (SAST)', 'Finishes (SAST)'] },
+        { fits: true, sort: true, labels: ['Round', 'Pair 1', 'Pair 2', 'Score', 'Actions'] },
+        { fits: true, sort: true, labels: ['Position', 'Player', 'Played', 'Won', 'Points'] },
+    ]);
+    await page.click('table[aria-label="Rotation match scores"] tbody button');
+    await page.waitForSelector('dialog[open] .tm-score-fields');
+    assert.ok(await page.$eval('dialog[open]', dialog => dialog.scrollWidth <= dialog.clientWidth));
+    await page.keyboard.press('Escape');
+    await page.setViewport({ width: 1280, height: 800 });
+    await page.waitForSelector('.tm-table-wrap .ap-mobile-sort', { hidden: true });
+    assert.equal(await page.$$eval('table th', cells => cells.length), 15);
 });

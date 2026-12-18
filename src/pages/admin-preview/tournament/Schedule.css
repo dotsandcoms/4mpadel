@@ -66,21 +66,20 @@ body:has(dialog.tm-schedule-screen[open]) {
     background: var(--tm-panel);
     scroll-padding: 48px 8px 8px 74px;
 }
-.ap-tournament .tm-schedule-screen .tm-court-head:first-child,
-.ap-tournament .tm-schedule-screen .tm-schedule-hours {
+.ap-tournament .tm-calendar-scroll .tm-court-head:first-child,
+.ap-tournament .tm-calendar-scroll .tm-schedule-hours {
     position: sticky;
     left: 0;
     z-index: 1;
     background: var(--tm-bg);
     border-right: 1px solid var(--tm-border);
 }
-.ap-tournament .tm-schedule-screen .tm-court-head:first-child { z-index: 3; }
+.ap-tournament .tm-calendar-scroll .tm-court-head:first-child { z-index: 3; }
 @media (max-width: 600px) {
     .ap-tournament .tm-schedule-screen .tm-schedule-controls { grid-template-columns: minmax(0, 1fr); }
     .ap-tournament .tm-schedule-screen .tm-button { white-space: normal; }
     .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-button { padding-inline: 8px; }
     .ap-tournament .tm-schedule-screen .tm-schedule-heading .tm-actions .tm-button { flex: 1 0 auto; }
-    .ap-tournament .tm-calendar-scroll { --tm-court-width: 230px; }
 }
 .ap-tournament .tm-calendar-scroll div.tm-slot,
 .ap-tournament .tm-calendar-scroll div.tm-slot:hover { cursor: default; background: transparent; }
@@ -111,3 +110,38 @@ body:has(dialog.tm-schedule-screen[open]) {
     font-weight: 600;
 }
 .ap-tournament .tm-calendar-scroll .tm-match-card[draggable="false"] { cursor: pointer; }
+
+.ap-tournament .tm-schedule-view { display: flex; gap: 6px; }
+.ap-tournament .tm-schedule-view button { flex: 1; }
+.ap-tournament .tm-day-list {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: minmax(0, 1fr);
+}
+.ap-tournament .tm-day-list button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 12px;
+    color: var(--tm-ink);
+    background: var(--tm-panel);
+    border: 1px solid var(--tm-border);
+    border-left: 4px solid var(--division-color, var(--tm-field-border));
+    border-radius: 8px;
+    text-align: left;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+.ap-tournament .tm-day-list button[aria-pressed=true] {
+    background: var(--tm-ice);
+    outline: 2px solid var(--tm-accent);
+}
+.ap-tournament .tm-day-list .tm-between { gap: 4px 8px; color: var(--tm-accent); }
+.ap-tournament .tm-day-list .muted { font-size: 13px; font-weight: 500; }
+@media screen and (max-width: 820px) {
+    .ap-tournament .tm-schedule-booking { scroll-margin-top: 120px; }
+    .ap-tournament .tm-schedule-heading { gap: 10px; }
+    .ap-tournament .tm-schedule-heading .tm-actions { gap: 6px; }
+    .ap-tournament .tm-schedule-filters { gap: 10px; }
+    .ap-tournament .tm-calendar-scroll { --tm-court-width: clamp(166px, calc(100vw - 120px), 240px); }
+}

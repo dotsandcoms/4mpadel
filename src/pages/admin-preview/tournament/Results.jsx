@@ -73,7 +73,7 @@ function MatchOutcome({ match, teams, sets, division, draw }) {
                     {rows.map(set => {
                         const tie = set['entry_' + side + '_tiebreak'];
                         return <span key={set.set_number} className="tm-set-score">
-                            <span className="tm-sr-only">{timed ? 'Games' : 'Set ' + set.set_number}, </span>
+                            <span className="tm-sr-only">{timed ? 'Games' : 'Set ' + set.set_number}</span>{' '}
                             {set['entry_' + side + '_games']}{tie != null && <sup>{tie}</sup>}
                         </span>;
                     })}
