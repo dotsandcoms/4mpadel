@@ -11,3 +11,65 @@ test('group tables and Results do not offer a misleading knockout bracket',async
 test('Results opens with the championship final and works backwards without changing the bracket',async()=>{let r;const before=JSON.stringify(sections);const completed=sections.map(section=>({...section,rounds:section.rounds.map(round=>({...round,matches:round.matches.map(match=>({...match,completed:true}))}))}));try{await act(async()=>{r=create(React.createElement(board.TournamentDrawBoard,{sections:completed,results:true}));});const cards=r.root.findAllByType(board.TournamentDrawMatch);assert.equal(cards[0].props.roundLabel,'Final');const chips=r.root.findAllByType('Pressable').map(text);assert(chips.indexOf('Final')<chips.indexOf('Semifinals'));assert(chips.indexOf('Semifinals')<chips.indexOf('Quarterfinals'));assert.equal(JSON.stringify(sections),before);const current=data.orderedResultRounds([{id:'third',name:'3rd place playoff',matches:[{round:3}]},{id:'final',name:'Final',matches:[{round:3}]},{id:'semi',name:'Semifinals',matches:[{round:2}]}]);assert.deepEqual(Array.from(current,r=>r.name),['Final','3rd place playoff','Semifinals']);}finally{if(r)await act(async()=>r.unmount());}});
 
 test('bracket team labels stay one line and profile photos have an initials fallback',async()=>{let r;const match={...sections[0].rounds[0].matches[0],one:{players:[{id:'1',name:'A very long player name',photo:'https://example.test/photo.jpg'},{id:'2',name:'Another long player name',photo:null}],seed:null,placeholder:null}};try{await act(async()=>{r=create(React.createElement(bracket.TournamentBracket,{section:{...sections[0],rounds:[{...sections[0].rounds[0],matches:[match]}]},onMatch(){}}));});assert(r.root.findAllByType('Image').length);const labels=r.root.findAllByType('Text').filter(n=>n.props.ellipsizeMode==='tail');assert.equal(labels.length,2);assert(labels.every(n=>n.props.numberOfLines===1));assert(r.root.findAllByType('Text').some(n=>text(n)==='AL'));const label=r.root.findByType('Pressable').props.accessibilityLabel;assert(label.includes('A very long player name'));assert(label.includes('Another long player name'));}finally{if(r)await act(async()=>r.unmount());}});
+
+test('Standings follows the selected group, refreshes with published results and stays off knockout draws', async () => {
+  const groups = [{ id: 'a', name: 'Group A' }, { id: 'b', name: 'Group B' }];
+  const entries = groups.flatMap(group => [2, 1].map(seed => ({
+    id: group.id + seed, group_id: group.id, seed_number: seed, player_one_name: group.name + seed, player_two_name: 'Partner ' + seed,
+  })));
+  const matches = groups.map(({ id }) => ({
+    id, group_id: id, entry_one_id: id + 1, entry_two_id: id + 2, status: 'scheduled',
+  }));
+  const opening = data.nativeDrawSections(matches, entries, [], groups, []);
+  const scored = data.nativeDrawSections([matches[0], { ...matches[1], status: 'completed', winner_entry_id: 'b2' }], entries, [], groups, [
+    { group_id: 'b', entry_id: 'b1', position: 2, played: 1, won: 0, lost: 1, standings_points: 0 },
+    { group_id: 'b', entry_id: 'b2', position: 1, played: 1, won: 1, lost: 0, standings_points: 2 },
+  ]);
+  let renderer;
+  const render = (draw, props) => React.createElement(board.TournamentDrawBoard, { sections: draw, ...props });
+  const button = label => renderer.root.findAllByType('Pressable').find(node => text(node) === label);
+  const press = label => act(async () => button(label).props.onPress());
+  const cards = () => renderer.root.findAllByType(board.TournamentDrawMatch);
+  const rows = () => renderer.root.findAllByType('View').filter(n => n.props.accessible).map(n => n.props.accessibilityLabel);
+  try {
+    await act(async () => { renderer = create(render(opening)); });
+    assert.equal(cards().length, 1);
+    assert.equal(button('Standings').props.accessibilityRole, 'tab');
+    await press('Standings');
+    assert.equal(cards().length, 0);
+    assert.equal(rows().length, 2);
+    assert.match(rows()[0], /Unranked, Group A1 and Partner 1, played 0, won 0, lost 0, 0 points/);
+    await press('Group B');
+    assert.equal(button('Standings').props.accessibilityState.selected, true);
+    assert.ok(rows().every(label => label.includes('Group B')));
+    await act(async () => renderer.update(render(scored)));
+    assert.match(rows()[0], /Position 1, Group B2 and Partner 2, played 1, won 1, lost 0, 2 points/);
+    assert.match(rows()[1], /Position 2, Group B1 and Partner 1, played 1, won 0, lost 1, 0 points/);
+    await press('Group matches');
+    assert.equal(cards()[0].props.match.id, 'b');
+    await press('Standings');
+    await act(async () => renderer.update(render(scored, { matchId: 'a' })));
+    assert.equal(cards()[0].props.match.id, 'a');
+    await act(async () => renderer.update(render(opening, { results: true })));
+    assert.match(text(renderer.root), /No results yet/);
+    await act(async () => renderer.update(render(sections)));
+    assert.equal(button('Standings'), undefined);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
+test('missing standings never turn completed group matches into zero scores', () => {
+  const entries = [{ id: 'a', group_id: 'g', team_name: 'Team A' }];
+  for (const status of ['completed', 'retired', 'walkover']) {
+    const [group] = data.nativeDrawSections([{ id: 'm', group_id: 'g', status }], entries, [], [{ id: 'g' }], []);
+    assert.equal(group.standings.length, 0);
+  }
+  const pool = fixture.roundRobin.RoundRobin;
+  const [played] = data.rankedinDrawSections([{ BaseType: 'RoundRobin', RoundRobin: { ...pool, Standings: [] } }]);
+  assert.equal(played.standings.length, 0);
+  const Pool = pool.Pool.map(row => [row[0]]);
+  const [upcoming] = data.rankedinDrawSections([{ BaseType: 'RoundRobin', RoundRobin: { Pool } }]);
+  assert.equal(upcoming.standings.length, 6);
+  assert.equal(upcoming.standings[0].position, null);
+  const [ranked] = data.rankedinDrawSections([fixture.roundRobin]);
+  assert.equal(ranked.standings[0].points, pool.Standings[0].MatchPoints);
+});
