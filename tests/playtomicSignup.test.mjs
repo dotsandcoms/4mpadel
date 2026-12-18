@@ -158,3 +158,25 @@ test('signing into an unfinished account resumes profile completion', async () =
     assert.equal(await page.evaluate(() => window.__signups), 0);
   } finally { await page.close(); }
 });
+
+test('web signup suggests a date from an SA ID and preserves the player’s own correction', async () => {
+  const page = await open();
+  try {
+    const identity = '[placeholder="ID / Passport Number"]', birth = '[name="date_of_birth"]';
+    const change = (selector, value) => page.$eval(selector, (input, next) => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }, value);
+    const read = () => page.$eval(birth, input => input.value);
+    await change(identity, '0002290000088');
+    assert.equal(await read(), '2000-02-29');
+    await change(identity, 'P123456');
+    assert.equal(await read(), '');
+    await change(identity, '9912310000085');
+    assert.equal(await read(), '1999-12-31');
+    await change(birth, '1987-04-05');
+    await change(identity, '0002290000088');
+    assert.equal(await read(), '1987-04-05');
+    assert.equal(await page.evaluate(() => window.__signups), 0);
+  } finally { await page.close(); }
+});

@@ -13,7 +13,7 @@ function load(file, modules = {}) {
 }
 
 const registration = load('src/lib/registration.ts');
-const profileCompletion = load('src/lib/profile-completion.ts');
+const profileCompletion = load('src/lib/profile-completion.ts', { './registration': registration });
 const preferences = load('src/lib/player-preferences.ts');
 const sponsors = load('src/lib/sponsors.ts');
 const saId = load('src/lib/south-african-id.ts');
@@ -21,7 +21,7 @@ const idLabel = 'ID or passport number';
 const leapDayId = '0002290000088';
 const previousCenturyId = '9912310000085';
 // Exercise the screen's actual controls and profile payload without creating live accounts.
-async function screen({ os = 'ios', saved = null, edit = false, playerOverrides = {}, birthDate = '2000-02-29', email = 'player@example.com', profileSaveError = null, params = {}, metadata = {} } = {}) {
+async function screen({ os = 'ios', saved = null, edit = false, playerOverrides = {}, identity = '', birthDate = '2000-02-29', email = 'player@example.com', profileSaveError = null, params = {}, metadata = {} } = {}) {
   const hooks = [], effects = [], paths = [], requests = [], updates = [], drafts = [], authActions = [], cleared = [];
   let cursor = 0;
   const react = {
@@ -44,6 +44,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
     auth: { getUser: async () => ({ data: { user: { id: 'onboarding-account', email, user_metadata: metadata } } }) },
     rpc: async (name, payload) => {
       requests.push([name, payload]);
+      if (name === 'own_player_identity') return { data: { idNumber: identity }, error: null };
       if (name === 'create_player_profile_with_details' && profileSaveError) return { error: profileSaveError };
       return { error: null, data: name === 'get_player_profile_details' ? (birthDate ? { date_of_birth: birthDate, playtomic_level: 3.25,playtomic_proof_path:'1/a.jpg' } : null) : ['save_player_profile_details_v3', 'save_player_profile_details_v4'].includes(name) ? payload.p_details : 42 };
     },
@@ -400,4 +401,26 @@ test('removing required screenshot prevents saving until no-profile confirmation
  h.find(h.render(),p=>typeof p.onLevelDetected==='function').props.onChange('');
  await h.press('Save changes');assert.equal(h.updates.length,0);
  assert.match(h.field('Playtomic Level (required)').error,/Upload a screenshot/);
+});
+
+test('existing profile suggests a date from a saved or corrected ID until the player edits the date', async () => {
+  const date = 'Date of birth (YYYY-MM-DD)', id = 'ID / passport number';
+  const h = await screen({ edit: true, birthDate: '', identity: leapDayId });
+  assert.equal(h.field(date).value, '2000-02-29');
+  h.change(id, 'P1234567');
+  assert.equal(h.field(date).value, '');
+  h.change(id, previousCenturyId);
+  assert.equal(h.field(date).value, '1999-12-31');
+  h.change(date, '19870405');
+  h.change(id, leapDayId);
+  assert.equal(h.field(date).value, '1987-04-05');
+  assert.equal(h.requests.some(([name]) => name.startsWith('save_')), false);
+  await h.press('Save changes');
+  assert.equal(h.requests.find(([name]) => name === 'save_player_profile_details_v4')[1].p_details.date_of_birth, '1987-04-05');
+});
+
+test('existing profile keeps a saved birth date when the player changes their ID', async () => {
+  const h = await screen({ edit: true, identity: previousCenturyId, birthDate: '1989-10-25' });
+  h.change('ID / passport number', leapDayId);
+  assert.equal(h.field('Date of birth (YYYY-MM-DD)').value, '1989-10-25');
 });

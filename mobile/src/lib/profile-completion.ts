@@ -1,3 +1,5 @@
+import { playingLevel } from './registration';
+
 export type CompletionProfile = {
   name?: string | null; region?: string | null; contact_number?: string | null;
   gender?: string | null; nationality?: string | null; category?: string | null;
@@ -22,7 +24,7 @@ export function missingProfileFields(profile: CompletionProfile | null | undefin
     ['court_side', 'Court side'], ['playing_hand', 'Playing hand'],
     ['bio', 'About your game'], ['racket_brand', 'Racket brand'],
   ] as const) if (!profile[key]?.trim()) missing.push(label);
-  if (!profile.category?.trim() || profile.category.trim().toLowerCase() === 'unranked') missing.push('Category');
+  if (!playingLevel(profile.category ?? '')) missing.push('Playing level');
   if (details && !details.birthDate) missing.push('Date of birth');
   if (details?.identity === false) missing.push('ID or passport number');
   if (details && !details.playtomic) missing.push('Playtomic details');

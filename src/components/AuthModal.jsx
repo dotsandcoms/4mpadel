@@ -1,3 +1,4 @@
+import { birthDateFromSouthAfricanId } from '../../mobile/src/lib/south-african-id.ts';
 import { PLAYING_LEVELS } from '../utils/playingLevel.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -89,7 +90,8 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
     const [gender, setGender] = useState('');
     const [nationality, setNationality] = useState('');
     const [idNumber, setIdNumber] = useState('');
-    const [dateOfBirth, setDateOfBirth] = useState('');
+    const [enteredBirthDate, setDateOfBirth] = useState(null);
+    const dateOfBirth = enteredBirthDate ?? birthDateFromSouthAfricanId(idNumber) ?? '';
     const [bio, setBio] = useState('');
     const [clubId, setClubId] = useState('');
     const [customClub, setCustomClub] = useState('');
@@ -118,7 +120,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
         setStep(1);
         setSignupUserId('');
         setPlaytomic({ playtomic_level: '', playtomic_proof_path: '' });
-        setDateOfBirth('');
+        setDateOfBirth(null);
         setEmail('');
         setPassword('');
         setConfirmPassword('');
@@ -628,7 +630,6 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
                                                     required
                                                 />
                                             </div>
-                                            <BirthDateField value={dateOfBirth} onChange={setDateOfBirth} />
                                             <div className="grid grid-cols-2 gap-4">
                                                 <select
                                                     value={gender}
@@ -678,6 +679,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
                                                     <option value="Western Cape">Western Cape</option>
                                                 </select>
                                             </div>
+                                            <BirthDateField value={dateOfBirth} onChange={setDateOfBirth} />
                                             <button
                                                 type="submit"
                                                 disabled={loading}

@@ -1,5 +1,6 @@
 import { ProfileEmailChange } from '@/components/profile-email-change';
 import { homeFeedCache } from '@/lib/home-feed-cache';
+import { birthDateFromSouthAfricanId } from '@/lib/south-african-id';
 import { missingProfileFields, normalizeProfileSelection } from '@/lib/profile-completion';
 import { playerCountryFlag } from '@/lib/player-hub';
 import { isPlayerTeam, playerTeamNames } from '@/lib/players';
@@ -186,7 +187,12 @@ export default function EditProfileScreen() {
   const [proofSaving, setProofSaving] = useState(false);
   const [detailsReady, setDetailsReady] = useState(false);
   const photoBusy = useRef(false);
-  const [form, setForm] = useState<Form>(EMPTY_FORM);
+  const [draftForm, setForm] = useState<Form>(EMPTY_FORM);
+  const [birthDateEdited, setBirthDateEdited] = useState(false);
+  // Keep a suggestion separate so correcting an ID cannot leave a stale date behind.
+  const suggestedBirthDate = !birthDateEdited && !draftForm.dateOfBirth
+    ? birthDateFromSouthAfricanId(draftForm.idNumber) : null;
+  const form = suggestedBirthDate ? { ...draftForm, dateOfBirth: suggestedBirthDate } : draftForm;
   const [initialForm, setInitialForm] = useState<Form>(EMPTY_FORM);
   const [expanded, setExpanded] = useState<Section | null>('essentials');
   const [errors, setErrors] = useState<Errors>({});
@@ -223,6 +229,7 @@ export default function EditProfileScreen() {
         const loadedForm = { ...formFromPlayer(next.player, clubRows), idNumber: identity.data?.idNumber || '', dateOfBirth: details?.date_of_birth || '', playtomicLevel: details?.playtomic_level == null ? '' : String(details.playtomic_level), playtomicProofPath: details?.playtomic_proof_path || '', playtomicNoProfile: details?.playtomic_no_profile === true, playtomicExtraction: profileExtraction(details) };
         setDetailsReady(true);
         const restored = restoreDeferredDetails(loadedForm, deferred);
+        setBirthDateEdited(false);
         setForm(restored);
         setInitialForm(loadedForm);
         if (completing) {
@@ -265,6 +272,7 @@ export default function EditProfileScreen() {
     : clubs.find(club => club.id === form.clubId)?.name || player?.home_club || '';
 
   function patch<K extends keyof Form>(key: K, value: Form[K]) {
+    if (key === 'dateOfBirth') setBirthDateEdited(true);
     setForm((current) => ({ ...current, [key]: value }));
     setErrors((current) => {
       if (!current[key]) return current;
@@ -453,12 +461,12 @@ export default function EditProfileScreen() {
               <SelectField presentation="dialog" label="Gender" value={form.gender} placeholder="Select gender" options={GENDERS.map(value => ({ label: value, value, icon: value === 'Male' ? 'male' : 'female' }))} onChange={value => patch('gender', value)} />
               <SelectField presentation="dialog" label="Nationality" value={form.nationality} placeholder="Select nationality" options={NATIONALITIES.map(({ label, value, badge }) => ({ label, value, flag: playerCountryFlag(badge) }))} onChange={value => patch('nationality', value)} searchable />
               <LiquidField label="ID / passport number" error={errors.idNumber} invalid={!!errors.idNumber} value={form.idNumber} hint="Only you and authorised staff can access this private detail." onChangeText={value => patch('idNumber', value)} maxLength={50} autoCapitalize="characters" />
-              <LiquidField label="Date of birth (YYYY-MM-DD)" value={form.dateOfBirth} placeholder="YYYY-MM-DD" error={errors.dateOfBirth} invalid={!!errors.dateOfBirth} onChangeText={value => patch('dateOfBirth', formatBirthDateInput(value))} autoComplete="birthdate-full" keyboardType="number-pad" />
+              <LiquidField label="Date of birth (YYYY-MM-DD)" hint={suggestedBirthDate ? 'From your South African ID. Check the date before saving.' : undefined} value={form.dateOfBirth} placeholder="YYYY-MM-DD" error={errors.dateOfBirth} invalid={!!errors.dateOfBirth} onChangeText={value => patch('dateOfBirth', formatBirthDateInput(value))} autoComplete="birthdate-full" keyboardType="number-pad" />
               <LiquidField label="Age (calculated)" value={age == null ? '' : String(age)} editable={false} placeholder="Enter your date of birth" hint="Calculated from your date of birth." />
               <Text style={{ color: brand.muted, fontSize: 12 }}>Your date of birth stays private. Your profile shows your age.</Text>
               <LiquidField label="Mobile number" icon="phone.fill" value={form.contactNumber} error={errors.contactNumber} invalid={!!errors.contactNumber} valid={filled(form.contactNumber) && !errors.contactNumber} onChangeText={(value) => patch('contactNumber', value)} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
               <SelectField presentation="dialog" label="Region" value={form.region} placeholder="Select region" error={errors.region} valid={!!form.region && !errors.region} badge={regionBadge} options={SA_REGIONS.map((region) => ({ label: region, value: region }))} onChange={(value) => patch('region', value)} />
-              <SelectField presentation="dialog" label="Playing level" value={playingLevel(form.category)} error={errors.category} valid={!!form.category && !errors.category} options={categoryOptions} onChange={(value) => patch('category', value)} />
+              <SelectField presentation="dialog" label="Playing level" value={playingLevel(form.category)} error={errors.category} valid={!!playingLevel(form.category) && !errors.category} options={categoryOptions} onChange={(value) => patch('category', value)} />
               <SelectField presentation="dialog" label="Court side" value={form.courtSide} valid={!!form.courtSide} options={COURT_SIDE_OPTIONS} onChange={(value) => patch('courtSide', value)} />
               <SelectField presentation="dialog" label="Playing hand" value={form.playingHand} valid={!!form.playingHand} options={PLAYING_HAND_OPTIONS} onChange={(value) => patch('playingHand', value)} />
               <SelectField presentation="dialog" label="Home club" value={form.clubId} error={errors.clubId} valid={clubReady && !errors.clubId} options={clubOptions} searchable emptyLabel="No clubs match that search." onChange={(value) => patch('clubId', value)} />
