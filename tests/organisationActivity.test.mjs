@@ -98,6 +98,18 @@ test('sanction history only reads the selected host and exact event for an activ
   assert.equal(history.submittedAt, '2026-12-08');
   assert.deepEqual(queries[1].matches, [['entity_type', 'event'], ['entity_id', id], ['organization_id', 'club']]);
   assert.match(queries[1].fields, /venue:details->changes->venue/);
+  assert.match(queries[1].fields, /status:details->changes->federation_sanction_status/);
   assert.doesNotMatch(queries[1].fields, /actor_email|payment|\*|,details(,|$)/);
   assert.deepEqual(await loadSanctionHistory(client, context, grant, id, 'club'), { unavailable: true });
+});
+
+test('4M publication reviews use the platform submission boundary for saved edits', async () => {
+  const { client, queries } = fixture({ data: [
+    { created_at: '2026-12-16', status: { from: 'draft', to: 'pending' }, sapa_status: { from: 'None', to: 'Silver' } },
+    { created_at: '2026-12-10', venue: { from: 'Old', to: 'New' } },
+  ] });
+  const history = await loadSanctionHistory(client, context, { superAdmin: true }, '10', 'club', 'sanction_status');
+  assert.match(queries[0].fields, /status:details->changes->sanction_status/);
+  assert.doesNotMatch(queries[0].fields, /federation_sanction_status/);
+  assert.deepEqual(history.edits, [{ at: '2026-12-16', fields: { sapa_status: { from: 'None', to: 'Silver' } } }]);
 });

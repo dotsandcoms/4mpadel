@@ -5,7 +5,7 @@ import { ChevronLeft, RefreshCw } from 'lucide-react';
 import EntityDecisionPanel from './EntityDecisionPanel.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import { calendarApprovalPageSize, loadCalendarEventApprovals } from './calendarEventApprovals.js';
-import { dateLabel, moneyLabel } from './playersData.js';
+import { dateLabel } from './playersData.js';
 import './OrganisationFederationWorkspace.css';
 
 const federationLabels = {
@@ -21,17 +21,6 @@ function eventDate(row) {
   return row.end_date && row.end_date !== row.start_date
     ? dateLabel(row.start_date) + ' – ' + dateLabel(row.end_date)
     : dateLabel(row.start_date);
-}
-
-function ApprovalDetails({ row }) {
-  return <dl className="ap-details-list">
-    <div><dt>Host</dt><dd>{row.organisations?.name || 'Organisation name unavailable'}</dd></div>
-    <div><dt>Dates</dt><dd>{eventDate(row)}</dd></div>
-    <div><dt>Venue</dt><dd>{[row.venue, row.city].filter(Boolean).join(' · ') || 'Venue not recorded'}</dd></div>
-    <div><dt>SAPA tier</dt><dd>{row.sapa_status || 'No tier selected'}</dd></div>
-    <div><dt>Entry fee</dt><dd>{moneyLabel(row.entry_fee)}</dd></div>
-    <div><dt>Federation</dt><dd>{federationLabels[row.federation_sanction_status] || 'Federation approval not recorded'}</dd></div>
-  </dl>;
 }
 
 export default function CalendarEventApprovals({ client, session, scopeId, reviewEventId, onChooseEvent, onBack, onDecision }) {
@@ -108,11 +97,10 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
     </section>}
     {selected && <section className="ap-section cw-panel" aria-label="Event approval review">
       <h2 tabIndex={-1} ref={reviewHeading}>{selected.event_name}</h2>
-      <ApprovalDetails row={selected} />
-      <a className="ap-text-button" target="_blank" rel="noopener noreferrer"
-        href={'/admin/calendar?calendarEvent=' + encodeURIComponent(selected.id)}>Open event details and divisions</a>
       <EntityDecisionPanel key={requestKey} kind="organisations" client={client} session={session} scopeId={scopeId}
         entity={selectedOrganisation} sanctionTarget={selected} onCloseReview={closeReview} onSaved={decided} onBusyChange={setSaving} />
+      <a className="ap-text-button" target="_blank" rel="noopener noreferrer"
+        href={'/admin/calendar?calendarEvent=' + encodeURIComponent(selected.id)}>Open event details and divisions</a>
     </section>}
     {data && !selected && <>
       {reviewEventId && <p className="cw-error" role="alert">This event is no longer waiting for approval or is unavailable.</p>}

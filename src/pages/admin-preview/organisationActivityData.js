@@ -29,20 +29,20 @@ async function readActivity(read, signal) {
 // details and internal controls that don't belong in a sanction review.
 const historyFields = [
   'event_name', 'sapa_status', 'organiser_name', 'start_date', 'end_date', 'start_time', 'end_time',
-  'venue', 'city', 'entry_fee', 'default_match_format', 'points', 'license_required_default',
+  'venue', 'venues', 'address', 'city', 'entry_fee', 'default_match_format', 'points', 'license_required_default',
   'sanctioning_details', 'registration_opens_at', 'registration_closes_at', 'max_teams_capacity',
 ];
-const historyProjection = [
-  'created_at', 'action', 'initial:details->after->>federation_sanction_status',
-  'status:details->changes->federation_sanction_status',
+const historyProjection = status => [
+  'created_at', 'action', `initial:details->after->>${status}`,
+  `status:details->changes->${status}`,
   ...historyFields.map(field => `${field}:details->changes->${field}`),
 ].join(',');
 
-export async function loadSanctionHistory(client, context, access, eventId, organisationId) {
+export async function loadSanctionHistory(client, context, access, eventId, organisationId, decisionField = 'federation_sanction_status') {
   // Reuse the live grant from the scoped event read, then verify it again before display.
   if (!access.superAdmin || context.scopeId !== 'all' || !organisationId) return null;
   const { data, error } = await readActivity(column => {
-    const query = client.from('org_audit_log').select(historyProjection)
+    const query = client.from('org_audit_log').select(historyProjection(decisionField))
       .eq('entity_type', 'event').eq('entity_id', eventId).eq(column, organisationId)
       .in('action', ['event.created', 'event.updated'])
       .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(20);

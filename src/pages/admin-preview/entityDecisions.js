@@ -1,4 +1,5 @@
 import { validSapaCategory } from '../../utils/sapaSubmission.js';
+import { sapaRuleApplies } from '../../utils/sapaSchedule.js';
 import { requires4MReview } from '../../utils/organiserApproval.js';
 import { readAll } from './playersData.js';
 import { entityEqual, verifyEntityAccess } from './organisationFederationData.js';
@@ -8,10 +9,11 @@ const organisationFields = 'id,name,status,contact_email,created_by,federation_i
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible,start_date,venue,city,sapa_status';
 const sanctionIdField = 'event_id_text:id::text';
 const sanctionFields = `${eventFields},event_status,cancelled_at,sapa_review_key,sapa_sanction_key,${sanctionIdField}`;
-const federationSanctionFields = [
-  sanctionFields, 'organisations(name)', 'organiser_name', 'end_date', 'start_time', 'end_time',
-  'entry_fee', 'early_bird_fee', 'early_bird_ends_at', 'category_fees',
-  'tournament_divisions(id,name,entry_fee,sort_order,is_active,cancelled_at,requested_ranking_category,ranking_category)',
+const divisionFields = 'tournament_divisions(id,name,entry_fee,sort_order,is_active,cancelled_at,requested_ranking_category,ranking_category,ranking_tier_id)';
+const reviewFields = [
+  sanctionFields, 'organisations(name)', 'organiser_name', 'end_date', 'start_time', 'end_time', 'event_dates',
+  'venues', 'address', 'is_league', 'is_quick_event', 'is_weekly', 'max_teams_capacity',
+  'entry_fee', 'early_bird_fee', 'early_bird_ends_at', 'category_fees', divisionFields,
   'default_match_format', 'points', 'license_required_default', 'sanctioning_details',
 ].join(',');
 const amendmentFields = [
@@ -56,6 +58,19 @@ function sanctionDivisions(event) {
   return event.tournament_divisions
     .filter(division => division.is_active !== false && !division.cancelled_at)
     .sort((a, b) => a.sort_order - b.sort_order || a.id.localeCompare(b.id));
+}
+
+// Calendar points describe the listing. Scheduled winner points depend on
+// the start date and the division's tier and category (or the SAPA decision).
+async function winnerRules(client, row, signal) {
+  if (!row.start_date || !row.tournament_divisions.some(d => row.sapa_sanction_key || d.ranking_tier_id)) return [];
+  let query = client.from('ranking_points_table')
+    .select('tier_id,category,points,schedule_version,ranking_tiers!inner(code,name,is_active,revised_from)')
+    .eq('round_code', 'winner');
+  if (signal) query = query.abortSignal(signal);
+  const { data, error } = await query;
+  if (error || !Array.isArray(data)) return [];
+  return data.filter(rule => rule.ranking_tiers?.is_active && sapaRuleApplies(rule, row.start_date));
 }
 
 function platformSanctionBlock(federationStatus) {
@@ -145,8 +160,9 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
   const decisionField = action === 'amendment' ? 'pending_changes_status'
     : federation ? 'federation_sanction_status' : 'sanction_status';
   const fields = action === 'amendment'
-    ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection])].join(',')
-    : federationSanctionFields;
+    ? [...new Set([ ...eventFields.split(','), 'pending_changes', ...amendmentFields, ...reservedProjection,
+      'entry_fee', 'category_fees', divisionFields])].join(',')
+    : reviewFields;
   const exactTarget = action === 'sanction' ? sanctionEventId(target) : null;
   if (action === 'sanction' && !exactTarget) throw new Error('The selected event could not be verified.');
   const targetId = action === 'sanction' && target.event_id_text != null ? exactTarget : target.id;
@@ -159,16 +175,17 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     if (sanctionEventId(data) !== exactTarget) throw new Error('The event approval response does not match the selected event.');
     if (sanctionCancelled(data)) throw new Error('This event was cancelled.');
     // Audit entries are context for the reviewer, never input to the decision write.
-    const history = federation && context.includeHistory
-      ? await loadSanctionHistory(client, context, access, exactTarget, data.organisation_id) : null;
+    const row = { ...data, id: targetId, tournament_divisions: sanctionDivisions(data) };
+    const [history, rules] = await Promise.all([
+      context.includeHistory ? loadSanctionHistory(client, context, access, exactTarget, data.organisation_id, decisionField) : null,
+      winnerRules(client, row, context.signal),
+    ]);
     ensureCurrent(context);
-    const row = { ...data, id: targetId };
-    if (federation || row.sapa_sanction_key) row.tournament_divisions = sanctionDivisions(data);
     // A platform reviewer in SAPA's own queue can make the Bronze/Silver
     // publication decision here. Other federation endorsements stay separate.
     const sapaReview = access.superAdmin && entity.slug === 'sapa'
       && ['bronze', 'silver'].includes(String(data.sapa_status).trim().toLowerCase());
-    return {action,name:data.event_name,row,scope,viaHost,decisionField,history,
+    return {action,name:data.event_name,row,scope,viaHost,decisionField,history,rules,
       federationOnly: federation && !row.sapa_sanction_key && !sapaReview && !!data.organisation_id && requires4MReview(data.sapa_status),
       approvalBlock: row.sapa_sanction_key && (!row.tournament_divisions.length
         || row.tournament_divisions.some(d => !validSapaCategory(d.requested_ranking_category)))
@@ -195,7 +212,8 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     else approvalBlock = previewError?.message && !['PGRST202','42883'].includes(previewError.code)
       ? previewError.message : 'Division changes require an atomic amendment service. Approval is unavailable here.';
   } else if (!Object.keys(patch).length) approvalBlock = 'This draft has no changes that can be applied.';
-  return { action,name:data.event_name,row:data,scope,viaHost,decisionField,patch,plan,approvalBlock };
+  const row = { ...data, tournament_divisions: sanctionDivisions(data) };
+  return { action,name:data.event_name,row,scope,viaHost,decisionField,patch,plan,approvalBlock };
 
 }
 
