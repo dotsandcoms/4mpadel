@@ -17,7 +17,7 @@ const profileCompletion = load('src/lib/profile-completion.ts');
 const preferences = load('src/lib/player-preferences.ts');
 const sponsors = load('src/lib/sponsors.ts');
 const saId = load('src/lib/south-african-id.ts');
-const idLabel = 'ID or passport number (optional)';
+const idLabel = 'ID or passport number';
 const leapDayId = '0002290000088';
 const previousCenturyId = '9912310000085';
 // Exercise the screen's actual controls and profile payload without creating live accounts.
@@ -153,6 +153,7 @@ for (const os of ['ios', 'android']) {
     assert.equal(h.field(idLabel).value, '');
     h.change('First name', 'éloïse');
     h.change('Surname', "d'Arcy");
+    h.change(idLabel, '  P000001  ');
     h.change('Date of birth', '20000229');
     h.change('Mobile number', ' 0123456789 ');
     assert.equal(h.field('First name').value, 'Éloïse');
@@ -166,7 +167,7 @@ for (const os of ['ios', 'android']) {
     assert.equal(name, 'create_player_profile_with_details');
     assert.equal(payload.p_date_of_birth, '2000-02-29');
     assert.deepEqual({ ...payload.p_profile }, {
-      p_name: "Éloïse D'Arcy", p_email: 'player@example.com', p_contact: '0123456789',
+      p_name: "Éloïse D'Arcy", p_email: 'player@example.com', p_contact: '0123456789', p_id_number: 'P000001',
     });
   });
 }
@@ -232,7 +233,7 @@ test('a relay profile conflict offers recovery without creating another profile'
   const h = await screen({
     email: 'example@privaterelay.appleid.com',
     saved: {
-      firstName: 'Test', lastName: 'Player', dateOfBirth: '2000-02-29', contactNumber: '+27 82 000 0000', playtomicNoProfile: true,
+      firstName: 'Test', lastName: 'Player', dateOfBirth: '2000-02-29', contactNumber: '+27 82 000 0000', idNumber: 'P000001', playtomicNoProfile: true,
       category: "Men's Intermediate", clubId: 'club-1', bio: 'I enjoy padel.', racketBrand: 'Adidas', accepted: true,
     },
     profileSaveError: { code: 'P0001', message: 'Use your existing 4M Padel sign-in or contact support for help setting up your profile.' },
@@ -265,6 +266,7 @@ test('Apple and Google names prefill the basic form opened from the Home prompt'
   const h = await screen({ params: { after: 'profile' }, metadata: { given_name: 'alex', family_name: 'player' } });
   assert.equal(h.field('First name').value, 'Alex');
   assert.equal(h.field('Surname').value, 'Player');
+  h.change(idLabel, 'P000001');
   h.change('Date of birth', '2000-01-01');
   h.change('Mobile number', '+27 82 000 0000');
   await h.press('I agree to the Terms and Privacy Policy');
@@ -338,6 +340,7 @@ test('date of birth is required at signup and future dates cannot advance', asyn
   h.change('First name', 'Test');
   h.change('Surname', 'Player');
   await h.press('Continue');
+  assert.equal(h.field(idLabel).error, 'Enter your ID or passport number.');
   assert.equal(h.field('Date of birth').error, 'Enter your date of birth.');
   h.change('Date of birth', '2999-01-01');
   await h.press('Continue');

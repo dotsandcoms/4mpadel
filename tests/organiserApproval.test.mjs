@@ -6,14 +6,14 @@ import { applyOrganiserApproval, organiserApproval, pendingHostEvents } from '..
 import { loadEntityDecision, saveEntityDecision } from '../src/pages/admin-preview/entityDecisions.js';
 import { selectDashboardEvents } from '../src/pages/admin-preview/operationsDashboard.js';
 
-test('only unranked, Bronze and Silver publish automatically, including through the host workspace', () => {
-  for (const tier of ['None', '', 'Bronze', 'Silver', ' silver ']) {
+test('only unranked tournaments publish automatically, including through the host workspace', () => {
+  for (const tier of ['None', '']) {
     const event = { sapa_status: tier, is_visible: true };
     applyOrganiserApproval(event, null, 'publish');
     assert.equal(event.sanction_status, 'approved');
     assert.equal(event.is_visible, true);
   }
-  for (const tier of ['Gold', 'Super Gold', 'Major', 'Future tier']) {
+  for (const tier of ['Bronze', 'Silver', ' silver ', 'Gold', 'Super Gold', 'Major', 'Future tier']) {
     const event = { sapa_status: tier, is_visible: true, federation_sanction_status: 'approved' };
     applyOrganiserApproval(event, null, 'draft');
     assert.equal(event.sanction_status, 'draft');
@@ -87,6 +87,19 @@ test('a federation can sanction Gold but only a separate 4M decision publishes t
   await approve('organisations', 'host', await review('organisations', 'host'));
   assert.equal(event.sanction_status, 'approved');
   assert.equal(event.is_visible, true);
+
+  Object.assign(event, { is_visible: false, sapa_status: 'Silver', sanction_status: 'pending', sapa_review_key: 'first' });
+  const oldSubmission = await review('organisations', 'host');
+  event.sapa_review_key = 'new-key';
+  await assert.rejects(approve('organisations', 'host', oldSubmission), /changed/);
+  const request = await review('organisations', 'host');
+  const result = await saveEntityDecision(client, 'organisations', { id: 'host' }, request, 'edit', 'Check venue', context);
+  assert.equal(result.status, 'rejected');
+  assert.equal(event.is_visible, false);
+  assert.equal(event.rejection_notes, 'Changes requested: Check venue');
+  applyOrganiserApproval(event, { ...event }, 'publish');
+  assert.equal(event.sanction_status, 'pending');
+  assert.equal(event.rejection_notes, null);
 });
 
 async function openHostBuilder(t, league = false) {
@@ -129,7 +142,7 @@ async function openHostBuilder(t, league = false) {
       auth: { getUser: async () => ({ data: { user: { email: 'staff@example.test' } } }) },
       from(table) {
         const data = table === 'ranking_points_table' ? [{ tier_id: 1, category: 1, round_code: 'winner',
-          points: 250, ranking_tiers: { name: 'Gold', is_active: true, display_order: 1 } }]
+          points: 250, ranking_tiers: { name: 'Silver', is_active: true, display_order: 1 } }]
           : table === 'federations' ? [{ id: 'sapa', short_name: 'SAPA', name: 'South African Padel Association' }]
           : table === 'tournament_divisions' ? [
             { id: 'men', name: 'Mens Open', allow_payments_after_close: false },
@@ -182,7 +195,7 @@ test('a league can request SAPA approval with no ranking tier or winner points',
   const options = '[role="listbox"][aria-label="SAPA tier"] [role="option"]:not([aria-disabled])';
   assert.deepEqual(await page.$$eval(options, rows => rows.map(row => row.firstChild.textContent)),
     ['None', 'Bronze', 'Silver', 'Gold', 'Super Gold', 'Major']);
-  await page.click(options);
+  await page.locator(options).click();
   assert.equal(await page.$eval(tier, el => el.textContent), 'None');
   await step('Review & Publish');
   await page.click('button[title="Submit for federation approval"]');
@@ -202,9 +215,9 @@ test('a league can request SAPA approval with no ranking tier or winner points',
   assert.deepEqual(errors, []);
 });
 
-test('host builders route Gold for review and the quick event banner replaces the share link', { timeout: 35000 }, async t => {
+test('host builders route Bronze and Silver for review and the quick event banner replaces the share link', { timeout: 35000 }, async t => {
   const { page, errors, step } = await openHostBuilder(t);
-  for (const [tier, status] of [['Silver', 'approved'], ['Gold', 'pending'], ['Major', 'pending']]) {
+  for (const [tier, status] of [['Silver', 'pending'], ['Bronze', 'pending']]) {
     await page.evaluate(value => window.full.handleSapaStatusChange(value), tier);
     await page.waitForFunction(value => window.full.form.sapa_status === value, {}, tier);
     const [payload, draft] = await page.evaluate(() => [window.full.buildPayload('publish'), window.full.buildPayload('draft')]);
@@ -244,22 +257,23 @@ test('host builders route Gold for review and the quick event banner replaces th
   await page.waitForSelector('#quick-event-title');
   await page.click('nav button:nth-child(2)');
   await page.waitForFunction(() => document.querySelector('#quick-event-sapa')?.options.length > 1);
-  await page.select('#quick-event-sapa', 'Gold');
+  assert.equal(await page.$$eval('#quick-event-sapa option', options => options.some(o => ['Gold','Super Gold','Major'].includes(o.value))), false);
+  await page.select('#quick-event-sapa', 'Silver');
   await page.waitForSelector('#quick-event-category');
   await page.select('#quick-event-category', '1');
   await page.click('nav button:last-child');
-  await page.waitForFunction(() => document.body.innerText.includes('Submit for 4M review'));
+  await page.waitForFunction(() => document.body.innerText.includes('Submit for SAPA review'));
   await page.click('footer button:last-child');
   await page.waitForSelector('#quick-event-success-title');
   const banner = await page.$eval('.organiser-review-banner[role="status"]', el => el.innerText);
-  assert.match(banner, /Under review by 4M/);
+  assert.match(banner, /Under review by SAPA/);
   assert.match(banner, /Fixture Open/);
   assert.doesNotMatch(await page.$eval('body', el => el.innerText), /copy the link|event link/i);
   const [calendar, division] = await page.evaluate(() => window.writes);
   assert.equal(calendar.row.allow_payments_after_close, false);
   assert.equal(calendar.row.sanction_status, 'pending');
   assert.equal(calendar.row.is_visible, false);
-  assert.equal(calendar.row.sapa_status, 'Gold');
+  assert.equal(calendar.row.sapa_status, 'Silver');
   assert.equal(division.row.ranking_tier_id, 1);
   assert.deepEqual(errors, []);
 });

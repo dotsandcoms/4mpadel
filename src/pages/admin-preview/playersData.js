@@ -1,5 +1,5 @@
 // SELECT-only data boundary. Do not add RPCs, edge functions or mutations here.
-export const PLAYER_FIELDS = 'id,name,email,contact_number,image_url,points,rank_label,win_rate,category,level,age_group,gender,region,home_club,club_id,nationality,license_type,paid_registration,rankedin_id,bio,approved,account_type,created_at,last_login,racket_brand,sponsors,playing_hand,court_side';
+export const PLAYER_FIELDS = 'id,name,email,contact_number,image_url,points,rank_label,win_rate,category,level,age,age_group,gender,region,home_club,club_id,nationality,license_type,paid_registration,rankedin_id,bio,approved,account_type,created_at,last_login,racket_brand,sponsors,playing_hand,court_side';
 export const PAGE_SIZE = 50;
 export const activeTemporaryLicenses = player => ({...player,temporary_licenses:(player.temporary_licenses||[]).filter(row=>!row.revoked_at)});
 

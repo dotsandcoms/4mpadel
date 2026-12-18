@@ -237,7 +237,7 @@ function MonthlySales({ report, today, onRecord, recording }) {
   );
 }
 
-function PaymentHistory({ report, onRecord, recording }) {
+function PaymentHistory({ report }) {
   const table = useTableSort([
     ['Date paid', 'paid_on'], ['Amount paid', 'amount_cents', { className: 'numeric' }],
     ['Bank reference', 'bank_reference'], ['Allocated to purchase months', row => row.allocations.map(item => item.purchase_month)],
@@ -250,9 +250,6 @@ function PaymentHistory({ report, onRecord, recording }) {
           {report.payments.length > 0 && <button type="button" className={secondary} onClick={() => downloadPayments(report)}>
             <Download size={15} aria-hidden="true" /> Payments CSV
           </button>}
-          <button type="button" className={primary} disabled={recording} onClick={event => onRecord(null, event.currentTarget)}>
-            <Plus size={16} aria-hidden="true" /> Record payment
-          </button>
         </div>
       </div>
       {!report.payments.length ? <p className="license-empty">No SAPA payments recorded for this year.</p> : (
@@ -337,6 +334,9 @@ export default function SapaLicenseReconciliation({ rpc = licenseRpc }) {
               ))}
             </select>
           </label>
+          <button type="button" className={primary} disabled={!report || !!payment} onClick={event => startPayment(null, event.currentTarget)}>
+            <Plus size={16} aria-hidden="true" /> Record payment
+          </button>
           <button type="button" className={secondary} disabled={loading || !!payment} onClick={refresh}>
             <RefreshCw size={15} aria-hidden="true" /> Refresh
           </button>
@@ -348,7 +348,7 @@ export default function SapaLicenseReconciliation({ rpc = licenseRpc }) {
       {report && <>
         {payment && <PaymentForm key={payment.id} payment={payment} today={today} onCancel={closePayment} onSaved={paymentSaved} rpc={rpc} />}
         <MonthlySales report={report} today={today} onRecord={startPayment} recording={!!payment} />
-        <PaymentHistory report={report} onRecord={startPayment} recording={!!payment} />
+        <PaymentHistory report={report} />
       </>}
     </section>
   );

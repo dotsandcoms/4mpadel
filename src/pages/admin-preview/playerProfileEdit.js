@@ -1,3 +1,4 @@
+import { playingLevel } from '../../utils/playingLevel.js';
 import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.admin.js';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../../utils/playerGallery.js';
 import { verifyPlayerAccountAccess, verifyPlayerEditAccess } from './playerProfileAccess.js';
@@ -41,6 +42,7 @@ export function createPlayerProfileDraft(player) {
   }
   return {
     ...Object.fromEntries(PROFILE_FIELDS.map(key => [key, player[key] || ''])),
+    category: playingLevel(player.category),
     name: player.name || '', points: player.points ?? '', player_team: player.player_team || '',
     home_club: player.club_id ? '' : (player.home_club || ''),
     club_id: player.club_id || '', sponsors,

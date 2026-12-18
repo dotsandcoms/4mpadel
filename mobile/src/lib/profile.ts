@@ -91,6 +91,7 @@ export function capitalizeProfileName(value: string): string {
 }
 
 export async function createPlayerProfile(details: SignupDetails, idNumber = '') {
+  if (!idNumber.trim()) throw new Error('Enter your ID or passport number.');
   const birthIssue = birthDateError(details.dateOfBirth);
   if (birthIssue) throw new Error(birthIssue);
   const firstName = capitalizeProfileName(details.firstName.trim());
@@ -104,7 +105,7 @@ export async function createPlayerProfile(details: SignupDetails, idNumber = '')
       p_email: details.email.trim().toLowerCase(),
       p_name: `${firstName} ${lastName}`.replace(/\s+/g, ' '),
       p_contact: contact,
-      ...(idNumber.trim() ? { p_id_number: idNumber.trim() } : {}),
+      p_id_number: idNumber.trim(),
     },
     p_date_of_birth: details.dateOfBirth,
   });

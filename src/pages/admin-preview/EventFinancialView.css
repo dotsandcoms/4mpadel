@@ -18,13 +18,13 @@
 .em-finance-filter { display:grid; gap:4px; font-size:11px; font-weight:650; color:var(--ap-muted); }
 .em-finance-filter .ap-searchable-select { width:136px; }
 .em-finance-filter:nth-child(3) .ap-searchable-select { width:170px; }
-.em-finance-filter .ap-select-trigger,.em-columns summary { min-height:40px; font-size:13px; color:var(--ap-ink); }
-.em-columns { position:relative; }
-.em-columns summary { display:flex; align-items:center; gap:7px; border:1px solid var(--ap-line-strong); padding:0 11px; font-weight:650; cursor:pointer; border-radius:8px; }
-.em-columns summary::-webkit-details-marker { display:none; }
-.em-columns div { position:absolute; z-index:5; top:calc(100% + 6px); right:0; padding:8px 14px; background:var(--ap-surface); border:1px solid var(--ap-line); box-shadow:0 8px 24px #12304c20; border-radius:10px; }
-.em-columns label { display:flex; align-items:center; gap:8px; min-height:34px; white-space:nowrap; font-size:13px; }
-.em-columns input,.em-signoff input { width:17px; height:17px; accent-color:var(--ap-accent); }
+.em-finance-filter .ap-select-trigger,.em-menu summary { min-height:40px; font-size:13px; color:var(--ap-ink); }
+.em-menu { position:relative; }
+.em-menu summary { display:flex; align-items:center; gap:7px; border:1px solid var(--ap-line-strong); padding:0 11px; font-weight:650; cursor:pointer; border-radius:8px; }
+.em-menu summary::-webkit-details-marker { display:none; }
+.em-menu div { position:absolute; z-index:5; top:calc(100% + 6px); right:0; padding:8px 14px; background:var(--ap-surface); border:1px solid var(--ap-line); box-shadow:0 8px 24px #12304c20; border-radius:10px; }
+.em-menu label { display:flex; align-items:center; gap:8px; min-height:34px; white-space:nowrap; font-size:13px; }
+.em-menu input,.em-signoff input { width:17px; height:17px; accent-color:var(--ap-accent); }
 .em-workspace .em-finance .pp-table { min-width:100%; border-collapse:separate; border-spacing:0; }
 .em-workspace .em-finance .pp-table :is(th,td) { padding:13px 8px; letter-spacing:0; white-space:nowrap; overflow-wrap:normal; }
 .em-workspace .em-finance .pp-table th { padding-block:8px; font-size:11px; }
@@ -64,7 +64,7 @@
   .em-finance-cards strong { font-size:19px; }
   .em-finance-cards span { font-size:12px; gap:6px; }
   .em-finance-filter { flex-basis:42%; }
-  .em-columns { margin-left:auto; }
+  .em-menu { margin-left:auto; }
 }
 
 

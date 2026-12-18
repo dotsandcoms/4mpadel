@@ -6,7 +6,7 @@ import { loadSanctionHistory } from './organisationActivityData.js';
 const organisationFields = 'id,name,status,contact_email,created_by,federation_id';
 const eventFields = 'id,event_name,organisation_id,federation_id,sanction_status,federation_sanction_status,pending_changes_status,pending_changes_submitted_at,pending_changes_notes,is_visible,start_date,venue,city,sapa_status';
 const sanctionIdField = 'event_id_text:id::text';
-const sanctionFields = `${eventFields},event_status,cancelled_at,${sanctionIdField}`;
+const sanctionFields = `${eventFields},event_status,cancelled_at,sapa_review_key,${sanctionIdField}`;
 const federationSanctionFields = [
   sanctionFields, 'organisations(name)', 'organiser_name', 'end_date', 'start_time', 'end_time',
   'entry_fee', 'early_bird_fee', 'early_bird_ends_at', 'category_fees',
@@ -163,8 +163,12 @@ export async function loadEntityDecision(client, kind, entity, action, target, c
     ensureCurrent(context);
     const row = { ...data, id: targetId };
     if (federation) row.tournament_divisions = sanctionDivisions(data);
+    // A platform reviewer in SAPA's own queue can make the Bronze/Silver
+    // publication decision here. Other federation endorsements stay separate.
+    const sapaReview = access.superAdmin && entity.slug === 'sapa'
+      && ['bronze', 'silver'].includes(String(data.sapa_status).trim().toLowerCase());
     return {action,name:data.event_name,row,scope,viaHost,decisionField,history,
-      federationOnly: federation && !!data.organisation_id && requires4MReview(data.sapa_status),
+      federationOnly: federation && !sapaReview && !!data.organisation_id && requires4MReview(data.sapa_status),
       approvalBlock: federation ? undefined : platformSanctionBlock(data.federation_sanction_status)};
   }
 
@@ -205,8 +209,12 @@ export async function notifyEntityDecision(client, address, template, variables)
 }
 
 export async function saveEntityDecision(client,kind,entity,review,outcome,notes,context) {
-  if (!['approve','reject'].includes(outcome)) throw new Error('Choose approve or reject.');
-  const normalizedNotes = String(notes||'').trim();
+  const requestEdits = outcome === 'edit' && review.action === 'sanction';
+  if (!requestEdits && !['approve','reject'].includes(outcome)) throw new Error('Choose a decision.');
+  const feedback = String(notes||'').trim();
+  if (requestEdits && !feedback) throw new Error('Describe the required changes.');
+  const normalizedNotes = requestEdits ? 'Changes requested: ' + feedback : feedback;
+  if (normalizedNotes.length > 2000) throw new Error('Shorten your feedback.');
   if (outcome === 'reject' && !normalizedNotes) throw new Error('Enter a reason for rejecting this request.');
   const fresh = await loadEntityDecision(client,kind,entity,review.action,review.row,context);
   const federation = kind === 'federations';
@@ -232,7 +240,7 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
       : {sanction_status:status,...(federation ? {federation_sanction_status:status} : {}),
           ...(approved ? {is_visible:true} : {rejection_notes:normalizedNotes,...(!federation?{is_visible:false}:{})})};
     predicates = [...new Set([...predicates, 'sanction_status', 'federation_id', 'federation_sanction_status',
-      'event_status', 'cancelled_at', 'is_visible', 'sapa_status'])];
+      'event_status', 'cancelled_at', 'is_visible', 'sapa_status', ...(row.sapa_review_key ? ['sapa_review_key'] : [])])];
   } else {
     patch = approved ? {...fresh.patch,pending_changes:null,pending_changes_status:null,pending_changes_notes:null,pending_changes_submitted_at:null}
       : {pending_changes_status:'rejected',pending_changes_notes:normalizedNotes};
@@ -284,5 +292,6 @@ export async function saveEntityDecision(client,kind,entity,review,outcome,notes
     delivery = organisation.error ? 'Decision saved. The notification address could not be loaded.' : await notifyEntityDecision(client,organisation.data?.contact_email,
       approved?'event_sanctioned':'event_rejected',{eventName:action==='amendment'?`Amendment ${status} — ${row.event_name}`:row.event_name,notes:normalizedNotes});
   }
+  if (requestEdits) return {message:delivery || 'Changes requested. The organiser can edit and resubmit.',warning:Boolean(delivery),targetId:row.id,action,status};
   return {message:delivery || `${action === 'application'?'Application':action === 'amendment'?'Amendment':'Sanction request'} ${status}.`,warning:Boolean(delivery),targetId:row.id,action,status};
 }

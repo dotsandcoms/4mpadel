@@ -1,6 +1,6 @@
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useState } from 'react';
-import { Download } from 'lucide-react';
+import { ChevronRight, Download } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { southAfricanToday } from '../../utils/licenseReporting';
 import { downloadLicenseSalesWorkbook } from '../../utils/licenseSalesExport.admin.js';
@@ -23,7 +23,7 @@ export function MonthlyLicenceTable({ label, series, metric, metricTitle, detail
   return (
     <table aria-label={label}>
       <thead><tr>{table.headers}</tr></thead>
-      <tbody>{table.order(series).map(row => <tr key={row.month}>
+      <tbody>{table.order([...series].sort((a, b) => b.month.localeCompare(a.month))).map(row => <tr key={row.month}>
         <th scope="row"><time dateTime={row.month.slice(0,7)}>{monthLabel.format(new Date(row.month))}</time></th>
         <td><div className="lw-sales-value">
           <svg aria-hidden="true" viewBox={`0 0 ${peak} 1`} preserveAspectRatio="none">
@@ -40,6 +40,7 @@ export function MonthlyLicenceTable({ label, series, metric, metricTitle, detail
 }
 
 export function LicenceSalesOverview({ read, years, year, onYearChange, onRegister, onTemporary, download }) {
+  const [expanded, setExpanded] = useState(true);
   const table = useTableSort([
     ['Bought in', 'purchase_year'], ['Licence year', 'license_year'], ['New Full', 'new_full'],
     ['Renewed', row => Number(row.renewals_from_previous_year || 0) + Number(row.other_renewals || 0)], ['Total sold', 'total_sold'],
@@ -75,6 +76,17 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
   };
 
   return <section className="lw-sales-overview">
+    <section className="lw-editor">
+      <header className="lw-actions"><h3>Purchase year and licence year</h3><button className="ap-secondary" onClick={() => register('paid_full')}>View paid Full licences</button></header>
+      <div className="lw-scroll"><table aria-label="Licence purchase cohorts"><thead><tr>{table.headers}</tr></thead>
+        <tbody>{table.order(purchases).map(row => <tr key={`${row.license_year}-${row.purchase_year}`}>
+          <td>{row.purchase_year}</td><td>{row.license_year}</td><td>{number(row.new_full)}</td>
+          <td>{number(Number(row.renewals_from_previous_year || 0) + Number(row.other_renewals || 0))}</td><td>{number(row.total_sold)}</td>
+        </tr>)}</tbody></table></div>
+      <p>{number(report.complimentary)} complimentary · {number(report.refunded)} with completed refunds · {number(report.unverified_full)} Full records awaiting verification</p>
+    </section>
+    <div className="lw-actions"><p><strong>{number(report.all_time_temporary)}</strong> temporary licences sold across all purchase dates</p>
+      <button className="ap-secondary" onClick={onTemporary}>View temporary sales</button></div>
     {cohort && <section className="lw-editor">
       <header className="lw-actions"><div><h2>{cohort.license_year} Full licences</h2><p>Paid purchases by coverage year · valid through {licenseDate(cohort.ends_on)}</p></div>
         <label className="lw-field"><span>Licence year</span><SearchableDropdown value={String(cohort.license_year)} onChange={e => setSelectedYear(e.target.value)}>
@@ -103,7 +115,8 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
     <div className="lw-counts">{[['total_sold', 'Total paid licences'], ...categories].map(([field, label]) => <div key={field}><small>{label}</small><strong>{number(report[field])}</strong></div>)}</div>
     <section className="lw-months ap-section">
       <header className="lw-actions">
-        <h3>Monthly purchases</h3>
+        <h3><button type="button" className="ap-collapse-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          Monthly purchases <ChevronRight size={16} /></button></h3>
         <button type="button" className="ap-secondary" onClick={exportMonthly} disabled={!periods.length}>
           <Download size={16} aria-hidden="true" />Export monthly sales
         </button>
@@ -114,17 +127,7 @@ export function LicenceSalesOverview({ read, years, year, onYearChange, onRegist
         <footer>Refunded licences count towards total paid and appear in the month of purchase.</footer>
       </> : <p className="lw-empty" role="status">No monthly purchases found.</p>}
     </section>
-    <section className="lw-editor">
-      <header className="lw-actions"><h3>Purchase year and licence year</h3><button className="ap-secondary" onClick={() => register('paid_full')}>View paid Full licences</button></header>
-      <div className="lw-scroll"><table aria-label="Licence purchase cohorts"><thead><tr>{table.headers}</tr></thead>
-        <tbody>{table.order(purchases).map(row => <tr key={`${row.license_year}-${row.purchase_year}`}>
-          <td>{row.purchase_year}</td><td>{row.license_year}</td><td>{number(row.new_full)}</td>
-          <td>{number(Number(row.renewals_from_previous_year || 0) + Number(row.other_renewals || 0))}</td><td>{number(row.total_sold)}</td>
-        </tr>)}</tbody></table></div>
-      <p>{number(report.complimentary)} complimentary · {number(report.refunded)} with completed refunds · {number(report.unverified_full)} Full records awaiting verification</p>
-    </section>
-    <div className="lw-actions"><p><strong>{number(report.all_time_temporary)}</strong> temporary licences sold across all purchase dates</p>
-      <button className="ap-secondary" onClick={onTemporary}>View temporary sales</button></div>
+
   </section>;
 }
 

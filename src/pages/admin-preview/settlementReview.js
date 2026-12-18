@@ -1,3 +1,4 @@
+import { eventTier } from './eventManagerData.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 
 export const eventStages = ['Upcoming', 'Live', 'Complete', 'Cancelled', 'Archive', 'Check dates'];
@@ -95,6 +96,20 @@ export function settlementAction(state, settlement) {
 
 export const amountFields = ['entries', 'paid', 'billed', 'collected', 'commission', 'owing', 'paidOut', 'balance'];
 
+export function lifecycleAction(event, state, settlement, stage = eventLifecycleStage(event, state, settlement)) {
+  if (stage === 'Archive') return { label: 'Refunds complete' };
+  if (stage === 'Cancelled') return event.cancellation_refund_status === 'needs_attention'
+    ? { label: 'Review refunds', target: 'statement' } : { label: 'Cancelled' };
+  if (event.sapa_review_key) {
+    if (event.sapa_rules_status === 'pending') return { label: 'Organiser acceptance', target: 'event' };
+    if (event.sanction_status === 'pending') return { label: 'SAPA review', target: 'event' };
+    if (event.sanction_status === 'rejected' && event.rejection_notes?.startsWith('Changes requested:')) return { label: 'Changes requested', target: 'event' };
+    if (event.sanction_status !== 'approved') return { label: event.sanction_status === 'draft' ? 'Draft' : 'Declined', target: 'event' };
+    if (!event.sapa_entries_reviewed_at && Date.parse(event.registration_closes_at) <= Date.now()) return { label: 'Review entries', target: 'event' };
+  }
+  return settlementAction(state, settlement);
+}
+
 export function financialRow(event, snapshot, state) {
   const s = snapshot?.settlement;
   const figures = s && {
@@ -106,12 +121,10 @@ export function financialRow(event, snapshot, state) {
     paidOut: s.interimPaid, balance: Math.max(0, s.dueToOrg),
   };
   const stage = eventLifecycleStage(event, state, s);
-  const action = stage === 'Archive' ? { label: 'Refunds complete' }
-    : stage === 'Cancelled' && event.cancellation_refund_status === 'needs_attention'
-      ? { label: 'Review refunds', target: 'statement' } : settlementAction(state, s);
+  const action = lifecycleAction(event, state, s, stage);
   return { event, state, stage, ...figures, action,
     organiser: event.organisations?.name || event.organiser_name || '',
-    tier: event.sapa_status || 'None', date: event.start_date?.slice(0, 10) || '' };
+    tier: eventTier(event), date: event.start_date?.slice(0, 10) || '' };
 }
 
 export function financialTotals(rows) {

@@ -21,7 +21,7 @@ import { supabase } from '@/lib/supabase';
 import { birthDateFromSouthAfricanId } from '@/lib/south-african-id';
 
 type Field = Exclude<keyof SignupDetails, 'email'>;
-type Errors = Partial<Record<Field | 'accepted', string>>;
+type Errors = Partial<Record<Field | 'idNumber' | 'accepted', string>>;
 type SignupForm = Omit<SignupDetails, 'dateOfBirth'> & { dateOfBirth: string | null; idNumber: string };
 const emptyDetails: SignupForm = { firstName: '', lastName: '', dateOfBirth: null, contactNumber: '', email: '', idNumber: '' };
 const appleRelayConflict = 'Use your existing 4M Padel sign-in or contact support for help setting up your profile.';
@@ -85,7 +85,7 @@ export default function CompleteProfileScreen() {
 
   function changeIdNumber(value: string) {
     setDetails(previous => ({ ...previous, idNumber: value, dateOfBirth: previous.dateOfBirth || null }));
-    setErrors(previous => ({ ...previous, dateOfBirth: undefined }));
+    setErrors(previous => ({ ...previous, idNumber: undefined, dateOfBirth: undefined }));
   }
 
   async function exit(useExistingAccount = false) {
@@ -113,6 +113,7 @@ export default function CompleteProfileScreen() {
     const next: Errors = {};
     if (!details.firstName.trim()) next.firstName = 'Enter your first name.';
     if (!details.lastName.trim()) next.lastName = 'Enter your surname.';
+    if (!details.idNumber.trim()) next.idNumber = 'Enter your ID or passport number.';
     const birthIssue = birthDateError(dateOfBirth);
     if (birthIssue) next.dateOfBirth = birthIssue;
     if (!details.contactNumber.trim()) next.contactNumber = 'Enter your mobile number.';
@@ -122,6 +123,7 @@ export default function CompleteProfileScreen() {
     if (Object.keys(next).length) {
       if (next.firstName) firstName.current?.focus();
       else if (next.lastName) lastName.current?.focus();
+      else if (next.idNumber) idNumber.current?.focus();
       else if (next.dateOfBirth) birthDate.current?.focus();
       else if (next.contactNumber) contact.current?.focus();
       return;
@@ -170,7 +172,7 @@ export default function CompleteProfileScreen() {
                   <LiquidField ref={lastName} label="Surname" icon="person.fill" value={details.lastName} error={errors.lastName} invalid={!!errors.lastName} onChangeText={value => change('lastName', capitalizeProfileName(value))} autoCapitalize="words" autoComplete="family-name" textContentType="familyName" returnKeyType="next" onSubmitEditing={() => idNumber.current?.focus()} />
                 </View>
               </View>
-              <LiquidField ref={idNumber} label="ID or passport number (optional)" value={details.idNumber} hint="A South African ID fills in your date of birth." onChangeText={changeIdNumber} autoComplete="off" autoCapitalize="characters" autoCorrect={false} spellCheck={false} maxLength={50} returnKeyType="next" onSubmitEditing={() => birthDate.current?.focus()} />
+              <LiquidField ref={idNumber} label="ID or passport number" error={errors.idNumber} invalid={!!errors.idNumber} value={details.idNumber} hint="A South African ID fills in your date of birth." onChangeText={changeIdNumber} autoComplete="off" autoCapitalize="characters" autoCorrect={false} spellCheck={false} maxLength={50} returnKeyType="next" onSubmitEditing={() => birthDate.current?.focus()} />
               <View style={{ flexDirection: compact ? 'column' : 'row', columnGap: 12 }}>
                 <View style={{ flex: compact ? undefined : 2 }}>
                   <LiquidField ref={birthDate} label="Date of birth" value={dateOfBirth} placeholder="YYYY-MM-DD" error={errors.dateOfBirth} invalid={!!errors.dateOfBirth} onChangeText={value => change('dateOfBirth', formatBirthDateInput(value))} autoComplete="birthdate-full" keyboardType="number-pad" />

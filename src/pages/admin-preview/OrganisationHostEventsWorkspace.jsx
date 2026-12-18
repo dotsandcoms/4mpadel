@@ -1,3 +1,4 @@
+import { RulesQueue } from './SapaLifecycle.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
 import { pendingHostEvents } from '../../utils/organiserApproval.js';
@@ -14,8 +15,11 @@ import { loadOrganisationHosts } from './organisationHostEvents.js';
 
 function publicStatus(event) {
   if (event.event_status === 'cancelled') return event.cancellation_refund_status === 'complete' ? 'Archive' : 'Cancelled';
-  if (event.sanction_status === 'pending') return 'Under review by 4M';
-  if (event.sanction_status === 'rejected') return 'Declined by 4M';
+  if (event.sapa_rules_status === 'pending') return 'Awaiting organiser acceptance';
+  if (event.sapa_rules_status === 'declined') return 'Organiser declined';
+  if (event.sanction_status === 'pending') return event.sapa_review_key ? 'Under review by SAPA' : 'Under review by 4M';
+  if (event.sanction_status === 'rejected' && event.rejection_notes?.startsWith('Changes requested:')) return 'Changes requested';
+  if (event.sanction_status === 'rejected') return event.sapa_review_key ? 'Declined by SAPA' : 'Declined by 4M';
   if (event.sanction_status === 'draft') return 'Draft';
   return event.is_visible === false || event.sanction_status !== 'approved' ? 'Hidden' : 'Visible';
 }
@@ -66,6 +70,7 @@ export default function OrganisationHostEventsWorkspace({
     </header>
     {error && <p role="alert" className="of-notice">{error}</p>}
     {!records && !error && <RecordLoading label="Loading the organisation’s events…"/>}
+    {records && scopeId === 'org:' + organisationId && <RulesQueue events={records.events} hostId={organisationId} client={client} session={session} refresh={() => setRevision(n => n + 1)} />}
     {records && <OrganiserReviewBanner events={pendingHostEvents(records.events, organisationId)} />}
     {records && <section className="ap-section of-table"><table>
       <thead><tr>{table.headers}</tr></thead>

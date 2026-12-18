@@ -66,6 +66,8 @@ test('dashboard shows all seven months by default and registration badges reflec
       import { createRoot } from 'react-dom/client';
       import { MemoryRouter } from 'react-router-dom';
       import Dashboard from './src/pages/admin-preview/OperationsDashboard.jsx';
+      import useDashboardRead from './src/pages/admin-preview/useDashboardRead.js';
+      import {readDashboardNetwork} from './src/pages/admin-preview/operationsDashboard.js';
       import Registrations from './src/pages/admin-preview/RegistrationsWorkspace.jsx';
       const root = createRoot(document.getElementById('app'));
       const session = { user: { id: 'admin', email: 'admin@example.test' } };
@@ -83,16 +85,23 @@ test('dashboard shows all seven months by default and registration badges reflec
         from(table) {
           let count = { players:2358, organisations:29, clubs:309, coach_applications:23 }[table];
           return {
-            select() { return this; }, eq() { return this; }, not() { return this; },
+            select() { return this; }, not() { return this; },
+            eq(_, status) { count = status === 'approved' ? 12 : 3; return this; },
+            in(_, statuses) { count = statuses.includes('in_review') ? 4 : 0; return this; },
             order() { return this; }, limit() { return this; }, lt() { count = series.shift(); return this; },
             abortSignal() { return { count, data: players.map((name, id) => ({ name, id, created_at:'2026-12-14', paid_registration:id===1, license_type:'full' })) }; },
           };
         },
       };
+      const load = signal => readDashboardNetwork(client,'admin','all',signal);
+      function Platform() {
+        const network = useDashboardRead(load);
+        return <Dashboard network={network} data={{events:[]}} canOpen={() => false} go={() => {}} scope={{id:'all'}} userName="Sam" userId="admin" platform client={client} />;
+      }
       const events = [{ id: 1, event_name: 'The Invitational', is_manual: true }, { id: 2, event_name: 'Gateway Court Kings SAPA Bronze', is_manual: false }];
       window.show = id => root.render(<MemoryRouter>{id
         ? <Registrations scopeId="all" eventId={id} events={events} fixtureRows={fixtureRows} go={(_, { event }) => window.show(event.id)} session={session} />
-        : <Dashboard data={{events:[]}} canOpen={() => false} go={() => {}} scope={{id:'all'}} userName="Sam" userId="admin" platform client={client} />
+        : <Platform />
       }</MemoryRouter>);
       window.show();
     ` },
@@ -106,6 +115,12 @@ test('dashboard shows all seven months by default and registration badges reflec
   await page.setContent('<!DOCTYPE html><div class="ap-root"><div id="app" class="ap-app"></div></div>');
   await page.addScriptTag({ content: outputFiles[0].text });
   await page.waitForSelector('.ap-trend-bars li:nth-child(7)');
+  assert.equal(await page.$eval('[data-page="coaches"] strong', n => n.textContent), '12');
+  assert.match(await page.$eval('[data-page="clubs"] small', n => n.textContent), /4 pending approval/);
+  assert.match(await page.$eval('[data-page="organisations"] small', n => n.textContent), /3 pending approval/);
+  await page.click('#dashboard-recent-title button');
+  assert.equal(await page.$eval('#dashboard-recent-title button', n => n.ariaExpanded), 'false');
+  assert.equal(await page.$eval('#dashboard-trend-title button', n => n.ariaExpanded), 'true');
   assert.match(await page.$eval('.ap-trend-caption', n => n.textContent), /\+81 this month/);
   await page.click('[aria-label="Table"]');
   await page.waitForSelector('.ap-dashboard-trend tbody tr:nth-child(7)');

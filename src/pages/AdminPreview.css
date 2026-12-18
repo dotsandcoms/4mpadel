@@ -527,3 +527,28 @@
   .ap-root :is(.ap-primary,.ap-secondary) { max-width: 100%; white-space: normal; }
   .ap-scope-menu { z-index: 1; }
 }
+
+.ap-root .ap-sapa-review { padding:16px 20px; margin-block:12px; overflow-wrap:anywhere; }
+.ap-sapa-review summary { cursor:pointer; font-weight:700; color:var(--ap-accent); }
+.ap-sapa-review .ap-sapa-terms { padding:12px; margin-block:12px; border:1px solid var(--ap-line); border-radius:8px; white-space:pre-line; }
+.ap-sapa-review .ap-heading-actions { margin-top:12px; flex-wrap:wrap; }
+.ap-sapa-review input:not([type=checkbox]) { min-height:40px; padding-inline:12px; max-width:100%; border:1px solid var(--ap-line); border-radius:8px; }
+.ap-sapa-review [role=alert] { color:var(--ap-danger); }
+
+.ap-root :is(.em-workspace,.pp-workspace) > .ap-page-heading { margin-bottom:12px; gap:12px; }
+.ap-root :is(.em-workspace,.pp-workspace) > .ap-page-heading h1 { display:inline; font-size:clamp(25px,3vw,32px); vertical-align:baseline; }
+.ap-root :is(.em-workspace,.pp-workspace) > .ap-page-heading :is(.ap-eyebrow,.ap-kicker) { display:inline; margin-right:8px; }
+.ap-root :is(.em-workspace,.pp-workspace) > .ap-page-heading h1 + p { margin-top:4px; font-size:14px; }
+
+.ap-nav-total { color: var(--ap-muted); font-size: 12px; margin-left: 3px; font-variant-numeric: tabular-nums; }
+.ap-root .pp-workspace .pp-heading { margin-bottom: 12px; align-items: center; }
+.ap-root .pp-workspace .pp-heading h1 { font-size: 26px; margin: 0; }
+.ap-root .ap-collapse-title {
+  display: inline-flex; align-items: center; gap: 7px; font: inherit; color: inherit;
+  letter-spacing: inherit; text-align: left; border: 0; padding: 4px 0; background: none;
+}
+.ap-collapse-title[aria-expanded="true"] > svg { transform: rotate(90deg); }
+.ap-collapse-title > svg { flex-shrink: 0; }
+.ap-root section:has(> :is(.ap-section-heading,header) > :is(h2,h3) > .ap-collapse-title[aria-expanded="false"]) > :not(header,.ap-section-heading),
+.ap-root header:has(> h3 > .ap-collapse-title[aria-expanded="false"]) > :is(.ap-trend-views,.lw-metric) { display: none; }
+.ap-root .ap-dashboard-directory .ap-status--warning { color: #874f09; }

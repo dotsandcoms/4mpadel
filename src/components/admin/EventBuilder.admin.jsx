@@ -1,4 +1,4 @@
-import { SAPA_STATUSES, SAPA_LICENSE_TIERS, sapaTierFields } from './eventSapaTier.js';
+import { SAPA_STATUSES, SAPA_LICENSE_TIERS, sapaTierFields, tournamentPolicy, prepareSapaSubmission } from './eventSapaTier.js';
 import DivisionLatePayments from './DivisionLatePayments.jsx';
 import { useTableSort } from '../../pages/admin-preview/useTableSort.jsx';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
@@ -763,6 +763,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
     const privateWeekly = allowWeeklyDrafts && !isEditing;
     const [step, setStep] = useState(1);
     const [form, setForm] = useState(blankForm);
+    const policy = tournamentPolicy(form.sapa_status, activeEvent, organisation, form.is_weekly || form.is_league);
+    const sendRules = policy.sendRules && (activeEvent?.sapa_rules_status !== 'accepted'
+        || ['rules_regs','start_date','end_date','organisation_id','sapa_status'].some(key => (activeEvent[key] ?? '') !== (form[key] ?? '')));
     const [divisions, setDivisions] = useState([emptyDivision()]);
     const [rawTiers, setRankingTiers] = useState([]);
     const sapaSchedule = useMemo(() => sapaBuilderSchedule(rawTiers, form.start_date), [rawTiers, form.start_date]);
@@ -1446,8 +1449,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         if (tier === 'None') pointsTouchedRef.current = false;
         const pointsTouched = pointsTouchedRef.current;
         const requiresLicense = SAPA_LICENSE_TIERS.has(tier);
-        const changeLicense = requiresLicense !== SAPA_LICENSE_TIERS.has(form.sapa_status)
-            && !licenseDefaultTouchedRef.current;
+        const locked = tournamentPolicy(tier, activeEvent, organisation, form.is_weekly || form.is_league).licence != null;
+        const changeLicense = locked || (requiresLicense !== SAPA_LICENSE_TIERS.has(form.sapa_status)
+            && !licenseDefaultTouchedRef.current);
         setForm((prev) => ({
             ...prev,
             ...sapaTierFields(prev, tier, sapaSchedule, { isEditing, pointsTouched }),
@@ -1455,8 +1459,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         }));
         // A new draft can revert the automatic licence without changing saved
         // division rules or an organiser's explicit choice.
-        if (changeLicense && (requiresLicense || !isEditing)) {
-            setDivisions((prev) => prev.map((division) => division._licenseOverride
+        if (changeLicense && (locked || requiresLicense || !isEditing)) {
+            setDivisions((prev) => prev.map((division) => !locked && division._licenseOverride
                 ? division : { ...division, license_required: requiresLicense }));
         }
     };
@@ -2044,6 +2048,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             if (!/^https?:\/\//i.test(form.external_payment_url || '')) errors.push('Enter a complete external payment URL beginning with http:// or https://');
             warnings.push('External-payment registrations stay pending until an event admin confirms payment');
         }
+        if (policy.licence != null && !organisation?.id && !form.organisation_id) errors.push('Select the host organisation for this SAPA tournament.');
+        if (sendRules && !form.rules_regs?.replace(/<[^>]*>/g, '').trim()) errors.push('Enter the rules for the organiser to accept.');
         if (!nativeTournamentOnly && !form.is_weekly && form.sanction_requested && !form.federation_id) {
             errors.push('Select a federation for sanctioning');
         }
@@ -2244,6 +2250,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             // Weekly edits keep form.is_visible (cascade via persistWeeklySeriesUpdate)
         }
 
+        if (!nativeTournamentOnly) prepareSapaSubmission(payload, policy, activeEvent, mode);
         // Finished Gold / Super Gold / Major events auto-enter Recent Results.
         if (!isWeekly && isRecentResultsAutoTier(payload.sapa_status) && isCalendarEventFinished(payload)
             && (!organisation || payload.sanction_status === 'approved')) {
@@ -2266,7 +2273,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
         format: d.format || null,
         entries_close_at: safeISOString(d.entries_close_at),
         allow_payments_after_close: d.allow_payments_after_close ?? null,
-        license_required: !!d.license_required,
+        license_required: policy.licence ?? !!d.license_required,
         scoring_point: d.scoring_point || form.scoring_point || 'golden',
         age_category: d.age_category || null,
         gender: d.gender || null,
@@ -2766,8 +2773,9 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             await reloadDivisionsForEvent(eventId);
 
             toast.success(
-                organisation && (savedEvent?.sanction_status ?? payload.sanction_status) === 'pending'
-                    ? 'Event under review by 4M'
+                sendRules && mode !== 'draft' ? 'Rules sent to the organiser for acceptance'
+                : organisation && (savedEvent?.sanction_status ?? payload.sanction_status) === 'pending'
+                    ? 'Event under review by SAPA'
                     : organisation
                     ? (wasNew
                         ? (mode === 'draft'
@@ -3232,7 +3240,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                 <>
                                                     <div>
                                                         <label className={labelClass}>SAPA Status</label>
-                                                        <SelectMenu searchable={previewTheme} value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES} />
+                                                        <SelectMenu searchable={previewTheme} value={form.sapa_status} onChange={handleSapaStatusChange} options={policy.hostTiers} />
                                                         {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                                     </div>
                                                     <div>
@@ -4154,7 +4162,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                                                 <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
                                                     <span className="text-sm font-medium text-gray-200">License required for event</span>
-                                                    <input type="checkbox" name="license_required_default" checked={!!form.license_required_default} onChange={handleInput} className="accent-padel-green w-5 h-5" />
+                                                    <input type="checkbox" name="license_required_default" disabled={policy.licence != null} checked={policy.licence ?? !!form.license_required_default} onChange={handleInput} className="accent-padel-green w-5 h-5" />
                                                 </label>
                                                 <label className="flex items-center justify-between bg-[#1a1a1a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
                                                     <span className="text-sm font-medium text-gray-200">Allow temporary license</span>
@@ -4163,7 +4171,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                             </div>
                                             <button
                                                 type="button"
-                                                onClick={applyLicenseToAll}
+                                                disabled={policy.licence != null} onClick={applyLicenseToAll}
                                                 className="w-full border border-dashed border-white/20 text-gray-300 rounded-xl py-3 font-bold flex items-center justify-center gap-2 hover:border-padel-green hover:text-padel-green transition-colors"
                                             >
                                                 <Shield size={16} /> Apply license requirement to all divisions
@@ -4378,7 +4386,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                     />
                                                 </div>
                                                 <button type="button" onClick={applyStandardPrice} className="bg-white/10 text-white px-3 py-3 rounded-lg text-xs font-bold hover:bg-white/20">Apply price</button>
-                                                <button type="button" onClick={applyLicenseToAll} className="bg-white/10 text-white px-3 py-3 rounded-lg text-xs font-bold hover:bg-white/20">Apply license</button>
+                                                <button type="button" disabled={policy.licence != null} onClick={applyLicenseToAll} className="bg-white/10 text-white px-3 py-3 rounded-lg text-xs font-bold hover:bg-white/20">Apply license</button>
                                                 <div className="flex-1 min-w-[160px]">
                                                     <label className={labelClass}>Close date (bulk)</label>
                                                     <input
@@ -4563,7 +4571,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                                     <div className="flex items-end">
                                                                         <label className="flex items-center justify-between w-full bg-[#0a0a0a] border border-white/10 rounded-xl px-4 py-3 cursor-pointer">
                                                                             <span className="text-sm font-medium text-gray-200">License required</span>
-                                                                            <input type="checkbox" checked={d.license_required} onChange={(e) => updateDivision(d._key, { license_required: e.target.checked })} className="accent-padel-green w-4 h-4" />
+                                                                            <input type="checkbox" disabled={policy.licence != null} checked={policy.licence ?? d.license_required} onChange={(e) => updateDivision(d._key, { license_required: e.target.checked })} className="accent-padel-green w-4 h-4" />
                                                                         </label>
                                                                     </div>
                                                                     <div className="md:col-span-3">
@@ -4630,7 +4638,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                         {selectedFederationIsSapa && (
                                                             <div>
                                                                 <label className={labelClass}>SAPA tier</label>
-                                                                <SelectMenu searchable={previewTheme} value={form.sapa_status} onChange={handleSapaStatusChange} options={SAPA_STATUSES} />
+                                                                <SelectMenu searchable={previewTheme} value={form.sapa_status} onChange={handleSapaStatusChange} options={policy.hostTiers} />
                                                                 {form.sapa_status === 'None' && <p className="mt-1 text-xs text-gray-400">No SAPA ranking points.</p>}
                                                                 {organisation && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                                             </div>
@@ -4660,7 +4668,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                     {selectedFederationIsSapa && SAPA_LICENSE_TIERS.has(form.sapa_status) && (
                                                         <div className="flex items-start gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-xs leading-relaxed text-sky-100">
                                                             <Shield size={16} className="mt-0.5 shrink-0 text-sky-300" />
-                                                            <p>SAPA licence required is preselected for divisions in Gold, Super Gold and Major events. You can still override individual divisions.</p>
+                                                            <p>Every division requires a valid SAPA licence. The organiser must accept the rules before listing.</p>
                                                         </div>
                                                     )}
                                                 </>
@@ -5160,7 +5168,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     </div>
                                 ) : (
                                     <div className="rounded-xl border border-padel-green/30 bg-padel-green/10 px-4 py-3 text-sm text-padel-green font-semibold flex items-center gap-2">
-                                        <Check size={16} /> {needs4MReview ? 'Ready for 4M review' : 'Ready to publish — no blocking issues found.'}
+                                        <Check size={16} /> {sendRules ? 'Ready for organiser acceptance' : needs4MReview ? 'Ready for SAPA review' : 'Ready to publish — no blocking issues found.'}
                                     </div>
                                 )}
 
@@ -5352,7 +5360,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     )
                                 )}
 
-                                {!needs4MReview && publicEventLink && !(privateWeekly && form.is_weekly) && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
+                                {!sendRules && !needs4MReview && publicEventLink && !(privateWeekly && form.is_weekly) && <div className="rounded-xl border border-white/10 bg-black/20 p-4">
                                     <p className="text-gray-400 text-xs font-bold uppercase tracking-wide">Event link</p>
                                     <div className="mt-2 flex items-center gap-2">
                                         <code className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-xs text-gray-300">{publicEventLink}</code>
@@ -5369,7 +5377,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
 
                                 {organisation && (
                                     <div className="bg-padel-green/5 border border-padel-green/20 rounded-xl px-4 py-3 text-xs text-padel-green font-semibold">
-                                        {needs4MReview ? '4M must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
+                                        {sendRules ? 'The host organisation must accept the rules before publication.' : needs4MReview ? 'SAPA must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
                                     </div>
                                 )}
                             </div>
@@ -5436,11 +5444,11 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                         type="button"
                                         onClick={() => handleSave('publish', { stayOpen: true })}
                                         disabled={saving || uploadingCover || reviewIssues.errors.length > 0}
-                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : needs4MReview ? 'Submit for 4M review' : (!nativeTournamentOnly && form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
+                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : sendRules ? 'Send rules to organiser' : needs4MReview ? 'Submit for SAPA review' : (!nativeTournamentOnly && form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"
                                     >
                                         {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                                        {saving ? 'Saving...' : needs4MReview ? (underReview ? 'Update submission' : 'Submit for 4M review')
+                                        {saving ? 'Saving...' : sendRules ? 'Send rules to organiser' : needs4MReview ? (underReview ? 'Update submission' : 'Submit for SAPA review')
                                             : !nativeTournamentOnly && form.sanction_requested ? 'Submit for approval'
                                             : isEditing && !(organisationBound && activeEvent.is_visible === false && (!form.is_weekly || form.is_visible)) ? 'Update event' : 'Publish event'}
                                     </button>

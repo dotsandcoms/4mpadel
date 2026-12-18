@@ -1,3 +1,5 @@
+import { PLAYING_LEVELS } from '../../utils/playingLevel.js';
+import { ageFromBirthDate, profileToday } from '../../utils/profileDetails.js';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -13,13 +15,12 @@ import { uploadPlayerProfilePhoto } from './playerProfilePhoto';
 import PrivatePlayerProfileEditor from './PrivatePlayerProfileEditor';
 import PrivatePlayerIdentityEditor from './PrivatePlayerIdentityEditor';
 import './PlayerProfileEditDialog.css';
-import { createPlayerAccountProfile, playerCreationPayload, verifyPlayerAccountAccess } from './playerAccountActions';
+import { createPlayerAccountProfile, validateNewPlayerIdentity, playerCreationPayload, verifyPlayerAccountAccess } from './playerAccountActions';
 
 // Exact control values from the existing PlayerManager editor.
 const BRANDS = ['Adidas', 'Babolat', 'Bull Padel', 'Nox', 'Varlion', 'Oxdog', 'Wilson', 'Head', 'Siux'];
 const REGIONS = ['Eastern Cape', 'Free State', 'Gauteng', 'KwaZulu-Natal', 'Limpopo', 'Mpumalanga', 'Northern Cape', 'North West', 'Western Cape'];
-const CATEGORIES = { "Men's": ["Men's Open (Pro/Elite)", "Men's Advanced", "Men's Intermediate", "Men's 35+", "Men's Juniors"], Ladies: ['Ladies Open (Pro/Elite)', 'Ladies Advanced', 'Ladies Intermediate', 'Ladies 35+', 'Ladies Juniors'] };
-const labels = { player_team: 'Player team', playing_hand: 'Playing hand', court_side: 'Court side', name: 'Full name', email: 'Email', contact_number: 'Contact number', instagram_link: 'Instagram', nationality: 'Nationality', racket_brand: 'Racket brand', bio: 'Biography', rank_label: 'Rank label', points: 'Points', win_rate: 'Win rate', age_group: 'Age group', category: 'Category', region: 'Region', level: 'Level', home_club: 'Home club', club_id: 'Club link', gender: 'Gender', sponsors: 'Sponsors', image_url: 'Player photo', approved: 'Approved', license_type: 'Licence status', paid_registration: 'Paid registration' };
+const labels = { player_team: 'Player team', playing_hand: 'Playing hand', court_side: 'Court side', name: 'Full name', email: 'Email', contact_number: 'Contact number', instagram_link: 'Instagram', nationality: 'Nationality', racket_brand: 'Racket brand', bio: 'Biography', rank_label: 'Rank label', points: 'Points', win_rate: 'Win rate', age_group: 'Age group', category: 'Playing level', region: 'Region', level: 'Level', home_club: 'Home club', club_id: 'Club link', gender: 'Gender', sponsors: 'Sponsors', image_url: 'Player photo', approved: 'Approved', license_type: 'Licence status', paid_registration: 'Paid registration' };
 const display = (value, key) => key === 'player_team' ? (ADMIN_PLAYER_TEAMS[value] || 'No team') : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value ?? '') || 'Not set';
 
 function GalleryPreview({ url, position }) {
@@ -131,6 +132,7 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
   const submit = async event => {
     event.preventDefault(); if (lock.current || blocked) return;
     try {
+      if (creating) validateNewPlayerIdentity(draft);
       const patch = creating ? playerCreationPayload(draft, clubs) : profilePatch(original, draft, clubs);
       const hasGalleryChanges = !creating && planPlayerGallery(original.additional_images, galleryChanges).changed;
       if (Object.hasOwn(patch, 'player_team') && !canEditTeam) { setError('Only super admins can change the team.'); return; }
@@ -170,9 +172,17 @@ export default function PlayerProfileEditDialog({ player, client, onClose, onSav
           onClick={() => openPrivate('identity')}>ID or passport</button>}
       </div>}</div>
       {!creating && <div className="pp-private-save-status" role="status">{privateNotice}</div>}
-      <div className="pp-form-grid">{input('name')}{input('email', 'email')}{input('contact_number', 'tel')}{input('instagram_link')}{input('nationality')}{select('gender', ['Male', 'Female'])}{input('age_group')}</div></section>
+      <div className="pp-form-grid">{input('name')}{input('email', 'email')}{input('contact_number', 'tel')}{input('instagram_link')}{input('nationality')}{select('gender', ['Male', 'Female'])}{input('age_group')}
+        {creating && <>
+          <label>ID or passport number (private)<input type="text" name="identity" required autoComplete="off" maxLength={50}
+            value={draft.identity || ''} onChange={e => change('identity', e.target.value)} /></label>
+          <label>Date of birth (private)<input name="birth" type="date" required min="1900-01-01" max={profileToday()}
+            value={draft.birth || ''} onChange={e => change('birth', e.target.value)} /></label>
+          <label>Age<output>{ageFromBirthDate(draft.birth) ?? 'Enter a birth date'}</output></label>
+        </>}
+      </div></section>
       <section><h3>Playing profile</h3><div className="pp-form-grid">
-        <label>Category<SearchableDropdown name="category" value={draft.category || ''} onChange={e => change('category', e.target.value)}><option value="">Select Category</option>{draft.category && !Object.values(CATEGORIES).flat().includes(draft.category) && <option>{draft.category}</option>}{Object.entries(CATEGORIES).map(([group, values]) => <optgroup label={group} key={group}>{values.map(value => <option key={value}>{value}</option>)}</optgroup>)}</SearchableDropdown></label>
+        {select('category', PLAYING_LEVELS, 'Select playing level')}
         {select('region', REGIONS, 'Select Region')}{input('level')}
         {!actingForPlayer && (creating ? playerTeamsAvailable : Object.hasOwn(original, 'player_team')) && (
           <label>Player team<SearchableDropdown name="player_team" aria-label="Player team" value={draft.player_team}

@@ -1,3 +1,4 @@
+import { birthDateError } from '../../utils/profileDetails.js';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { PROFILE_FIELDS, profilePatch } from './playerProfileEdit.js';
 import { readAll } from './playersData.js';
@@ -11,12 +12,23 @@ export function playerCreationPayload(draft, clubs = []) {
   const fields = Object.hasOwn(payload, 'player_team') ? [...PROFILE_FIELDS, 'player_team'] : PROFILE_FIELDS;
   return Object.fromEntries(fields.map(key => [key, key in payload ? payload[key] : key === 'points' ? 0 : key === 'sponsors' ? '[]' : key === 'club_id' || ['playing_hand', 'court_side'].includes(key) ? null : key === 'approved' ? true : '']));
 }
+export function validateNewPlayerIdentity(draft) {
+  if (!draft.identity?.trim() || draft.identity.trim().length > 50) throw new Error('Enter an ID or passport number.');
+  const issue = birthDateError(draft.birth);
+  if (issue) throw new Error(issue);
+}
+
 export async function createPlayerAccountProfile(client, draft, clubs, context) {
+  validateNewPlayerIdentity(draft);
   const payload = playerCreationPayload(draft, clubs);
   await verifyPlayerAccountAccess(client, context);
   if (!context.isCurrent()) throw new Error('The account context changed. Reopen this action.');
-  const { data, error } = await client.from('players').insert([payload]).select(['id', ...Object.keys(payload)].join(',')).single();
-  if (error || !/^[1-9]\d*$/.test(String(data?.id)) || !Number.isSafeInteger(Number(data.id)) || Object.entries(payload).some(([key, value]) => data[key] !== value)) throw new Error('Creation could not be confirmed. Close and refresh the directory before trying again to avoid a duplicate.');
+  const created = await client.rpc('admin_create_player', {
+    p_profile: payload, p_identity: draft.identity.trim(), p_birth: draft.birth,
+  });
+  if (created.error || !created.data || !context.isCurrent()) throw new Error('Creation could not be confirmed. Refresh the directory before trying again.');
+  const { data, error } = await client.from('players').select(['id', 'age', 'created_at', ...Object.keys(payload)].join(',')).eq('id', created.data).single();
+  if (error || String(data?.id) !== String(created.data) || !/^[1-9]\d*$/.test(String(data?.id)) || !Number.isSafeInteger(Number(data.id)) || Object.entries(payload).some(([key, value]) => data[key] !== value)) throw new Error('Creation could not be confirmed. Close and refresh the directory before trying again to avoid a duplicate.');
   return data;
 }
 

@@ -167,10 +167,33 @@ create table public.payment_refunds(id uuid primary key default gen_random_uuid(
     processed_at timestamptz,paystack_refund_id text);
 
 \ir ../supabase/migrations/20261218052431_sapa_event_finalisation.sql
+
+-- Install the entry and approval checks on top of the real profile and payout checks.
+alter table public.calendar add is_manual boolean default false, add is_weekly boolean default false,
+    add venue text, add entry_fee numeric, add rules_regs text default 'Tournament rules',
+    add sanction_status text default 'approved', add federation_sanction_status text, add rejection_notes text,
+    add is_visible boolean default true, add license_required_default boolean,
+    add registration_closes_at timestamptz default now()-interval '5 days';
+alter table public.tournament_divisions add license_required boolean;
+create table public.organisations(id uuid primary key, status text);
+create table public.organisation_members(organisation_id uuid, user_email text, role text);
+insert into public.organisations select organisation_id,'approved' from public.calendar where id=1;
+insert into public.organisation_members select id,'host','owner' from public.organisations;
+\ir ../supabase/migrations/20261218052550_sapa_event_lifecycle.sql
 update public.tournament_divisions set ranking_category=null;
 select pg_temp.check_true(public.event_settlement_status('{1}')->0 @> '{"hold":"rankings","missing_setup":1,"review_key":null}','missing ranking category');
 select pg_temp.denied('insert into banking_private.payout_requests(event_id) values(1)','on hold');
 update public.tournament_divisions set ranking_category='A';
+-- Bring the completed fixture into the workflow. Results alone cannot release a payment.
+update public.calendar set is_manual=true,sapa_rules_status='pending' where id=1;
+select pg_temp.check_true(public.event_settlement_status('{1}')->0->>'hold'='event','waiting for host acceptance');
+select pg_temp.denied('insert into banking_private.payout_requests(event_id) values(1)','on hold');
+set local test.actor='host';
+select public.decide_sapa_event(id,sapa_review_key,'accept') from public.calendar where id=1;
+set local test.actor='admin';
+select pg_temp.check_true(public.event_settlement_status('{1}')->0->>'hold'='event','waiting for entry review');
+insert into public.event_registrations(event_id,status,division) values(1,'registered','Open');
+select public.decide_sapa_event(id,sapa_review_key,'proceed') from public.calendar where id=1;
 set local role anon;
 select pg_temp.check_true(public.sapa_profile_event_points(7)='[]','unapproved points hidden');
 select pg_temp.check_true(not has_function_privilege('anon','public.confirm_manual_cancellation_refund(bigint,uuid,numeric,text)','execute'),'no public repayment');

@@ -1,3 +1,4 @@
+import { PLAYING_LEVELS, playingLevel } from '../utils/playingLevel.js';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
 import { MAX_PLAYER_GALLERY_PHOTOS } from '../utils/playerGallery';
@@ -1194,6 +1195,10 @@ const PlayerProfile = () => {
         if (!player && isImpersonating) return;
         if (proofUploading) { showMessage('Wait for your proof to finish uploading.', 'error'); return; }
         if (player && !detailsReady) { showMessage(detailsError || 'Wait for your private profile details to load.', 'error'); return; }
+        if ((!player || player.id_number) && !formData.id_number.trim()) {
+            showMessage('Enter your ID or passport number.', 'error');
+            return;
+        }
         const detailsIssue = birthDateError(formData.date_of_birth) || playtomicDetailsError(formData);
         if (detailsIssue) { showMessage(detailsIssue, 'error'); return; }
         setSaving(true);
@@ -1221,7 +1226,7 @@ const PlayerProfile = () => {
             sponsors: sponsorsJson,
             image_url: formData.image_url,
             category: formData.category,
-            id_number: formData.id_number,
+            id_number: formData.id_number.trim(),
             instagram_link: formData.instagram_link,
             region: formData.region,
             racket_brand: formData.racket_brand,
@@ -1240,7 +1245,7 @@ const PlayerProfile = () => {
                     p_name: formData.name.trim(),
                     p_contact: formData.contact_number.trim(),
                     p_category: 'Unranked',
-                    p_gender: null, p_nationality: null, p_id_number: null, p_bio: null,
+                    p_gender: null, p_nationality: null, p_id_number: formData.id_number.trim(), p_bio: null,
                     p_home_club: null, p_sponsors: null, p_region: null,
                     p_paid_registration: false, p_license_type: 'none',
                     p_image_url: null, p_racket_brand: null, p_club_id: null
@@ -1754,12 +1759,13 @@ const PlayerProfile = () => {
             <div className="min-h-screen bg-black flex items-center justify-center px-5 pt-24 pb-12 text-white">
                 <div className="w-full max-w-md">
                     <h2 className="text-2xl font-bold mb-2">Complete your player profile</h2>
-                    <p className="text-sm text-gray-400 mb-6">Add your full name, mobile number, date of birth and Playtomic level to complete your player profile.</p>
+                    <p className="text-sm text-gray-400 mb-6">Add your full name, mobile number, ID or passport number, date of birth and Playtomic level to complete your player profile.</p>
                     {message && <p role="alert" className="mb-4 text-sm text-red-300">{message.text}</p>}
                     {isImpersonating ? <p className="text-gray-400">We couldn't find a player profile for this account.</p> : <form onSubmit={handleSave} className="space-y-4">
                         <label className="block text-sm">Full name<input required autoComplete="name" value={formData.name} onChange={e => setFormData(previous => ({ ...previous, name: e.target.value }))} className="mt-2 block w-full rounded-md border border-white/20 bg-neutral-950 p-3" /></label>
                         <label className="block text-sm">Email address<input readOnly type="email" autoComplete="email" value={formData.email} className="mt-2 block w-full rounded-md border border-white/20 bg-neutral-950 p-3 text-gray-400" /></label>
                         <label className="block text-sm">Mobile number<input required type="tel" autoComplete="tel" value={formData.contact_number} onChange={e => setFormData(previous => ({ ...previous, contact_number: e.target.value }))} className="mt-2 block w-full rounded-md border border-white/20 bg-neutral-950 p-3" /></label>
+                        <label className="block text-sm">ID or passport number<input required autoComplete="off" maxLength={50} value={formData.id_number} onChange={e => setFormData({ ...formData, id_number: e.target.value })} className="mt-2 w-full rounded-md border border-white/20 bg-white/5 px-3 py-2" /></label>
                         <BirthDateField value={formData.date_of_birth} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
                         <PlayerProfileDetailsFields signupUserId={signupUserId} value={formData} onChange={setFormData} disabled={saving} onBusyChange={setProofUploading} />
                         <button disabled={saving || proofUploading} type="submit" className="w-full rounded-md bg-padel-green px-4 py-3 font-semibold text-black disabled:opacity-50">{saving ? 'Saving…' : 'Save player profile'}</button>
@@ -2751,7 +2757,7 @@ const PlayerProfile = () => {
                                                         Division
                                                     </span>
                                                     <p className="text-[11px] font-black text-white truncate mt-1">
-                                                        {player.category || 'Not Set'}
+                                                        {playingLevel(player.category) || 'Not Set'}
                                                     </p>
                                                 </div>
                                             </div>
@@ -3144,7 +3150,7 @@ const PlayerProfile = () => {
 
                                         <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
                                             <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Division</p>
-                                            <p className="text-xl font-bold text-padel-green uppercase">{player.category || 'Unassigned'}</p>
+                                            <p className="text-xl font-bold text-padel-green uppercase">{playingLevel(player.category) || 'Unassigned'}</p>
                                         </div>
                                     </motion.div>
                                 )}
@@ -3589,7 +3595,7 @@ const PlayerProfile = () => {
 
                                                 <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
                                                     <p className="text-[10px] font-black text-gray-500 uppercase tracking-widest mb-1">Division</p>
-                                                    <p className="text-xl font-bold text-padel-green uppercase">{player.category || 'Unassigned'}</p>
+                                                    <p className="text-xl font-bold text-padel-green uppercase">{playingLevel(player.category) || 'Unassigned'}</p>
                                                 </div>
                                             </div>
                                         </motion.div>
@@ -3977,8 +3983,8 @@ const PlayerProfile = () => {
                                                                     <p className="text-lg font-bold text-white">{player.home_club || 'Not set'}</p>
                                                                 </div>
                                                                 <div className="space-y-1">
-                                                                    <p className="text-[10px] font-black uppercase tracking-widest text-padel-green">Category / Division</p>
-                                                                    <p className="text-lg font-bold text-padel-green uppercase">{player.category || 'Unassigned'}</p>
+                                                                    <p className="text-[10px] font-black uppercase tracking-widest text-padel-green">Playing level</p>
+                                                                    <p className="text-lg font-bold text-padel-green uppercase">{playingLevel(player.category) || 'Unassigned'}</p>
                                                                 </div>
                                                                 <div className="space-y-1">
                                                                     <p className="text-[10px] font-black uppercase tracking-widest text-padel-green">Region</p>
@@ -4267,25 +4273,16 @@ const PlayerProfile = () => {
                                                                     </div>
                                                                 </div>
                                                                 <div className="space-y-2">
-                                                                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-[0.3em] ml-2">Category / Division</label>
+                                                                    <label className="text-[10px] font-black text-gray-500 uppercase tracking-[0.3em] ml-2">Playing level</label>
                                                                     <div className="relative">
                                                                         <Briefcase className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-600" size={18} />
                                                                         <select
-                                                                            value={formData.category}
+                                                                            value={playingLevel(formData.category)}
                                                                             onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                                                                             className="w-full bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-2xl pl-12 pr-10 py-4 text-white focus:outline-none focus:border-padel-green/50 focus:bg-white/[0.05] hover:border-white/20 transition-all font-bold appearance-none cursor-pointer"
                                                                         >
-                                                                            <option value="" disabled>Select Category</option>
-                                                                            <optgroup label="Men's" className="bg-[#0a0a0a]">
-                                                                                <option value="Men's Open (Pro/Elite)">Men's Open (Pro/Elite)</option>
-                                                                                <option value="Men's Advanced">Men's Advanced</option>
-                                                                                <option value="Men's Intermediate">Men's Intermediate</option>
-                                                                            </optgroup>
-                                                                            <optgroup label="Ladies" className="bg-[#0a0a0a]">
-                                                                                <option value="Ladies Open (Pro/Elite)">Ladies Open (Pro/Elite)</option>
-                                                                                <option value="Ladies Advanced">Ladies Advanced</option>
-                                                                                <option value="Ladies Intermediate">Ladies Intermediate</option>
-                                                                            </optgroup>
+                                                                            <option value="" disabled>Select playing level</option>
+                                                                            {PLAYING_LEVELS.map(level => <option key={level} className="bg-[#0a0a0a]">{level}</option>)}
                                                                         </select>
                                                                         <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-gray-600">
                                                                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -5515,25 +5512,16 @@ const PlayerProfile = () => {
                                                 </div>
 
                                                 <div className="space-y-1.5">
-                                                    <label className="text-[9px] md:text-[10px] font-black text-gray-500 uppercase tracking-[0.3em] ml-3 md:ml-4">Category / Division</label>
+                                                    <label className="text-[9px] md:text-[10px] font-black text-gray-500 uppercase tracking-[0.3em] ml-3 md:ml-4">Playing level</label>
                                                     <div className="relative">
                                                         <Briefcase className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-600 w-4 h-4 md:w-5 md:h-5" />
                                                         <select
-                                                            value={formData.category}
+                                                            value={playingLevel(formData.category)}
                                                             onChange={(e) => setFormData({ ...formData, category: e.target.value })}
                                                             className="w-full bg-white/[0.03] backdrop-blur-md border border-white/10 rounded-xl md:rounded-2xl pl-11 md:pl-12 pr-10 py-3 md:py-4 text-white focus:outline-none focus:border-padel-green/50 focus:bg-white/[0.05] hover:border-white/20 transition-all font-bold appearance-none cursor-pointer text-xs md:text-sm"
                                                         >
-                                                            <option value="" disabled className="bg-[#0a0a0a] text-white">Select Category</option>
-                                                            <optgroup label="Men's" className="bg-[#0a0a0a]">
-                                                                <option value="Men's Open (Pro/Elite)" className="bg-[#0a0a0a] text-white">Men's Open (Pro/Elite)</option>
-                                                                <option value="Men's Advanced" className="bg-[#0a0a0a] text-white">Men's Advanced</option>
-                                                                <option value="Men's Intermediate" className="bg-[#0a0a0a] text-white">Men's Intermediate</option>
-                                                            </optgroup>
-                                                            <optgroup label="Ladies" className="bg-[#0a0a0a]">
-                                                                <option value="Ladies Open (Pro/Elite)" className="bg-[#0a0a0a] text-white">Ladies Open (Pro/Elite)</option>
-                                                                <option value="Ladies Advanced" className="bg-[#0a0a0a] text-white">Ladies Advanced</option>
-                                                                <option value="Ladies Intermediate" className="bg-[#0a0a0a] text-white">Ladies Intermediate</option>
-                                                            </optgroup>
+                                                            <option value="" disabled>Select playing level</option>
+                                                            {PLAYING_LEVELS.map(level => <option key={level} className="bg-[#0a0a0a]">{level}</option>)}
                                                         </select>
                                                         <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 text-padel-green/75 pointer-events-none w-4 h-4 md:w-5 md:h-5" />
                                                     </div>

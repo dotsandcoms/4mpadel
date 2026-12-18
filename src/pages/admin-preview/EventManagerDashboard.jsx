@@ -1,3 +1,7 @@
+import { useEventColumns } from './useEventColumns.jsx';
+import { eventTier } from './eventManagerData.js';
+import { TierFilter } from './EventTableControls.jsx';
+import { SAPA_STATUSES } from '../../components/admin/eventSapaTier.js';
 import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -37,12 +41,13 @@ function compareOpenEvents(left, right) {
 const Badge = ({ tone = 'neutral', children }) => <span className={`ap-status ap-status--${tone}`}>{children}</span>;
 export default function EventManagerDashboard({ events, registrations, go, canOpenCalendar = false, canReadSnapshots = false, client = supabase,
   session, scopeId = 'all', canBulkSyncRankedin = false, canRemoveEvents = false, showBronzeEvents, onShowBronzeEvents, onRefresh,
-  cache, refreshingEvents = false, canViewFinance = false, financialView = false }) {
+  cache, canOpenPlayers = false, canOpenLicences = false, refreshingEvents = false, canViewFinance = false, financialView = false }) {
   const platform = canViewFinance && scopeId === 'all' && canReadSnapshots && Boolean(session?.user?.id);
   const financial = platform && financialView;
   const financeEvents = useMemo(() => financial ? events.filter(event => event.finance_managed === true)
     .sort((a, b) => compareEventDates(b, a)) : [], [financial, events]);
   const [query, setQuery] = useState('');
+  const [tiers, setTiers] = useState([]);
   const [phase, setPhase] = useState(OPEN_EVENTS);
   const [localBronze, setLocalBronze] = useState(false);
   const showBronze = showBronzeEvents ?? localBronze;
@@ -93,7 +98,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     activeEventEntries(registrations).forEach(row => result.set(String(row.event_id), (result.get(String(row.event_id)) || 0) + 1));
     return result;
   }, [registrations]);
-  const table = useTableSort([
+  const definitions = [
     ['Event / organiser', row => [row.event_name, row.organisations?.name || row.organiser_name]],
     ['Dates / host club', row => Date.parse(row.start_date)], ['Event tier', row => row.sapa_status || 'Untiered'],
     ['Registration closes in', row => Date.parse(row.registration_closes_at)],
@@ -107,10 +112,13 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       return counts && [counts.full, counts.temp, counts.none];
     }, { pageOnly: true }],
     ['Event status', 'managerStage'],
-    ...(platform ? [['Next action', event => rowFor(event).action.label, { pageOnly: true }]] : []), [''],
-  ], { onChange: local => { if (!local) setPage(1); if (list.current) list.current.scrollTop = 0; } });
+    ...(platform ? [['Next action', event => rowFor(event).action.label, { pageOnly: true }]] : []),
+  ];
+  const columns = useEventColumns(definitions.map(([title]) => title));
+  const table = useTableSort([...columns.arrange(definitions), ['']], { onChange: local => { if (!local) setPage(1); if (list.current) list.current.scrollTop = 0; } });
   const search = query.toLowerCase();
-  const matching = managedEvents.filter(event => [event.event_name, event.venue, event.city, event.organisations?.name, event.organiser_name]
+  const matching = managedEvents.filter(event => (!tiers.length || tiers.includes(eventTier(event)))
+    && [event.event_name, event.venue, event.city, event.organisations?.name, event.organiser_name]
     .some(value => String(value || '').toLowerCase().includes(search)));
   const phaseMatches = phase ? matching.filter(event => matchesPhase(event, phase)) : matching;
   // The date filter can surface useful candidates while explicit completion is unknown.
@@ -194,14 +202,16 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       <p role="status">Checking settlement eligibility…</p>}
   </>;
   return <div className="em-workspace">
-    <header className="ap-page-heading"><div><p className="ap-kicker">Operate / Event manager</p><h1>Event manager</h1><p>{financial ? 'Entry fees, tournament reviews and organiser payments' : 'Registrations, playing days and match operations'}</p></div><div className="ap-heading-actions">
+    <header className="ap-page-heading"><div><p className="ap-kicker">Operate /</p><h1>Event Manager</h1><p>{financial ? 'Entry fees, tournament reviews and organiser payments' : 'Registrations, playing days and match operations'}</p></div><div className="ap-heading-actions">
       {financial && <button className="ap-secondary" disabled={loadingSummaries || refreshingEvents} onClick={onRefresh || refresh}><RefreshCw size={16} /> Refresh finances</button>}
       {canSyncRosters && <button type="button" data-tour="bulk-sync" className="ap-secondary" disabled={!bulkEvents.length} onClick={() => setBulk({ events: bulkEvents, client, userId: session.user.id })}><RefreshCw size={16} /> Bulk sync RankedIn rosters</button>}
       {canOpenCalendar && <button className="ap-primary" onClick={() => go('calendar')}><CalendarDays size={16} /> Calendar & setup <ArrowRight size={16} /></button>}
     </div></header>
-    {platform && <div className="ap-record-tabs" role="group" aria-label="Event Manager views">
+    {(platform || canOpenPlayers || canOpenLicences) && <div className="ap-record-tabs" role="group" aria-label="Event Manager views">
       <button type="button" aria-pressed={!financial} onClick={() => go('events')}>Dashboard</button>
-      <button type="button" aria-pressed={financial} onClick={() => go('events', { view: 'financial' })}>Financial view</button>
+      {canOpenPlayers && <button type="button" onClick={() => go('players', { view: 'directory' })}>Player directory</button>}
+      {canOpenLicences && <button type="button" onClick={() => go('licenses')}>Licences &amp; membership</button>}
+      {platform && <button type="button" aria-pressed={financial} onClick={() => go('events', { view: 'financial' })}>Financial view</button>}
     </div>}
     {financial ? <EventFinancialView events={financeEvents} snapshots={currentSnapshot?.data} checks={currentSnapshot?.checks}
       failed={Boolean(currentSnapshot?.error || currentSnapshot?.checkError)}
@@ -210,8 +220,18 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     <section className="ap-section em-directory" aria-label="Event list">
     <div className="ap-filter-bar">
       <label className="ap-filter-search"><Search size={17} /><span className="ap-visually-hidden">Search events</span><input value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} placeholder="Search event, organiser, venue or city" /></label>
-      {canReadSnapshots && <label className="em-bronze-filter"><input type="checkbox" role="switch" checked={showBronze} onChange={event => { (onShowBronzeEvents || setLocalBronze)(event.target.checked); setPage(1); }} /> Show Bronze events</label>}
-      <label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option>{OPEN_EVENTS}</option><option value="">All statuses</option>{eventStages.map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label></div>
+      {canReadSnapshots && <label className="em-bronze-filter"><input type="checkbox" role="switch" checked={showBronze} onChange={event => { const enabled = event.target.checked;
+        (onShowBronzeEvents || setLocalBronze)(enabled);
+        setTiers(values => enabled && values.length ? [...new Set([...values, 'Bronze'])] : values.filter(t => t !== 'Bronze'));
+        setPage(1); }} /> Show Bronze events</label>}
+      <label className="em-status-filter">Event status <SearchableDropdown value={phase} onChange={e => filter(e.target.value)}><option>{OPEN_EVENTS}</option><option value="">All statuses</option>{eventStages.map(value => <option key={value}>{value}</option>)}</SearchableDropdown></label>
+      <TierFilter selected={tiers} options={SAPA_STATUSES.slice(1).reverse().concat('None')} update={values => {
+        setTiers(values);
+        if (values.includes('Bronze') || tiers.includes('Bronze')) (onShowBronzeEvents || setLocalBronze)(values.includes('Bronze'));
+        setPage(1);
+      }} />
+      {columns.menu(table.reset)}
+    </div>
     {refreshingEvents && <p role="status" className="em-note">Refreshing event records…</p>}
     {checkingCompletion && listedEvents.length > 0 && <p role="status" className="em-note">Checking event status…{phase && (useProvisionalRows || phase === OPEN_EVENTS
       ? ' Showing all matching events until completion is verified.' : ' Showing date matches until completion is verified.')}</p>}
@@ -226,20 +246,23 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       const pending = !canReadSnapshots ? 'Sign in to view' : currentSnapshot?.error ? 'Unavailable' : 'Loading…';
       const money = amount => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 }).format(amount);
       return <tr key={event.id} className="pp-player-row" onClick={e => { if (!e.target.closest('button,a,dialog') && !globalThis.getSelection()?.toString()) go('event', { event }); }}>
-        <td><button className="ap-text-button" onClick={() => go('event', { event })}>{event.event_name || 'Unnamed event'}</button><small>{event.organisations?.name || event.organiser_name || 'Organiser not recorded'}</small></td>
-        <td>{dateLabel(event.start_date)}<small>{event.clubs?.short_name || event.clubs?.name || event.venue || event.city || 'Venue not recorded'}</small></td><td><Badge tone={tierTone(event.sapa_status)}>{event.sapa_status || 'Untiered'}</Badge></td>
-        <td>{deadline.tone === 'positive' ? <><strong className="em-deadline-days">{deadline.value}</strong><small>{deadline.label}</small></>
-          : <Badge tone={deadline.tone}>{deadline.value}{deadline.label && ` ${deadline.label}`}</Badge>}</td>
-        <td>{snapshot ? <><strong className="em-entries-total">{snapshot.entries}</strong><small className="em-paid">{snapshot.paidCount} paid</small>
+        {columns.arrange([
+          <td key="event" data-field="event"><button className="ap-text-button" onClick={() => go('event', { event })}>{event.event_name || 'Unnamed event'}</button><small>{event.organisations?.name || event.organiser_name || 'Organiser not recorded'}</small></td>,
+          <td key="date" data-field="date">{dateLabel(event.start_date)}<small>{event.clubs?.short_name || event.clubs?.name || event.venue || event.city || 'Venue not recorded'}</small></td>,
+          <td key="tier" data-field="tier"><Badge tone={tierTone(event.sapa_status)}>{event.sapa_status || 'Untiered'}</Badge></td>,
+          <td key="close" data-field="close">{deadline.tone === 'positive' ? <><strong className="em-deadline-days">{deadline.value}</strong><small>{deadline.label}</small></>
+          : <Badge tone={deadline.tone}>{deadline.value}{deadline.label && ` ${deadline.label}`}</Badge>}</td>,
+          <td key="entries" data-field="entries">{snapshot ? <><strong className="em-entries-total">{snapshot.entries}</strong><small className="em-paid">{snapshot.paidCount} paid</small>
           {snapshot.compedCount > 0 && <small className="em-comped">{snapshot.compedCount} comped</small>}</>
-          : canReadSnapshots ? <small>{pending}</small> : <strong className="em-entries-total">{entries.get(String(event.id)) || 0}</strong>}</td>
-        <td>{snapshot ? <><b className="em-money">{money(snapshot.collected)} / {money(snapshot.billed)}</b><small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>{money(snapshot.outstanding)} outstanding</small></> : <small>{pending}</small>}</td>
-        <td>{snapshot ? snapshot.uniquePlayersCount ? <div className="em-licences"><span className="em-full"><b>{snapshot.licenses.full}</b><small>Full</small></span><span className="em-temp"><b>{snapshot.licenses.temp}</b><small>Temp</small></span><span className="em-none"><b>{snapshot.licenses.none}</b><small>None</small></span></div> : <small>No players</small> : <small>{pending}</small>}</td>
-        <td><EventStage stage={row.stage || status} days={row.state?.days} />
-          {row.stage === 'Cancelled' && <small>{event.cancellation_refund_status === 'needs_attention' ? 'Refunds need attention' : 'Check refund progress'}</small>}</td>
-        {platform && <td>{currentSnapshot?.checks && currentSnapshot.data.has(Number(event.id))
+          : canReadSnapshots ? <small>{pending}</small> : <strong className="em-entries-total">{entries.get(String(event.id)) || 0}</strong>}</td>,
+          <td key="money" data-field="money">{snapshot ? <><b className="em-money">{money(snapshot.collected)} / {money(snapshot.billed)}</b><small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>{money(snapshot.outstanding)} outstanding</small></> : <small>{pending}</small>}</td>,
+          <td key="licence" data-field="licence">{snapshot ? snapshot.uniquePlayersCount ? <div className="em-licences"><span className="em-full"><b>{snapshot.licenses.full}</b><small>Full</small></span><span className="em-temp"><b>{snapshot.licenses.temp}</b><small>Temp</small></span><span className="em-none"><b>{snapshot.licenses.none}</b><small>None</small></span></div> : <small>No players</small> : <small>{pending}</small>}</td>,
+          <td key="stage" data-field="stage"><EventStage stage={row.stage || status} days={row.state?.days} />
+            {row.stage === 'Cancelled' && <small>{event.cancellation_refund_status === 'needs_attention' ? 'Refunds need attention' : 'Check refund progress'}</small>}</td>,
+          <td key="action" data-field="action">{platform && currentSnapshot?.checks && currentSnapshot.data.has(Number(event.id))
           ? <EventSettlementAction row={row} {...{ client, session, go, refresh }} />
-          : <small>{currentSnapshot?.checkError || currentSnapshot?.error ? 'Unavailable' : 'Checking…'}</small>}</td>}
+          : <small>{currentSnapshot?.checkError || currentSnapshot?.error ? 'Unavailable' : 'Checking…'}</small>}</td>,
+        ])}
         <td><div className="em-row-actions">
           <button type="button" className="ap-icon-button" aria-label={`Open ${event.event_name || 'event'}`} onClick={() => go('event', { event })}><ChevronRight size={16} aria-hidden="true" /></button>
           {canRemove && event.finance_managed === true && <button type="button" className="ap-icon-button" title="Remove from Event Manager"
@@ -248,7 +271,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
           </button>}
         </div></td>
       </tr>;
-    })}</tbody></table>{!filtered.length && <div className="em-guide"><h2>No matching events</h2><button className="ap-secondary" onClick={() => { setQuery(''); filter(''); }}>Clear filters</button></div>}</div>
+    })}</tbody></table>{!filtered.length && <div className="em-guide"><h2>No matching events</h2><button className="ap-secondary" onClick={() => { setQuery(''); setTiers([]); filter(''); }}>Clear filters</button></div>}</div>
     <nav className="ap-pagination" aria-label="Event pages"><span>{filtered.length ? (current - 1) * 50 + 1 : 0}–{Math.min(current * 50, filtered.length)} of {filtered.length} {filtered.length === 1 ? 'event' : 'events'}</span><div><button className="ap-secondary" disabled={current === 1} onClick={() => { setPage(current - 1); list.current.scrollTop = 0; }}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current === pages} onClick={() => { setPage(current + 1); list.current.scrollTop = 0; }}>Next</button></div></nav>
     </section>
     <details className="em-guide em-help">

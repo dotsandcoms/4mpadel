@@ -47,10 +47,12 @@ export const NATIONALITIES = [
 
 export const GENDERS = ['Male', 'Female'] as const;
 
-export const CATEGORIES = [
-  { group: "Men's", options: ["Men's Open (Pro/Elite)", "Men's Advanced", "Men's Intermediate"] },
-  { group: 'Ladies', options: ['Ladies Open (Pro/Elite)', 'Ladies Advanced', 'Ladies Intermediate'] },
-] as const;
+export const PLAYING_LEVELS = ['Beginner', 'Intermediate', 'Advanced', 'Open'] as const;
+
+export function playingLevel(value: string) {
+  const label = value.trim().replace(/^(?:men['’]s|ladies)\s+/i, '').replace(/^open\s*\(pro\/elite\)$/i, 'Open');
+  return PLAYING_LEVELS.find(level => level.toLowerCase() === label.toLowerCase()) || '';
+}
 
 export const RACKET_BRANDS = [
   'Adidas',

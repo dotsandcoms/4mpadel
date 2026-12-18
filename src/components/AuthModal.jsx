@@ -1,3 +1,4 @@
+import { PLAYING_LEVELS } from '../utils/playingLevel.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, Mail, Lock, User, Phone, CheckCircle, AlertCircle, Eye, EyeOff, Info, Camera, Upload, ChevronRight, Building, GraduationCap, Landmark, ChevronLeft } from 'lucide-react';
@@ -259,7 +260,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
                 setMessage({ type: 'error', text: 'Passwords do not match.' });
                 return;
             }
-            if (!firstName || !lastName || !contactNumber || !gender || !nationality || !idNumber || !region) {
+            if (!firstName || !lastName || !contactNumber || !gender || !nationality || !idNumber.trim() || !region) {
                 setMessage({ type: 'error', text: 'Please fill in all required fields for Step 1.' });
                 return;
             }
@@ -360,7 +361,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
             p_category: category || 'Unranked',
             p_gender: gender,
             p_nationality: nationality,
-            p_id_number: idNumber,
+            p_id_number: idNumber.trim(),
             p_bio: bio,
             p_home_club: clubId === 'Other' ? customClub : (clubId ? clubs.find(c => c.id === clubId)?.name : ''),
             p_sponsors: sponsors,
@@ -653,7 +654,7 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
                                                     <input
                                                         type="text"
                                                         placeholder="ID / Passport Number"
-                                                        value={idNumber}
+                                                        value={idNumber} maxLength={50}
                                                         onChange={(e) => setIdNumber(e.target.value)}
                                                         className="w-full bg-black/50 border border-white/10 rounded-xl py-3 px-4 text-white text-sm focus:outline-none focus:border-padel-green transition-all"
                                                         required
@@ -724,17 +725,8 @@ const AuthModal = ({ isOpen, onClose, initialTab = 'login', initialRegisterType 
                                                 className="w-full bg-black/50 border border-white/10 rounded-xl h-12 px-4 text-white focus:outline-none focus:border-padel-green transition-all appearance-none cursor-pointer"
                                                 required
                                             >
-                                                <option value="" disabled>Select Category</option>
-                                                <optgroup label="Men's" className="bg-[#0a0a0a]">
-                                                    <option value="Men's Open (Pro/Elite)">Men's Open (Pro/Elite)</option>
-                                                    <option value="Men's Advanced">Men's Advanced</option>
-                                                    <option value="Men's Intermediate">Men's Intermediate</option>
-                                                </optgroup>
-                                                <optgroup label="Ladies" className="bg-[#0a0a0a]">
-                                                    <option value="Ladies Open (Pro/Elite)">Ladies Open (Pro/Elite)</option>
-                                                    <option value="Ladies Advanced">Ladies Advanced</option>
-                                                    <option value="Ladies Intermediate">Ladies Intermediate</option>
-                                                </optgroup>
+                                                <option value="" disabled>Select playing level</option>
+                                                {PLAYING_LEVELS.map(level => <option key={level} className="bg-[#0a0a0a]">{level}</option>)}
                                             </select>
                                             <SearchableSelect
                                                 options={[...clubs.map(club => ({ label: club.name, value: club.id })), { label: "Other (Type your own)", value: "Other" }]}
