@@ -91,7 +91,7 @@ function RankingOverview({ embedded }: { embedded: boolean }) {
     {!embedded && [
       ['Play Tournaments', 'Compete in SAPA sanctioned events across various tiers, from Bronze up to Major.'],
       ['Earn Points', 'Your event tier, division and finish determine how many points you earn.'],
-      ['Climb the Ranks', 'Your best eight tournaments count towards your national ranking.'],
+      ['Climb the Ranks', 'SAPA Main counts your best 8 results over 12 months. From 2027, your best 10 events count.'],
     ].map(([title, body]) => (
       <View key={title} style={{ padding: 24, borderRadius: 24, borderWidth: 1, borderColor: '#16251f18', backgroundColor: '#16251f05', gap: 12 }}>
         <EventIcon name="trophy" size={28} />

@@ -22,9 +22,9 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
   const pointsLabel = points == null ? null : `${points.toLocaleString('en-ZA')} points`;
   const date = event.event_dates || formatEventRange(event.start_date, event.end_date);
   const today = localDay(new Date());
-  const onNow = event.event_status !== 'cancelled' && !!event.start_date && event.start_date.slice(0, 10) <= today && (event.end_date || event.start_date).slice(0, 10) >= today;
+  const onNow = event.sapa_rules_status !== 'pending' && event.event_status !== 'cancelled' && !!event.start_date && event.start_date.slice(0, 10) <= today && (event.end_date || event.start_date).slice(0, 10) >= today;
   return <View style={s.card}>
-    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${event.event_name}, ${date}`, event.is_sapa_pro_tour && 'SAPA Pro Tour', tier && `SAPA ${tier}`, pointsLabel, 'View event and entry options.'].filter(Boolean).join('. ')}
+    <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${event.event_name}, ${date}`, event.is_sapa_pro_tour && 'SAPA Pro Tour', tier && `SAPA ${tier}`, pointsLabel, event.sapa_rules_status === 'pending' ? 'Awaiting organiser confirmation.' : 'View event and entry options.'].filter(Boolean).join('. ')}
       android_ripple={{ color: b.surface }} style={s.main}>
       <EventArtwork posterUri={event.poster_image_url} uri={event.image || event.custom_image_url || event.image_url}
         event={event} style={s.poster} />
@@ -35,6 +35,7 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
           {!!tier && !event.is_sapa_pro_tour && <Text style={s.meta}>SAPA</Text>}
           {!!pointsLabel && <Text style={s.meta}>{pointsLabel}</Text>}
           {onNow && <Text style={s.live}>On now</Text>}
+          {event.sapa_rules_status === 'pending' && <Text style={[s.meta, { color: '#87520B' }]}>Awaiting organiser confirmation</Text>}
           {event.event_status === 'cancelled' && <Text style={[s.meta, { color: b.danger }]}>Cancelled</Text>}
           {event.registration_access === 'code' && <Text style={[s.meta, { color: '#87520B' }]}>Code required</Text>}
         </View>

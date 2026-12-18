@@ -137,6 +137,10 @@ test('early bird boundary matches website and preserves zero fees', () => {
 });
 test('registration respects event and division deadlines and cancellation', () => {
   assert.equal(registrationState(base, null, now), 'open');
+  const listed = { ...base, sapa_rules_status: 'pending', is_visible: true, sanction_status: 'draft' };
+  assert.equal(registrationState(listed, null, now), 'not-open');
+  assert.equal(registrationPaymentClosed(listed, null, now), true);
+  assert.equal(registrationState({ ...listed, sapa_rules_status: 'accepted', sanction_status: 'approved' }, null, now), 'open');
   assert.equal(registrationState({ ...base, registration_opens_at: '2026-09-08' }, null, now), 'not-open');
   assert.equal(registrationState(base, { entries_close_at: '2026-09-06' }, now), 'closed');
   assert.equal(registrationState({ ...base, event_status: 'cancelled' }, null, now), 'cancelled');

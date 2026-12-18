@@ -16,7 +16,7 @@ import WebSocket from 'ws';
 import * as dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { fetchCountedResults, findResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
+import { fetchCountedResults, findResultRanking, pointsDetailsUrl, verifySapaCountedResults } from './lib/rankedin-results.mjs';
 import { loadUniqueRankedinPlayers, normalizeRankedinPlayerId, rankedinLeaderboardPlayerId, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
 import { findPreferredRanking, rankedInAgeGroupLabel, rankingRowKey } from '../src/utils/playerRankingSelection.js';
 
@@ -161,7 +161,8 @@ async function run() {
                 const previous = findResultRanking(player.rankings, m.list);
                 // A failed provider request leaves this player's saved snapshot
                 // intact and is reported as a failure at the end of the job.
-                const details = wantDetails ? await fetchCountedResults(m.rpId, m.list.age) : previous?.details || [];
+                const details = wantDetails ? await fetchCountedResults(m.rpId, { ...m.list, edition: m.rankingDate }) : previous?.details || [];
+                verifySapaCountedResults(m.list, m.rankingDate, details, wantDetails ? m.points : null);
                 if (!dryRun && wantDetails) {
                     const { error } = await supabase.from('rankedin_cache').delete().in('url', [
                         pointsDetailsUrl(m.rpId, m.list.age, false), pointsDetailsUrl(m.rpId, m.list.age, true),

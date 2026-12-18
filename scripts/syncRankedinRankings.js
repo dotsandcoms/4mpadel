@@ -4,7 +4,7 @@ import * as dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
-import { fetchCountedResults, findResultRanking, needsResultsRefresh, mergeResultRanking, pointsDetailsUrl } from './lib/rankedin-results.mjs';
+import { fetchCountedResults, findResultRanking, needsResultsRefresh, mergeResultRanking, pointsDetailsUrl, verifySapaCountedResults } from './lib/rankedin-results.mjs';
 import { loadUniqueRankedinPlayers, rankedinLeaderboardPlayerId, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
 let syncFailures = 0;
 
@@ -189,7 +189,8 @@ async function syncCategory(linkedPlayers, rankingId, type, ageGroup, categoryNa
                 let snapshot;
                 try {
                     const refresh = needsResultsRefresh(previous, p);
-                    const details = refresh ? await fetchCountedResults(participant, ageGroup) : previous.details;
+                    const details = refresh ? await fetchCountedResults(participant, { ...meta, edition: p.ParticipantPoints?.RankingDate }) : previous.details;
+                    verifySapaCountedResults(meta, p.ParticipantPoints?.RankingDate, details, points);
                     const now = new Date().toISOString();
                     snapshot = {
                         ...previous, org: orgName, age_group: ageLabel,
@@ -202,7 +203,7 @@ async function syncCategory(linkedPlayers, rankingId, type, ageGroup, categoryNa
                     };
                     if (refresh) {
                         // Expire both editions together; readers must not combine
-                        // a newly refreshed headline with a previous cached Best 8.
+                        // a newly refreshed headline with a previous cached breakdown.
                         const { error } = await supabase.from('rankedin_cache').delete().in('url', [
                             pointsDetailsUrl(participant, ageGroup, false),
                             pointsDetailsUrl(participant, ageGroup, true),

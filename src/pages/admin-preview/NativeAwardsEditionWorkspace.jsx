@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import ArchivedAwardIdentityWorkspace from './ArchivedAwardIdentityWorkspace.jsx';
-import { awardDivisionPageSize, awardSourceKey, isArchivedAwardSource, isEditionDay, requestNativeAwardsEdition, SAPA_COUNTED_LIMIT } from './nativeAwardsEdition.js';
+import { awardDivisionPageSize, awardSourceKey, isArchivedAwardSource, isEditionDay, requestNativeAwardsEdition, sapaCountedLimit } from './nativeAwardsEdition.js';
 import { rankingPublicationLabels } from './sapaMainPublication.js';
 import SapaEditionStandings from './SapaEditionStandings.jsx';
 
@@ -108,7 +108,7 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
     const requestAction = publishing ? 'confirm' : archives.length ? 'reviewMixed' : 'review';
     const payload = publishing ? { ...scope, p_review_token: review.reviewToken, p_confirm_complete: true } : {
       ...scope, p_division_ids: selectedRows.filter(row => !isArchivedAwardSource(row)).map(row => row.divisionId),
-      p_reference: reference.trim(), p_counted_limit: SAPA_COUNTED_LIMIT,
+      p_reference: reference.trim(), p_counted_limit: sapaCountedLimit(edition),
       ...(archives.length ? { p_archive_sources: archives.map(({ eventId, divisionId }) => ({ eventId, divisionId })), p_confirm_archive_category: true } : {}),
     };
     setBusy(operation);
@@ -171,7 +171,7 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
     </>}
 
     {!requireReload && !notice && !review && <>
-      <p>SAPA Main counts a player’s best eight tournament results in a rolling 12-month period.</p>
+      <p>SAPA Main counts each player’s best {query ? sapaCountedLimit(edition) : '8 (10 from 2027)'} tournament results over the previous 12 months.</p>
       <fieldset className="of-fields ap-sapa-fields" disabled={Boolean(busy)}>
         <label>Edition date<input name="awardEditionDate" type="date" value={edition} min={current?.edition} onChange={event => changeEdition(event.target.value)} /></label>
         <label>Approval reference<input type="text" name="awardEditionReference" autoComplete="off" maxLength={200} value={reference}
@@ -222,7 +222,7 @@ export default function NativeAwardsEditionWorkspace({ client, userId, scopeId, 
 
     {!notice && review && <>
       <p><strong><time dateTime={review.edition}>{displayDate(review.edition)}</time> · {review.standingCount.toLocaleString()} players · {review.resultCount.toLocaleString()} results</strong></p>
-      <p className="ap-sapa-reference">Approval · {review.reference} · Best eight results per player</p>
+      <p className="ap-sapa-reference">Approval · {review.reference} · Best {review.countedLimit} results per player</p>
       <BaselineSummary review={review} />
       <SourceList rows={review.divisions} label={`Reviewed source divisions · ${review.divisions.length}`} open />
       {review.version === 2 && <p>{review.divisionIds.length.toLocaleString()} 4M divisions · {review.archivedDivisionCount.toLocaleString()} archived divisions. <ReconciliationCount value={review.unmatchedAwardCount} /></p>}
@@ -303,7 +303,7 @@ function CutoffReview({ review }) {
   const sources = new Map(review.divisions.map(row => [awardSourceKey(row), row]));
   const names = new Map(review.standings.map(row => [row.playerId, row.name]));
   return <details className="ap-sapa-award-sources">
-    <summary>Equal points at the eighth-result cutoff · {review.tieBreaks.length}</summary>
+    <summary>Equal points at the cutoff for the best {review.countedLimit} results · {review.tieBreaks.length}</summary>
     <p>For equal points, the newer tournament counts first. On the same date, the lower 4M event ID counts first.</p>
     <ul>{review.tieBreaks.map(tie => <li key={tie.playerId}>
       <strong>{names.get(tie.playerId)} · {tie.points} points</strong>

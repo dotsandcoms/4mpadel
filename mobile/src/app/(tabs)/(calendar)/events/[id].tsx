@@ -293,8 +293,12 @@ function EventContent() {
               )}
               {sponsors.length > 0 && <View style={{ flex: 1, minWidth: 74, padding: 12, gap: 8, alignItems: 'center' }}><Text style={{ fontSize: 9, color: "#386018" }}>SPONSORS</Text><ScrollView horizontal nestedScrollEnabled showsHorizontalScrollIndicator={false} style={{ alignSelf: 'stretch' }} contentContainerStyle={{ alignItems: 'center', justifyContent: sponsors.length <= 3 ? 'space-evenly' : 'flex-start', flexGrow: 1, gap: 8 }}>{sponsors.map(url => <Image key={url} source={{ uri: url }} style={{ width: 40, height: 32 }} contentFit="contain" />)}</ScrollView></View>}
             </View>}
-            <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null} onDownloadPlayers={() => void downloadPlayers()} downloadingPlayers={downloadingPlayers} /></TourTarget>
-            <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={drawStatus.hasDraw} /></TourTarget>
+            {event.sapa_rules_status === 'pending' ? (
+              <Notice title="Awaiting organiser confirmation">Registration is on hold until the organiser accepts the host agreement.</Notice>
+            ) : <>
+              <TourTarget id="event.registration"><RegistrationCountdown event={event} onRegister={() => { if (registrations.length) { setTab('Overview'); setManageRequested(true); } else register(); }} label={registrations.length ? 'Manage Entry' : state === 'open' ? 'Register' : null} onDownloadPlayers={() => void downloadPlayers()} downloadingPlayers={downloadingPlayers} /></TourTarget>
+              <TourTarget id="event.progress"><EventTimeline event={event} hasDraw={drawStatus.hasDraw} /></TourTarget>
+            </>}
           </EventDetailsDisclosure>
         </View>
       </View> : <View style={{ backgroundColor: '#F5F6F3', padding: 30 }}>{loading ? <ActivityIndicator color={loadingBlue} /> : <Notice title="Event unavailable" onRetry={load}>{error}</Notice>}</View>}

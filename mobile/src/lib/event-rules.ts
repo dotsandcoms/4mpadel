@@ -12,6 +12,7 @@ export function entryFee(event: EventDetail, division?: Division | null, now = n
 
 export function registrationState(event: EventDetail, division?: Division | null, now = new Date()) {
   if (event.event_status === 'cancelled') return 'cancelled' as const;
+  if (event.sapa_rules_status === 'pending') return 'not-open' as const;
   if (event.registration_opens_at && new Date(event.registration_opens_at) > now) return 'not-open' as const;
   if ((event.registration_closes_at && new Date(event.registration_closes_at) <= now)
     || (division?.entries_close_at && new Date(division.entries_close_at) <= now)) return 'closed' as const;
@@ -24,6 +25,7 @@ export function localDay(date: Date) {
 }
 
 export function registrationPaymentClosed(event: EventDetail, division?: Division | null, now = new Date()) {
+  if (event.sapa_rules_status === 'pending') return true;
   if ((division?.allow_payments_after_close ?? event.allow_payments_after_close) !== false) return false;
   const closesAt = division?.entries_close_at || event.registration_closes_at;
   return !!closesAt && new Date(closesAt).getTime() <= now.getTime();

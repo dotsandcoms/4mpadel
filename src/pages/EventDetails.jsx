@@ -11,6 +11,7 @@ import Navbar from '../components/Navbar';
 import { supabase } from '../supabaseClient';
 import { fetchEventFederationBranding } from '../../mobile/src/lib/federation-branding';
 import { quickEventSapaPoints } from '../../mobile/src/lib/quick-event-points.ts';
+import { calendarPublicationFilter } from '../../mobile/src/lib/event-publication.ts';
 import { fetchPublishedClubs } from '../utils/club';
 import { fetchAllRows } from '../utils/fetchAllRows';
 import { useRankedin } from '../hooks/useRankedin';
@@ -678,6 +679,7 @@ const EventDetails = () => {
     }, [event?.id]);
     const { config: commerce } = useCommerceConfig(Number(String(event?.start_date || '').slice(0, 4)) || 2026);
     const isCancelled = event?.event_status === 'cancelled';
+    const pendingHost = event?.sapa_rules_status === 'pending';
     const [loading, setLoading] = useState(true);
     const [isSubmitting, setSubmitting] = useState(false);
     const [weather, setWeather] = useState(null);
@@ -1018,13 +1020,14 @@ const EventDetails = () => {
     }, [linkedClubs, linkedOrgLogoUrl, linkedOrgSlug, linkedOrgName, event?.poster_image_url, event?.custom_image_url, event?.sponsor_logos]);
 
     const computedEventStatus = useMemo(() => {
+        if (pendingHost) return 'Awaiting organiser confirmation';
         if (event?.status && event.status.toLowerCase() !== 'published' && event.status !== 'Date available' && event.status !== 'Date available offered to R&B') return event.status;
         if (isEventPassed) return 'Completed';
         if (isLive) return 'Live Today';
         if (registrationNotYetOpen) return `Reg. Opens ${registrationOpensLabel}`;
         if (registrationClosed) return 'Registration Closed';
         return 'Registration Open';
-    }, [event?.status, isEventPassed, isLive, registrationNotYetOpen, registrationOpensLabel, registrationClosed]);
+    }, [pendingHost, event?.status, isEventPassed, isLive, registrationNotYetOpen, registrationOpensLabel, registrationClosed]);
 
     const stripHtml = (html) => {
         if (!html) return '';
@@ -2088,7 +2091,7 @@ const EventDetails = () => {
         const fetchEventDetails = async () => {
             try {
                 const eventQuery = () => supabase.from('calendar').select('*')
-                    .or('sanction_status.eq.approved,sanction_status.is.null');
+                    .or(calendarPublicationFilter);
                 let query = eventQuery();
 
                 const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-5][0-9a-f]{3}-[089ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(slug);
@@ -3494,6 +3497,7 @@ const EventDetails = () => {
     };
 
     const openManualRegistration = () => {
+        if (pendingHost) return;
         if (isCancelled) {
             toast.error('This event has been cancelled');
             return;
@@ -4207,6 +4211,9 @@ const EventDetails = () => {
                                 )}
 
                                 {(() => {
+                                    if (pendingHost) return <p role="status" className="mt-3 text-sm text-amber-200">
+                                        Registration is on hold until the organiser accepts the host agreement.
+                                    </p>;
                                     // Only actionable CTAs — no disabled placeholders in the countdown row
                                     let countdownCta = null;
                                     if (!isCancelled && !isEventPassed) {
@@ -4251,11 +4258,11 @@ const EventDetails = () => {
                                     );
                                 })()}
 
-                                <TournamentProgressBar
+                                {!pendingHost && <TournamentProgressBar
                                     event={event}
                                     accentColor={theme.fill}
                                     drawPublished={hasDraw}
-                                />
+                                />}
                             </div>
                         </div>
                     </div>
@@ -4305,7 +4312,7 @@ const EventDetails = () => {
                             {/* ══ OVERVIEW TAB ══ */}
                             {activeTab === 'overview' && (
                                 <div className="flex flex-col gap-6">
-                                    {event.is_manual && registrationNotYetOpen && (
+                                    {event.is_manual && !pendingHost && registrationNotYetOpen && (
                                         <div id="manual-registration" className="bg-white rounded-2xl shadow-sm border border-gray-100 p-8 text-center">
                                             <div className="w-12 h-12 mx-auto rounded-2xl bg-gray-100 flex items-center justify-center mb-3">
                                                 <Clock className="w-6 h-6 text-gray-400" />
@@ -4316,7 +4323,7 @@ const EventDetails = () => {
                                             </p>
                                         </div>
                                     )}
-                                    {event.is_manual && !registrationNotYetOpen && (
+                                    {event.is_manual && !pendingHost && !registrationNotYetOpen && (
                                         <div id="manual-registration">
                                             {event.registration_access === 'code' && (
                                                 <div className={`mb-4 rounded-2xl border p-4 sm:p-5 ${accessGrantId ? 'border-emerald-200 bg-emerald-50' : 'border-orange-200 bg-orange-50'}`}>

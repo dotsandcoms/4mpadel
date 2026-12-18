@@ -33,7 +33,15 @@ test('new high tiers require acceptance while approved events and leagues keep t
     const policy = tournamentPolicy(tier, null, false);
     const event = { is_visible: true, sapa_status: tier, rules_regs: 'Terms' };
     prepareSapaSubmission(event, policy, null, 'publish');
-    assert.equal(event.is_visible, false);
+    assert.equal(event.is_visible, true);
+    assert.equal(event.sanction_status, 'draft');
+    const hidden = { ...event };
+    prepareSapaSubmission(hidden, policy, null, 'publish', false);
+    assert.equal(hidden.is_visible, false);
+    const draft = { ...event };
+    prepareSapaSubmission(draft, policy, null, 'draft');
+    assert.equal(draft.is_visible, false);
+    assert.equal(draft.sapa_rules_status, 'draft');
     assert.equal(event.sapa_rules_status, 'pending');
     assert.equal(event.license_required_default, true);
     assert.equal(tournamentPolicy(tier, { id: 42, sapa_status: tier }, true).licence, null);
@@ -41,13 +49,14 @@ test('new high tiers require acceptance while approved events and leagues keep t
     const pendingDraft = { ...event };
     prepareSapaSubmission(pendingDraft, policy, event, 'draft');
     assert.equal('sapa_rules_status' in pendingDraft, false);
+    assert.equal(pendingDraft.is_visible, true);
     const saved = { ...event, sapa_review_key: 'key', sapa_rules_status: 'accepted', is_visible: true };
     const payload = { ...saved };
     prepareSapaSubmission(payload, policy, saved, 'publish');
     assert.equal(payload.is_visible, true);
     payload.rules_regs = 'Revised';
     prepareSapaSubmission(payload, policy, saved, 'publish');
-    assert.equal(payload.is_visible, false);
+    assert.equal(payload.is_visible, true);
     assert.equal(payload.sapa_rules_status, 'pending');
   }
   const event = { sapa_review_key: 'key', sanction_status: 'approved', registration_closes_at: '2020-01-01' };

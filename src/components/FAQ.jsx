@@ -28,7 +28,7 @@ const FAQ = () => {
         },
         {
             q: "How many results count towards my ranking?",
-            a: "Your best 8 results count towards your official SAPA ranking. Rankings operate on a rolling 12-month period, meaning points expire after 12 months and must be replaced by new results."
+            a: "SAPA Main uses a rolling 12-month window. Through 2026, your best 8 results count. From 1 January 2027, your best 10 events count, with one result per event."
         },
         {
             q: "What are the different tournament tiers?",

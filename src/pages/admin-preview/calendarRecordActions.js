@@ -4,7 +4,9 @@ import { eventPhase } from './calendarData.js';
 export const calendarRankedinId = event => extractRankedinId(event.rankedin_id) || extractRankedinId(event.rankedin_url);
 
 export function canShowCalendarEvent(event) {
-  return event.event_status !== 'cancelled' && (event.sanction_status == null || event.sanction_status === 'approved');
+  return !event.cancelled_at && event.event_status !== 'cancelled' && (event.sanction_status == null || event.sanction_status === 'approved'
+    || (event.sanction_status === 'draft' && event.sapa_rules_status === 'pending'
+      && event.federation_sanction_status !== 'rejected' && (!event.event_status || event.event_status === 'active')));
 }
 
 export async function verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent }) {
@@ -23,7 +25,7 @@ async function verifyCalendarRecord({ client, event, expectedUserId, scopeId, is
   if (!Number.isSafeInteger(Number(event.id)) || Number(event.id) <= 0) throw new Error('Choose a saved calendar event.');
   await verifyCalendarPlatformActor({ client, expectedUserId, scopeId, isCurrent });
   const { data: fresh, error: readError } = await client.from('calendar')
-    .select('id,event_name,slug,is_visible,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,start_date,end_date,event_status,sanction_status' + (includeTour ? ',is_sapa_pro_tour' : ''))
+    .select('id,event_name,slug,is_visible,finance_managed,is_weekly,series_id,rankedin_id,rankedin_url,start_date,end_date,event_status,sanction_status,sapa_rules_status,cancelled_at,federation_sanction_status' + (includeTour ? ',is_sapa_pro_tour' : ''))
     .eq('id', event.id).single();
   if (readError || !fresh || fresh.slug !== event.slug || fresh.event_name !== event.event_name || !isCurrent()) {
     throw new Error('This event changed. Reopen it before continuing.');
@@ -80,7 +82,7 @@ export async function saveCalendarRecordAction({ client, event, action, gateway,
   query = tab.update({ [column]: value }).eq('id', event.id);
   query = fresh[column] == null ? query.is(column, null) : query.eq(column, fresh[column]);
   if (action === 'visibility' && value) {
-    for (const field of ['sanction_status', 'event_status']) {
+    for (const field of ['sanction_status', 'event_status', 'sapa_rules_status', 'cancelled_at', 'federation_sanction_status']) {
       query = fresh[field] == null ? query.is(field, null) : query.eq(field, fresh[field]);
     }
   }

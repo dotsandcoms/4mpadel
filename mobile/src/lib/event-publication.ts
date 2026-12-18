@@ -1,3 +1,11 @@
+// Only calendar listings and their details may show a pending host invitation.
+// Checkout, draws and rankings keep their normal approval requirements.
+export const calendarPublicationFilter = [
+  'sanction_status.eq.approved',
+  'sanction_status.is.null',
+  'and(sanction_status.eq.draft,sapa_rules_status.eq.pending,is_visible.eq.true,cancelled_at.is.null,or(event_status.eq.active,event_status.is.null))',
+].join(',');
+
 type EventPublication = {
   event_status?: string | null;
   sanction_status?: string | null;
