@@ -23,6 +23,12 @@ not need to repeat them in each chat.
 - Implementing code authorizes local changes and verification. A request to push
   code authorizes the task branch/PR; a production release/merge still needs release
   authorization. Require the green `Repository checks` gate before merging.
+- Every approved production OTA includes merging its focused PR into `main`
+  **before publishing**. Run the simulator, check the live website baseline,
+  require green `Repository checks` and follow the production OTA steps in
+  `docs/development-workflow.md`. Use only root `npm run app:ota`. If the
+  merge or source check fails, stop the OTA. Report the PR, main SHA and Expo
+  update IDs. This approval covers only the changes needed for that OTA.
 - Record source commit, validation and deployment/build URL for a release. Phone
   testing uses internal `preview`. Use root `npm run app:preview -- --platform
   ios --build` from clean, pushed source when an internal build is requested.

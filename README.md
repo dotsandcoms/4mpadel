@@ -17,6 +17,7 @@ Git guards. Keep real environment values local.
 | Workflow tests | `npm run test:workflow` |
 | Data API access contracts | `npm run test:data-api` |
 | Restore shared Git guards | `npm run workflow:install` |
+| [Check production OTA source against main](docs/development-workflow.md#production-ota-updates) without publishing | `npm run app:ota` |
 | Prepare committed iPhone source | `npm run app:preview -- --platform ios` |
 | Start an approved internal iPhone build | `npm run app:preview -- --platform ios --build` |
 

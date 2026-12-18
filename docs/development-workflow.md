@@ -120,6 +120,40 @@ Push/build approval is not store approval. Receipts belong under ignored
 `mobile/release/`; never commit credentials, provisioning profiles or installers.
 Upgrade the pinned CLI through a tested PR.
 
+## Production OTA updates
+
+Brad's approval of a specific production OTA also authorizes the checked merge
+of that update into `main`. Keep unrelated changes, hosted migrations, store
+builds and submissions separate. Never publish from a branch and catch up later.
+
+1. Test the focused change on the simulator and complete Brad's requested
+   testing. Verify the target installed runtimes and production channel mapping.
+   Stop if the app needs a different native build or includes unapproved changes.
+2. Push the task branch, open its PR and follow the website comparison and
+   required checks above. Squash merge into `main` **before** publishing.
+   If the merge is blocked, the OTA is blocked too.
+3. From the clean tested checkout run `npm run app:ota`. This only checks
+   source. It compares the entire committed tree with a fresh GitHub clone of
+   `main`, so a squash merge with identical files passes. If main has moved,
+   review the differences and retest current main in a clean checkout.
+4. After release approval, run the command below from the repository root.
+   It repeats the comparison, installs dependencies from the mobile lockfile
+   in the fresh clone, rechecks remote main and publishes from that clone.
+   Both platforms are included by default. Use `--platform ios` or
+   `--platform android` for an approved single-platform release.
+
+   ```sh
+   npm run app:ota -- --publish --message "Describe the approved change"
+   ```
+
+5. Verify production delivery for each target runtime. Check the main SHA
+   against Expo's `gitCommitHash` in the ignored `mobile/release/ota-*/publish.json`.
+   Record the PR, main SHA, test results and update IDs. If EAS fails or returns
+   an unexpected receipt, inspect the live channel before any retry.
+
+Use this command for every production OTA. Direct Expo CLI or dashboard
+publishes bypass the source check. Never publish automatically on Git pushes.
+
 ## Database and recovery
 
 Both migration directories share the hosted database. Follow root migration

@@ -8,6 +8,7 @@
     "workflow:install": "node scripts/workflow-install.mjs",
     "workflow:check": "node scripts/workflow-guard.mjs check",
     "app:preview": "node scripts/workflow-app-preview.mjs",
+    "app:ota": "node scripts/workflow-app-ota.mjs",
     "test:workflow": "node --test tests/workflowPolicy.test.mjs",
     "test:web": "node --test --test-concurrency=2 tests/*.test.mjs tests/tournament/*.test.mjs",
     "check:web": "npm run build && npm run test:web",
