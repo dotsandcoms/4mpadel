@@ -14,7 +14,7 @@ const options = [
 
 function RequestDetails({ row }) {
   const tier = row.sapa_status?.toLowerCase() === 'none' ? 'Unranked' : row.sapa_status;
-  const details = [row.start_date && dateLabel(row.start_date), row.venue || row.city, tier].filter(Boolean);
+  const details = [tier && `SAPA tier · ${tier}`, row.start_date && dateLabel(row.start_date), row.venue || row.city].filter(Boolean);
   return details.length ? <span className="of-request-details">{details.join(' · ')}</span> : null;
 }
 
@@ -92,9 +92,9 @@ export default function EntityDecisionPanel({
     const controller = new AbortController();
     const context = { userId, scopeId, signal: controller.signal };
     const request = sanctionTarget
-      ? loadEntityDecision(client, kind, entity, 'sanction', sanctionTarget, context).then(item => {
+      ? loadEntityDecision(client, kind, entity, 'sanction', sanctionTarget, { ...context, includeHistory: true }).then(item => {
         if (String(item?.row?.id) !== String(sanctionTarget.id) || item.row.organisation_id !== entity.id
-            || item.row.sapa_status !== sanctionTarget.sapa_status) {
+            || item.row.sapa_status !== sanctionTarget.sapa_status || item.row.event_name !== sanctionTarget.event_name) {
           throw new Error('The selected event review could not be verified.');
         }
         if (!controller.signal.aborted) setReview(item);
@@ -187,16 +187,12 @@ export default function EntityDecisionPanel({
       {review.action === 'application' && <p>{review.row.contact_email
         ? <>Approval lists this organisation publicly and grants owner access to <strong>{review.row.contact_email}</strong>.</>
         : 'Approval lists this organisation publicly. Owner access requires a contact email.'}</p>}
-      {review.action === 'sanction' && (kind === 'federations' || review.row.sapa_sanction_key
-        ? <SanctionReview review={review} federation={kind === 'federations' ? entity : { short_name: 'SAPA' }} disabled={disabled || attempt.current}
-            onCategory={(id, value) => setReview(current => ({
-              ...current, categories: { ...current.categories, [id]: value },
-            }))} />
-        : <p role={review.approvalBlock ? 'status' : undefined}>{review.approvalBlock || 'Approval publishes the sanctioned event.'}</p>)}
-      {review.action === 'amendment' && <>
-        {kind === 'federations' && <RequestDetails row={review.row} />}
-        <AmendmentReview review={review} />
-      </>}
+      {review.action === 'sanction' && <SanctionReview review={review} federation={kind === 'federations' ? entity : null}
+        disabled={disabled || attempt.current}
+        onCategory={(id, value) => setReview(current => ({
+          ...current, categories: { ...current.categories, [id]: value },
+        }))} />}
+      {review.action === 'amendment' && <AmendmentReview review={review} federation={kind === 'federations' ? entity : null} />}
       {kind === 'federations' && status.error && <p role="alert">{status.error}</p>}
       <div className="of-decision-actions">
         <button type="button" className="ap-secondary" aria-pressed={outcome==='approve'} disabled={disabled || attempt.current || Boolean(review.approvalBlock)} onClick={()=>setOutcome('approve')}>Approve</button>

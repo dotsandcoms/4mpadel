@@ -212,9 +212,20 @@
   margin-top: 16px; padding: 12px 14px; background: var(--ap-info-bg);
   border-radius: var(--ap-radius); color: var(--ap-ink); line-height: 1.5;
 }
-.of-review-intent h4, .of-saved-edits h4 { margin: 0; font-size: 15px; }
+.of-review-intent h4, .of-saved-edits h4, .of-current-event h4 { margin: 0; font-size: 15px; }
 .of-review-intent h4 { color: var(--ap-info); }
 .of-notice .of-review-intent p { margin: 4px 0 0; }
+.of-approval-summary {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px 16px;
+  margin: 0 0 8px; overflow-wrap: anywhere;
+}
+.of-approval-summary dt { color: var(--ap-info); font-size: 13px; font-weight: 600; }
+.of-notice .of-approval-summary dd { margin: 2px 0 0; font-size: 16px; line-height: 1.35; font-weight: 700; }
+.of-amendment-summary { font-weight: 600; }
+.of-division-change { margin-top: 16px; }
+.of-division-change h5 { font-size: 14px; margin: 0 0 4px; }
+.of-division-change > span { color: var(--ap-muted); font-size: 13px; }
+.of-current-event { border-top: 1px solid var(--ap-line); margin-top: 16px; padding-top: 16px; }
 .of-date-warning {
   display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0;
   color: var(--ap-warning); font-weight: 600; font-size: 14px; line-height: 1.5;
@@ -225,8 +236,9 @@
   margin: 16px 0; font-size: 14px; line-height: 1.45;
 }
 .of-review-facts dt, .of-field-changes small { display: block; font-size: 13px; color: var(--ap-muted); }
-.of-decision-review .of-review-facts dd { font-weight: 600; margin: 2px 0 0; }
-.of-division-fees { width: 100%; margin: 16px 0; border-collapse: collapse; text-align: left; font-size: 14px; line-height: 1.45; }
+.of-notice .of-review-facts dd { font-weight: 600; margin: 2px 0 0; overflow-wrap: anywhere; }
+.of-notice .of-review-facts:empty { display: none; }
+.of-division-fees { width: 100%; margin: 16px 0; border-collapse: collapse; text-align: left; font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
 .of-division-fees :is(th, td) { padding: 8px 12px; text-align: left; font-weight: 600; }
 .of-division-fees thead { background: var(--ap-surface-2); color: var(--ap-muted); font-size: 13px; }
 .of-division-fees tbody th { font-weight: 500; }
@@ -234,17 +246,22 @@
 .of-division-fees tr > :last-child { text-align: right; }
 .of-division-fees td { white-space: nowrap; }
 .of-division-fees .of-sapa-category { white-space: normal; }
-.of-sapa-category small { display: block; color: var(--ap-muted); margin-bottom: 4px; }
-.of-sapa-category select { width: 100%; min-height: 40px; font: inherit; border: 1px solid var(--ap-line); border-radius: 6px; background: var(--ap-surface); color: var(--ap-ink); }
+.of-sapa-category small { display: block; color: var(--ap-muted); margin: 3px 0; font-size: 13px; font-weight: 500; }
+.of-sapa-category .of-category-label { display: none; }
+.of-sapa-category select { width: 100%; min-height: 44px; font: inherit; border: 1px solid var(--ap-line); border-radius: 6px; background: var(--ap-surface); color: var(--ap-ink); }
 @media (max-width: 620px) {
-  .of-division-fees:has(.of-sapa-category) tr { display: grid; grid-template-columns: minmax(0,1fr) auto; }
-  .of-division-fees:has(.of-sapa-category) thead th:nth-child(2) { display: none; }
-  .of-division-fees .of-sapa-category { grid-row: 2; grid-column: 1 / -1; }
+  .of-division-fees, .of-division-fees :is(thead, tbody) { display: block; }
+  .of-division-fees tr { display: grid; grid-template-columns: minmax(0,1fr) minmax(0, 45%); }
+  .of-division-fees :is(th, td) { padding: 8px; white-space: normal; }
+  .of-division-fees thead th:nth-child(2) { display: none; }
+  .of-division-fees .of-sapa-category { grid-row: 2; grid-column: 1 / -1; padding-top: 0; }
+  .of-sapa-category .of-category-label { display: block; margin: 0; }
+  .ap-root .of-sapa-category select:not([multiple]):not([size]) { font-size: 16px; min-width: 0; }
 }
 .of-saved-edits { border-bottom: 1px solid var(--ap-line); }
 .of-sanction-terms { border-top: 1px solid var(--ap-line); }
 .of-saved-edits h4 { margin-top: 16px; }
-.of-decision-review .of-notice summary {
+.of-notice :is(.of-saved-edits, .of-sanction-terms) summary {
   padding: 12px 0; min-height: 44px; cursor: pointer; font-size: 14px; font-weight: 600;
   color: var(--ap-accent); line-height: 1.5; list-style: revert;
 }
@@ -252,7 +269,7 @@
 .of-field-changes { margin: 12px 0; font-size: 14px; line-height: 1.5; }
 .of-saved-edits .of-field-changes { margin-top: 0; }
 .of-field-changes dt { font-weight: 700; }
-.of-dialog .of-field-changes dd {
+.of-notice .of-field-changes dd {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
   margin: 4px 0 12px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
@@ -260,7 +277,9 @@
 .of-field-changes dd > div:last-child { background: var(--ap-info-bg); }
 .of-field-changes dd > div:last-child small { color: var(--ap-info); }
 @media (max-width: 480px) {
-  .of-review-facts, .of-dialog .of-field-changes dd { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .of-review-facts { gap: 8px 12px; }
+  .of-review-facts > div:nth-child(n+3) { grid-column: 1 / -1; }
+  .of-notice .of-field-changes dd, .of-approval-summary { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 }
 @media (max-width: 600px) {
   .of-requests li { grid-template-columns: minmax(0, 1fr); }
