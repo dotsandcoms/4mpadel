@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import { clubReviewSplit } from './adminReviewData.js';
@@ -163,7 +164,7 @@ export default function ClubsWorkspace({ queue, onReviewed, session, permissions
         {showClaimStatus && !claimStatuses && !claimError && all.length > 0 && <p className="fo-note" role="status">Checking claim status…</p>}
         <p className="fo-note" role="status">{rows.length} matching clubs · Sorted by {table.description || 'name'}</p>
         {rows.length > 0 && <p className="fo-note clubs-scroll-hint">Swipe or scroll the table sideways to see location and status details →</p>}
-        {rows.length ? <div className="fo-table-scroll" role="region" aria-label="Club directory" tabIndex={0}><table className="fo-detail-table clubs-table"><colgroup>{[32, 23, 18, 13, 14].map(width => <col key={width} style={{ width: `${width}%` }}/>)}</colgroup><thead><tr>{table.headers}</tr></thead><tbody>{rows.slice((current - 1) * 10, current * 10).map(club => <tr key={club.id} className="clubs-open-row" onClick={event => { if (!event.target.closest('button,a,input,select')) setSelected({ club, context }); }}>
+        {rows.length ? <div className="fo-table-scroll" role="region" aria-label="Club directory" tabIndex={0}><RecordTable sort={table} className="fo-detail-table clubs-table" colgroup={<colgroup>{[32, 23, 18, 13, 14].map(width => <col key={width} style={{ width: `${width}%` }}/>)}</colgroup>}>{rows.slice((current - 1) * 10, current * 10).map(club => <tr key={club.id} className="clubs-open-row" onClick={event => { if (!event.target.closest('button,a,input,select')) setSelected({ club, context }); }}>
           <td><div className="fo-player"><ClubLogo key={`${club.id}-${club.logo_url}`} club={club}/><div className="fo-player-copy"><button className="fo-type-link" aria-label={`View club details for ${club.name || 'Unnamed club'}`} onClick={() => setSelected({ club, context })}>{club.name || 'Unnamed club'} →</button>{club.short_name && club.short_name !== club.name && <small>{club.short_name}</small>}<small>{club.club_type || 'Club type not recorded'}</small></div></div></td>
           <td>{[club.city, club.province].filter(Boolean).join(', ') || 'Location not recorded'}<small>{club.country || 'Country not recorded'}</small>
             {canEditClubProfile(permissions, scopeId, club.id) && <button type="button" className="ap-text-button"
@@ -172,7 +173,7 @@ export default function ClubsWorkspace({ queue, onReviewed, session, permissions
           <td><span className={`ap-status ap-status--${clubStatusTone(club.status)}`}>{clubStatusLabel(club.status)}</span>
             {claimStatuses?.has(club.id) && <small>Claim · {clubClaimLabels[claimStatuses.get(club.id)]}</small>}</td>
           <td>{flagLabel(club.verified, 'Verified', 'Not verified')}</td><td>{flagLabel(club.sapa_registered, 'Registered', 'Not registered')}</td>
-        </tr>)}</tbody></table></div> : <div className="clubs-empty"><h2>{all.length ? 'No matching clubs' : 'No clubs available'}</h2><p>{all.length ? 'Try a different search or reset the filters.' : 'No club records were returned for your account.'}</p></div>}
+        </tr>)}</RecordTable></div> : <div className="clubs-empty"><h2>{all.length ? 'No matching clubs' : 'No clubs available'}</h2><p>{all.length ? 'Try a different search or reset the filters.' : 'No club records were returned for your account.'}</p></div>}
         <nav className="fo-pagination" aria-label="Club pages"><span>{rows.length ? (current - 1) * 10 + 1 : 0}–{Math.min(current * 10, rows.length)} of {rows.length}</span><button className="ap-secondary" disabled={current === 1} onClick={() => setPage(current - 1)}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current === pages} onClick={() => setPage(current + 1)}>Next</button></nav>
       </section></>}
       {cityEdit?.context === context && canEditClubProfile(permissions, scopeId, cityEdit.club.id) &&

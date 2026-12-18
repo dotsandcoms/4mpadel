@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useState } from 'react';
 import { clubRegistrationPlacements, clubRequestName } from './nativeClubLeague.js';
@@ -15,9 +16,7 @@ function RequestRows({ requests, saved, placements, savedPlacements, onReview })
   ]);
   const singles = saved.requests.filter(row => row.status === 'pending' && row.players.length === 1);
   return <div className="ap-league-table" tabIndex={0} aria-label="Club League registration requests">
-    <table>
-      <thead><tr>{table.headers}</tr></thead>
-      <tbody>{table.order(requests).map(request => {
+    <RecordTable sort={table}>{table.order(requests).map(request => {
         const pending = request.status === 'pending';
         const needsPartner = pending && saved.entrySize === 2 && request.players.length === 1;
         const partners = needsPartner ? singles.filter(candidate => candidate.id !== request.id
@@ -39,8 +38,7 @@ function RequestRows({ requests, saved, placements, savedPlacements, onReview })
               onClick={() => onReview('decline', request)}>Decline</button>
           </div>}</td>
         </tr>;
-      })}</tbody>
-    </table>
+      })}</RecordTable>
   </div>;
 }
 

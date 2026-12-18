@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Download, ExternalLink, LifeBuoy, MessageSquare, RefreshCw, Search } from 'lucide-react';
@@ -189,9 +190,7 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
             {exportMessage?.error && <p role="alert">{exportMessage.error}</p>}
           </div>
           <section className="ap-section pp-table-wrap">
-            <table className="pp-table">
-              <thead><tr>{table.headers}</tr></thead>
-              <tbody>{table.order(rows).map(row => <tr key={row.id}>
+            <RecordTable sort={table} className="pp-table">{table.order(rows).map(row => <tr key={row.id}>
                 <td><b>{participantName(row)}</b><small>{row.email || row.players?.email || 'Email not recorded'}</small></td>
                 <td>{linkedParticipant(row) ? row.players?.name || 'Linked' : 'Unlinked'}</td>
                 <td>{row.class_name || 'Division not recorded'}</td>
@@ -203,8 +202,7 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
                   <button className="ap-secondary" disabled={locked} onClick={() => setAction({ type: 'whatsapp', participant: row })}>Update group record</button>
                   <button className="ap-secondary" disabled={locked} onClick={() => setAction({ type: 'payment', participant: row })}>Review payment</button>
                 </div></td>}
-              </tr>)}</tbody>
-            </table>
+              </tr>)}</RecordTable>
             {!rows.length && <p className="ap-empty-inline">No participants match these filters.</p>}
           </section>
           <p className="ap-table-foot">Showing {rows.length} of {state.rows.length} imported entries.</p>

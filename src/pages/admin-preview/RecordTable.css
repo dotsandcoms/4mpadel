@@ -1,0 +1,105 @@
+/* Show short lists in full. Keep paging controls in reach on long lists. */
+@media screen and (max-width: 820px) {
+  .ap-root :is(.pp-table-wrap,.fo-table-scroll,.lw-scroll,.of-table,.ap-comms-table-scroll):has(> .ap-record-table) {
+    min-width: 0;
+    max-width: 100%;
+    max-height: none;
+    overscroll-behavior-inline: contain;
+  }
+  .ap-root .pp-table-wrap:has(> .ap-record-table > tbody > tr:nth-child(5)) { max-height: 80dvh; }
+  .ap-root :is(.pp-table-wrap,.fo-table-scroll,.lw-scroll,.of-table,.ap-comms-table-scroll,.tm-table-wrap,.ap-league-table) > table.ap-record-table,
+  .ap-root .ap-record-table > :is(tbody,tfoot) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+    position: static;
+  }
+  .ap-root .ap-record-table > :is(colgroup,thead) { display: none; }
+  .ap-root .ap-record-table > :is(tbody,tfoot) > tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+    padding: 16px;
+    border-top: 1px solid var(--ap-line-strong);
+    background-color: var(--ap-surface);
+  }
+  .ap-root .ap-record-table > tfoot > tr { background: var(--ap-info-bg); }
+  .ap-root table.ap-record-table > :is(tbody,tfoot) > tr[role="row"] > :is(td,th)[role] {
+    display: block;
+    position: static;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    font-size: 14px;
+    line-height: 1.4;
+    letter-spacing: normal;
+    text-transform: none;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ap-record-table tr > :first-child, .ap-record-table tr > [colspan],
+  .ap-record-table tr > :last-child:nth-child(even),
+  .ap-record-table tr > :has(.ap-imported-actions,.ap-heading-actions,.fo-player) { grid-column: 1 / -1; }
+  .em-table.ap-record-table td[data-field]:not([data-field="event"]):first-child::before,
+  :is(.tm-table-wrap,.ap-league-table,.ap-sapa-table) .ap-record-table tr > [data-column-label]:first-child::before,
+  .ap-record-table tr > [data-column-label]:not([data-column-label=""]):not(:first-child)::before {
+    content: attr(data-column-label);
+    display: block;
+    margin-bottom: 4px;
+    font-size: 12px;
+    font-weight: 650;
+    color: var(--ap-muted);
+  }
+  .ap-root .ap-record-table :is(.ap-status,small) {
+    max-width: 100%;
+    font-size: 12px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ap-root .ap-record-table :is(.pp-person,.fo-type-link,.ap-text-button,.lw-player,.ap-comms-row-button) {
+    max-width: 100%;
+    min-height: 40px;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ap-root .ap-record-table .ap-status { text-align: start; }
+  .ap-root .ap-record-table .pp-person b { font-size: 15px; }
+  .ap-root .ap-record-table .ap-icon-button { width: 44px; height: 44px; background: var(--ap-surface-2); }
+  .ap-root .ap-record-table .em-licences { justify-content: start; flex-wrap: wrap; }
+  .ap-root .ap-record-table .em-settlement { min-width: 0; }
+  .ap-root .em-workspace .em-directory .ap-record-table .em-settlement > button {
+    max-width: 100%;
+    min-height: 44px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ap-record-table tr:has(> [data-column-label=""]:last-child) > :first-child {
+    grid-row: 1;
+    margin-inline-end: 52px;
+  }
+  .ap-record-table tr:has(.em-row-actions > button + button) > :first-child { margin-inline-end: 104px; }
+  .ap-record-table tr > [data-column-label=""]:last-child {
+    grid-area: 1 / 2;
+    justify-self: end;
+    align-self: center;
+  }
+  .ap-record-table tr > .of-contact, .tm-player-table .ap-record-table td:has(.tm-input) { grid-column: 1 / -1; }
+  .ap-record-table tr:has(.of-contact) > :last-child { grid-column: auto; }
+  .ap-record-table .of-name > span { min-width: 0; }
+  .ap-record-table tr:has(> th:nth-child(2)) > :first-child { grid-column: 1; }
+  .ap-record-table tr:has(> th:nth-child(2)) > :last-child { grid-column: auto; }
+  .ap-record-table tr > :has(.of-decision-actions, .ap-league-filters, input[type=datetime-local]) { grid-column: 1 / -1; }
+  .ap-root .ap-league-table .ap-record-table input { width: 100%; min-width: 0; min-height: 44px; }
+  .ap-root .ap-league-table .ap-record-table button { white-space: normal; min-height: 44px; }
+  .tm-table-wrap .ap-record-table :is(.tm-button,.tm-table-link) { min-height: 44px; white-space: normal; }
+  .tm-player-table .ap-record-table input[type=checkbox] { width: 22px; height: 22px; }
+  .tm-table-wrap .ap-record-table .tm-status { max-width: 100%; white-space: normal; }
+  .ap-root .ap-record-table .em-number { font-weight: 700; }
+  .ap-root .ap-record-table .pp-tags { margin-top: 0; }
+}

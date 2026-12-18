@@ -1,5 +1,6 @@
 import { useEventColumns } from './useEventColumns.jsx';
 import { TierFilter } from './EventTableControls.jsx';
+import RecordTable from './RecordTable.jsx';
 import { createElement, useRef, useState } from 'react';
 import { Banknote, Clock3, Coins, Landmark, Percent, Search, Ticket } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown.jsx';
@@ -82,8 +83,8 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
       </div>
       {progress}
       <div className="pp-table-wrap" ref={scroll} tabIndex={0} role="region" aria-label="Financial overview">
-        <table className="pp-table"><thead><tr>{table.headers}</tr></thead>
-          <tbody>{ordered.slice((current - 1) * pageSize, current * pageSize).map(row =>
+        <RecordTable sort={table} className="pp-table"
+            footer={<tr><td colSpan={4}>Total ({filtered.length} {filtered.length === 1 ? 'event' : 'events'})</td>{figures(totals)}</tr>}>{ordered.slice((current - 1) * pageSize, current * pageSize).map(row =>
             <tr key={row.event.id}>
               <td><button className="ap-text-button" type="button" onClick={() => go('event', { event: row.event, tab: 'statement' })}>
                 {row.event.event_name || 'Unnamed event'}</button><small>{row.organiser || 'Organiser not recorded'}</small></td>
@@ -91,9 +92,7 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
               <td>{row.state ? <EventStage stage={row.stage} days={row.state.days} /> : '—'}</td>
               <td><EventSettlementAction {...{ row, go, client, session, refresh }} /></td>
               {figures(row)}
-            </tr>)}</tbody>
-          <tfoot><tr><td colSpan={4}>Total ({filtered.length} {filtered.length === 1 ? 'event' : 'events'})</td>{figures(totals)}</tr></tfoot>
-        </table>
+            </tr>)}</RecordTable>
       </div>
       {!failed && !loading && !filtered.length && <p role="status">No events match these filters.</p>}
       <nav className="ap-pagination" aria-label="Financial overview pages">

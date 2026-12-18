@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { clubRequestName } from './nativeClubLeague.js';
@@ -40,6 +41,7 @@ export default function NativeClubLeagueFees({ client, session, scopeId, event, 
   const table = useTableSort([
     ['Entry', row => [row.entryName, row.round]], ['Payer', 'payerName'], ['Amount', 'amountCents'],
     ['Status', row => clubFeeStatus[row.status]], ['Payment reference', 'paymentReference'],
+    ...(!readOnly ? [['Actions']] : []),
   ]);
   const actorId = session?.user?.id;
   const context = useMemo(() => ({ client, actorId, scopeId, event }), [client, actorId, scopeId, event]);
@@ -107,14 +109,12 @@ export default function NativeClubLeagueFees({ client, session, scopeId, event, 
     {canSetFee && !publicEvent && <p>Make the approved Club League public to issue fees.</p>}
     {canSetFee && publicEvent && !onlinePayments && <p>Enable online payments and link an organiser Paystack subaccount to issue fees.</p>}
     {current?.fees && (fees.length ? <div className="ap-league-table" tabIndex={0} aria-label="Club League fee history">
-      <table><thead><tr>{table.headers}{!readOnly && <th scope="col">Actions</th>}</tr></thead>
-        <tbody>{table.order(fees).map(fee => <tr key={fee.id}>
+      <RecordTable sort={table}>{table.order(fees).map(fee => <tr key={fee.id}>
           <th scope="row">{fee.entryName} · Round {fee.round}</th><td>{fee.payerName}</td><td>{clubFeeMoney(fee.amountCents)}</td>
           <td>{clubFeeStatus[fee.status]}</td><td>{fee.paymentReference || '—'}</td>
           {!readOnly && <td>{canWaiveClubFee(fee) && <button className="ap-secondary" type="button"
             aria-label={`Waive fee for ${fee.entryName}`} onClick={() => setReview({ context, fee })}>Waive fee</button>}</td>}
-        </tr>)}</tbody>
-      </table>
+        </tr>)}</RecordTable>
     </div> : <p>No Club League fees have been issued.</p>)}
     {scopedReview && <ClubFeeReview context={context} session={session} review={scopedReview} onSaved={fee => {
       setView(previous => previous?.context === context && previous.version === version && previous.fees ? {

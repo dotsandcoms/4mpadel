@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
@@ -170,12 +171,14 @@ function ScheduleAutofill({ event, season, setRows }) {
 }
 
 function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openReview, openFixtureMove, signupBlocker, openSignup, openTeamSetup }) {
+  const published = season.state === 'published';
   const table = useTableSort([
     ['Fixture', row => teamPair(season, row).map(team => team.name)],
     ...(season.pools?.length ? [['Pool', row => poolNames.get(row.poolId)]] : []),
     ['Starts (SAST)', row => draft ? byFixture.get(row.id).starts : row.startsAt],
     ['Court', row => draft ? byFixture.get(row.id).court : row.court],
     ['Duration (min)', row => draft ? Number(byFixture.get(row.id).duration) || null : row.durationMinutes],
+    ...(published ? [['Booking']] : []),
   ]);
   const [chosenRound, setChosenRound] = useState(null);
   const [poolFilter, setPoolFilter] = useState('all');
@@ -188,7 +191,6 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
   const byFixture = new Map(rows.map(row => [row.id, row]));
   const savedCount = season.fixtures.filter(fixture => fixture.startsAt && fixture.court).length;
   const draft = season.state === 'draft';
-  const published = season.state === 'published';
   const courtCount = rows.filter(row => row.starts && row.court.trim()).length;
   const publicationBlocker = event.is_visible === false || (event.registration_access && event.registration_access !== 'public')
     ? 'Make the event visible with public registration access before publishing the league.'
@@ -269,7 +271,7 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
       </div>
     </header>
     {draft && !rows.some(row => row.starts || row.court.trim()) && <ScheduleAutofill event={event} season={season} setRows={setRows} />}
-    <div className="ap-league-table"><table><thead><tr>{table.headers}{published && <th scope="col">Booking</th>}</tr></thead><tbody>
+    <div className="ap-league-table"><RecordTable sort={table}>
       {table.order(visibleFixtures.filter(fixture => fixture.round === round)).map(fixture => {
         const name = teamPair(season, fixture).map(team => team.name).join(' vs ');
         const row = byFixture.get(fixture.id);
@@ -288,7 +290,7 @@ function LeagueSchedule({ event, season, rows, setRows, dirty, setupDirty, openR
             ? <button type="button" className="ap-secondary" aria-label={`Move fixture for ${name}`} onClick={() => openFixtureMove(fixture)}>Move fixture</button>
             : 'Result recorded'}</td>}</tr>;
       })}
-    </tbody></table></div>
+    </RecordTable></div>
     {error && <p role="alert">{error}</p>}
     {draft && <><footer>
       <button type="button" className="ap-secondary" onClick={() => openReview({ action: 'reset', title: 'Reset private fixtures',
@@ -352,17 +354,17 @@ function PoolStandings({ rows }) {
     ['Position', 'position'], ['Team', 'teamName'], ['Played', 'played'], ['Won', 'wins'], ['Drawn', 'draws'], ['Lost', 'losses'],
     ['Game difference', 'gameDifference'], ['Set difference', 'setDifference'], ['Points', 'points'],
   ]);
-  return <div className="ap-league-table"><table><thead><tr>{table.headers}</tr></thead>
-    <tbody>{table.order(rows).map(row => <tr key={row.teamId}><td>{row.position}{row.tied && ' (tied)'}</td><th scope="row">{row.teamName}</th>
-      <td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.gameDifference}</td><td>{row.setDifference}</td><td><strong>{row.points}</strong></td></tr>)}</tbody>
-  </table></div>;
+  return <div className="ap-league-table"><RecordTable sort={table}>{table.order(rows).map(row => <tr key={row.teamId}><td>{row.position}{row.tied && ' (tied)'}</td><th scope="row">{row.teamName}</th>
+      <td>{row.played}</td><td>{row.wins}</td><td>{row.draws}</td><td>{row.losses}</td><td>{row.gameDifference}</td><td>{row.setDifference}</td><td><strong>{row.points}</strong></td></tr>)}</RecordTable></div>;
 }
 
 function LeagueResults({ context, season, openScore, openScoreReport, refreshLeague, scoreReportsHeading, openReview, openParticipation }) {
+  const completed = season.state === 'completed';
   const fixturesTable = useTableSort([
     ['Fixture', row => teamPair(season, row.fixture).map(team => team.name)],
     ...(season.pools?.length ? [['Pool', row => poolNames.get(row.fixture.poolId)]] : []),
     ['Round', row => row.fixture.round], ['Games', row => row.result && [row.result.homeGames, row.result.awayGames]],
+    ...(!completed ? [['Action']] : []),
   ]);
   const [filter, setFilter] = useState('unfinished');
   const [round, setRound] = useState('all');
@@ -373,7 +375,6 @@ function LeagueResults({ context, season, openScore, openScoreReport, refreshLea
     .filter(group => poolFilter === 'all' || group.poolId === poolFilter);
   const fixtures = season.fixtures.map(fixture => ({ fixture, result: getTeamLeagueFixtureResult(fixture, season.rules) }));
   const scored = fixtures.filter(item => item.result).length;
-  const completed = season.state === 'completed';
   const visibleFixtures = fixtures.filter(item => poolFilter === 'all' || item.fixture.poolId === poolFilter);
   const rounds = [...new Set(visibleFixtures.map(item => item.fixture.round))].sort((a, b) => a - b);
   const showing = visibleFixtures.filter(({ fixture, result }) => (round === 'all' || String(fixture.round) === round)
@@ -397,14 +398,14 @@ function LeagueResults({ context, season, openScore, openScoreReport, refreshLea
           {completed && <button type="button" className="ap-primary" onClick={openParticipation}>Player participation <ArrowRight size={15} /></button>}
         </div>
       </header>
-      {showing.length ? <div className="ap-league-table"><table><thead><tr>{fixturesTable.headers}{!completed && <th scope="col">Action</th>}</tr></thead><tbody>
+      {showing.length ? <div className="ap-league-table"><RecordTable sort={fixturesTable}>
         {fixturesTable.order(showing).map(({ fixture, result }) => <tr key={fixture.id}>
           <th scope="row">{teamPair(season, fixture).map(team => team.name).join(' vs ')}</th>
           {pools.length > 0 && <td>{poolNames.get(fixture.poolId)}</td>}<td>{fixture.round}</td>
           <td>{result ? `${result.homeGames}–${result.awayGames}` : 'Awaiting result'}</td>
           {!completed && <td><button type="button" className="ap-secondary" onClick={() => openScore(fixture)}>{result ? 'Correct result' : 'Enter result'}</button></td>}
         </tr>)}
-      </tbody></table></div> : <p>No fixtures match those filters.</p>}
+      </RecordTable></div> : <p>No fixtures match those filters.</p>}
       {!completed && <footer><button className="ap-primary" type="button" disabled={scored !== fixtures.length || !scored}
         onClick={() => openReview({ action: 'complete', title: 'Complete team league', confirm: 'Complete league',
           detail: `All ${scored} fixture results are recorded. Completing the league makes its results and standings final.` })}>Review completion</button></footer>}

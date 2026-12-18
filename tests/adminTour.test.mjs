@@ -23,7 +23,8 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
       import { AnimatePresence, LayoutGroup, motion as Motion } from 'framer-motion';
       import { Zap, LayoutDashboard, Trophy, FileText, CalendarDays, MessageSquare, Bell, Network, Building2, MapPin, Users, UserPlus,
         WalletCards, CreditCard, ShieldCheck, Banknote, FileSpreadsheet, GalleryVerticalEnd, Mail, Settings2, Link2, Clock3, KeyRound,
-        Menu, PanelLeftOpen, PanelLeftClose, ChevronDown, Check, Search, Command, RefreshCw, Plus, LockKeyhole, LogOut } from 'lucide-react';
+        X, Menu, PanelLeftOpen, PanelLeftClose, ChevronDown, Check, Search, Command, RefreshCw, Plus, LockKeyhole, LogOut } from 'lucide-react';
+      import { useAdminMobile } from './src/pages/admin-preview/useAdminMobile.js';
       import AdminTour from './src/pages/admin-preview/AdminTour.jsx';
       const useVisibleRefresh = () => [0];
       ${extract('const WORKSPACES =', 'const formatMoney')}
@@ -63,7 +64,7 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   await page.setRequestInterception(true);
   page.on('request', request => request.respond({ contentType:'text/html', body:'<!DOCTYPE html><style>body{margin:0}</style><div id="app"></div>' }));
   await page.goto('https://test.invalid/');
-  for (const path of ['src/styles/admin-court-control.css', 'src/pages/AdminPreview.css', 'src/pages/admin-preview/AdminTour.css']) {
+  for (const path of ['src/styles/admin-court-control.css', 'src/pages/AdminPreview.css', 'src/pages/admin-preview/AdminTour.css', 'src/pages/admin-preview/AdminMobile.css']) {
     await page.addStyleTag({ content: readFileSync(path, 'utf8').replace(/^@import.*$/gm, '') });
   }
   await page.addScriptTag({ content: outputFiles[0].text });

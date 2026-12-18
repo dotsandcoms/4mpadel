@@ -26,6 +26,43 @@ export function useTableSort(columns, { onChange, grid = false, pageOnly = false
   const resultDirection = resultSort?.direction;
   const orderBeforePaging = useCallback(rows => orderRows(rows, accessor, resultDirection), [accessor, resultDirection]);
   const orderPage = rows => orderRows(rows, pageColumn?.[1], pageSort?.direction);
+  const applySort = (index, next) => {
+    const [label, accessor] = columns[index];
+    const local = isLocal(columns[index]);
+    const selection = next ? { index, label, direction: next } : null;
+    if (local) setPageSort(selection);
+    else {
+      setPageSort(null);
+      const serverOrder = server ? { field: accessor, ascending: next === 1 } : null;
+      setResultSort(selection && { ...selection, serverOrder });
+    }
+    onChange?.(local);
+  };
+  const mobileSort = <div className="ap-mobile-sort">
+    <ArrowUpDown size={16} aria-hidden="true" />
+    <select aria-label="Sort records" ref={node => {
+      if (node && focusColumn.current === 'mobile') {
+        focusColumn.current = null;
+        if (document.activeElement === document.body) node.focus({ preventScroll: true });
+      }
+    }} value={sort ? sort.index + ':' + sort.direction : ''}
+      onChange={event => {
+        if (server) focusColumn.current = 'mobile';
+        if (!event.target.value) {
+          if (sort) applySort(sort.index, 0);
+          return;
+        }
+        const [index, direction] = event.target.value.split(':').map(Number);
+        applySort(index, direction);
+      }}>
+      <option value="">{sort ? 'Restore original order' : 'Sort by column'}</option>
+      {columns.map(([label, accessor], index) => accessor && <optgroup key={index}
+        label={label + (isLocal(columns[index]) ? ' · This page only' : '')}>
+        <option value={index + ':1'} aria-label={label + ' ascending'}>{label} ↑</option>
+        <option value={index + ':-1'} aria-label={label + ' descending'}>{label} ↓</option>
+      </optgroup>)}
+    </select>
+  </div>;
   const Header = grid ? 'span' : 'th';
   const headers = columns.map(([label, accessor, options = {}], index) => {
     const direction = sort?.index === index ? sort.direction : 0;
@@ -45,14 +82,7 @@ export function useTableSort(columns, { onChange, grid = false, pageOnly = false
         }}
         title={title} aria-label={title} onClick={event => {
           if (server && !local && event.detail === 0) focusColumn.current = index;
-          const selection = next ? { index, label, direction: next } : null;
-          if (local) setPageSort(selection);
-          else {
-            setPageSort(null);
-            const serverOrder = server ? { field: accessor, ascending: next === 1 } : null;
-            setResultSort(selection && { ...selection, serverOrder });
-          }
-          onChange?.(local);
+          applySort(index, next);
         }}>
         {label}<Icon aria-hidden="true" size={13} />
         {local && Boolean(direction) && <small>This page</small>}
@@ -60,7 +90,7 @@ export function useTableSort(columns, { onChange, grid = false, pageOnly = false
     </Header>;
   });
   return {
-    headers,
+    headers, mobileSort, labels: columns.map(([label]) => label),
     order: pageColumn ? orderPage : orderBeforePaging,
     orderBeforePaging,
     orderPage,

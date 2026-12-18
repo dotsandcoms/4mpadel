@@ -95,6 +95,17 @@ test('registration grids and native Admin tables sort before pagination with key
     await firstIs(firstPlayer, 'Player 1');
   }
 
+  for (const width of [320, 390, 768]) {
+    await page.setViewport({ width, height: 800 });
+    await page.waitForSelector('.ap-event-demo-table .ap-mobile-sort select', { visible: true });
+    assert.equal(await page.$eval('.ap-event-demo-table', el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await page.$eval('.ap-record-tabs', el => el.scrollWidth <= el.clientWidth), true);
+  }
+  await page.select('.ap-mobile-sort select', '0:1');
+  await firstIs(firstPlayer, 'Ada');
+  await page.select('.ap-mobile-sort select', '');
+  await firstIs(firstPlayer, 'Player 1');
+
   await page.evaluate(() => window.show('full'));
   await page.setViewport({ width: 380, height: 800 });
   await page.waitForSelector('.ap-registration-head input');
@@ -113,7 +124,10 @@ test('registration grids and native Admin tables sort before pagination with key
   await page.waitForSelector('.ap-sapa-pagination button:last-child');
   await page.click('.ap-sapa-pagination button:last-child');
   await firstIs('tbody td', '26');
-  await page.click('thead th:nth-child(3) button');
+  await page.select('.ap-sapa-table .ap-mobile-sort select', '2:1');
+  await firstIs('tbody td', '52');
+  await page.setViewport({ width: 1400, height: 850 });
+  await page.waitForSelector('thead th[aria-sort="ascending"]', { visible: true });
   await firstIs('tbody td', '52');
   assert.equal(await page.$eval('[aria-sort]', th => th.getAttribute('aria-sort')), 'ascending');
   await page.click('thead th:nth-child(3) button');
@@ -122,9 +136,19 @@ test('registration grids and native Admin tables sort before pagination with key
   await page.click('thead th:nth-child(4) button');
   assert.equal(await page.$$eval('th[aria-sort]', ths => ths.length), 1);
   // Seed edits must still address the team's real position after a display sort.
+  await page.setViewport({ width: 380, height: 800 });
   await page.evaluate(() => window.show('seeds'));
   const seeds = 'tbody select[aria-label^="Seed for "]';
   await page.waitForSelector(seeds);
+  await page.waitForSelector('.tm-table-wrap .ap-mobile-sort select', { visible: true });
+  assert.equal(await page.$eval('.tm-table-wrap', el => el.scrollWidth <= el.clientWidth), true);
+  await page.select('.tm-table-wrap .ap-mobile-sort select', '1:1');
+  await firstIs('tbody td:nth-child(2)', 'Player 1 / Partner 52');
+  await page.setViewport({ width: 1400, height: 850 });
+  await page.waitForSelector('thead th[aria-sort="ascending"]', { visible: true });
+  await page.click('thead button[aria-label^="Team,"]');
+  await firstIs('tbody td:nth-child(2)', 'Player 3 / Partner 50');
+  await page.click('thead button[aria-label^="Team,"]');
   await page.click('thead button[aria-label^="Team,"]');
   await firstIs('tbody td:nth-child(2)', 'Player 1 / Partner 52');
   const seedNumbers = () => page.$$eval(seeds, controls => controls.map(control => Number(control.value) + 1));

@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import RecordLoading from './RecordLoading.jsx';
@@ -92,11 +93,11 @@ export default function ClubGoogleSyncWorkspace({ client, session, scopeId, onOp
         <option value="pending">All pending</option>{Object.entries(matchLabels).map(([id,label]) => <option value={id} key={id}>{label}</option>)}
         <option value="applied">Applied</option>
       </SearchableDropdown></label>
-      <div className="fo-table-scroll"><table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.order(rows).slice((current-1)*perPage,current*perPage).map(row =>
+      <div className="fo-table-scroll"><RecordTable sort={table} className="fo-detail-table">{table.order(rows).slice((current-1)*perPage,current*perPage).map(row =>
           <tr key={row.id}><td>{row.clubs.name}<small>{row.clubs.city}</small></td><td>{row.google_name || 'No recorded listing'}<small>{row.google_address}</small></td>
             <td>{isGoogleLinked(row.clubs) ? 'Applied' : matchLabels[row.match_status] || row.match_status}
               {row.conflict_note && <small>{row.conflict_note}</small>}</td>
-            <td><button className="ap-secondary" type="button" disabled={changingMatch} onClick={() => setSelected({row})}>Review {row.clubs.name}</button></td></tr>)}</tbody></table></div>
+            <td><button className="ap-secondary" type="button" disabled={changingMatch} onClick={() => setSelected({row})}>Review {row.clubs.name}</button></td></tr>)}</RecordTable></div>
       {!rows.length && <p role="status">No matches in this view.</p>}
       {pages > 1 && <nav className="fo-pagination" aria-label="Google match pages"><button className="ap-secondary" disabled={changingMatch || current <= 1} onClick={() => setPage(current-1)}>Previous</button>
         <span>Page {current} of {pages}</span><button className="ap-secondary" disabled={changingMatch || current >= pages} onClick={() => setPage(current+1)}>Next</button></nav>}

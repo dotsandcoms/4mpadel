@@ -2,6 +2,7 @@ import { useEventColumns } from './useEventColumns.jsx';
 import { eventTier } from './eventManagerData.js';
 import { TierFilter } from './EventTableControls.jsx';
 import { SAPA_STATUSES } from '../../components/admin/eventSapaTier.js';
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -238,7 +239,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     {currentCompletion?.error && <p role="alert">Completion status unavailable. {currentCompletion.error} <button className="ap-text-button" onClick={() => setStatusRetry(value => value + 1)}>Retry status</button></p>}
 
     {progress}
-    <div ref={list} className="pp-table-wrap" tabIndex={0} role="region" aria-label="Event totals"><table className="pp-table em-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.orderPage(pageEvents).map(event => {
+    <div ref={list} className="pp-table-wrap" tabIndex={0} role="region" aria-label="Event totals"><RecordTable sort={table} className="pp-table em-table">{table.orderPage(pageEvents).map(event => {
       const status = completionKnown ? event.managerStage : checkingCompletion ? 'Checking status…' : 'Status unavailable';
       const row = rowFor(event);
       const deadline = registrationCloseState(event.registration_closes_at);
@@ -271,7 +272,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
           </button>}
         </div></td>
       </tr>;
-    })}</tbody></table>{!filtered.length && <div className="em-guide"><h2>No matching events</h2><button className="ap-secondary" onClick={() => { setQuery(''); setTiers([]); filter(''); }}>Clear filters</button></div>}</div>
+    })}</RecordTable>{!filtered.length && <div className="em-guide"><h2>No matching events</h2><button className="ap-secondary" onClick={() => { setQuery(''); setTiers([]); filter(''); }}>Clear filters</button></div>}</div>
     <nav className="ap-pagination" aria-label="Event pages"><span>{filtered.length ? (current - 1) * 50 + 1 : 0}–{Math.min(current * 50, filtered.length)} of {filtered.length} {filtered.length === 1 ? 'event' : 'events'}</span><div><button className="ap-secondary" disabled={current === 1} onClick={() => { setPage(current - 1); list.current.scrollTop = 0; }}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current === pages} onClick={() => { setPage(current + 1); list.current.scrollTop = 0; }}>Next</button></div></nav>
     </section>
     <details className="em-guide em-help">

@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { rankingPublicationLabels } from './sapaMainPublication.js';
@@ -195,16 +196,12 @@ function BreakdownReview({ proposal, busy, onCancel, onPublish }) {
       : `${proposal.retainedPlayerCount.toLocaleString()} other players keep their saved breakdowns.`}</p>}
     <label className="ap-sapa-search">Find a player or event<input type="search" value={query} disabled={busy}
       onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
-    <div className="of-table ap-sapa-breakdown-table" tabIndex={0} role="region" aria-label="Reviewed ranking results"><table>
-      <caption className="ap-visually-hidden">Results included in the reviewed points breakdown</caption>
-      <thead><tr>{table.headers}</tr></thead>
-      <tbody>{visible.map(row => <tr key={`${row.playerId}:${row.eventId}:${row.divisionId}`}>
+    <div className="of-table ap-sapa-breakdown-table" tabIndex={0} role="region" aria-label="Reviewed ranking results"><RecordTable sort={table} caption={<caption className="ap-visually-hidden">Results included in the reviewed points breakdown</caption>}>{visible.map(row => <tr key={`${row.playerId}:${row.eventId}:${row.divisionId}`}>
         <th scope="row">{row.playerName}<small>4M ID {row.playerId}</small></th>
         <td>{row.eventName}<small>{row.divisionName} · <time dateTime={row.eventDate}>{displayDate(row.eventDate)}</time>
           {row.source === 'archive' && ' · Archived result'}</small></td>
         <td>{row.position}</td><td>{row.points}</td><td>{row.counted ? 'Yes' : 'No'}</td><td>{row.rankingPoints}</td>
-      </tr>)}</tbody>
-    </table></div>
+      </tr>)}</RecordTable></div>
     {visible.length === 0 && <p>No results match this search.</p>}
     <div className="ap-sapa-pagination">
       <span role="status">{rows.length ? `${start + 1}–${start + visible.length} of ${rows.length.toLocaleString()} results` : '0 results'}</span>

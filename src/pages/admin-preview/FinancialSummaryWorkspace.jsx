@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, RefreshCw, Search } from 'lucide-react';
@@ -109,11 +110,9 @@ function Summary({ client, expectedUserId, scopeKey, eventHref }) {
       {feedback?.error && <p role="alert">{feedback.error}</p>}
       <p className="fo-note">CSV follows this search across all pages. The consolidated workbook covers every event and player in {data.scope.label}.</p>
       <div className="fo-table-scroll" role="region" aria-label={eventView ? 'Event entries' : 'Player receipts'} tabIndex={0}>
-        <table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead>
-          <tbody>{rows.map(row => <tr key={row.id}>{(eventView ? eventReportRow(row) : playerReportRow(row)).map((value, index) =>
+        <RecordTable sort={table} className="fo-detail-table">{rows.map(row => <tr key={row.id}>{(eventView ? eventReportRow(row) : playerReportRow(row)).map((value, index) =>
             <td key={index}>{eventView && index === 2 ? <Link className="fo-type-link" to={eventHref(row.eventId)}>{value}</Link>
-              : typeof value === 'number' ? formatter.format(value) : value || '—'}</td>)}</tr>)}</tbody>
-        </table>
+              : typeof value === 'number' ? formatter.format(value) : value || '—'}</td>)}</tr>)}</RecordTable>
       </div>
       {!filtered.length && <p role="status">No {eventView ? 'event entries' : 'players'} match this search.</p>}
       {pageCount > 1 && <nav className="fo-pagination" aria-label="Summary report pages">

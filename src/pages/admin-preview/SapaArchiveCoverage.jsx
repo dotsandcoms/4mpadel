@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
@@ -90,14 +91,10 @@ export default function SapaArchiveCoverage({ client, userId, category, onBack }
     {current?.error && <p role="alert" className="ap-sapa-error">{current.error}</p>}
     {data === null && <p>No imported edition is available for this category.</p>}
     {data?.total === 0 && <p>No players match this search.</p>}
-    {data?.rows.length > 0 && <div className="of-table ap-sapa-table"><table>
-      <caption className="ap-visually-hidden">Saved player points breakdowns</caption>
-      <thead><tr>{table.headers}</tr></thead>
-      <tbody>{table.order(data.rows).map(row => <tr key={row.providerId}>
+    {data?.rows.length > 0 && <div className="of-table ap-sapa-table"><RecordTable sort={table} caption={<caption className="ap-visually-hidden">Saved player points breakdowns</caption>}>{table.order(data.rows).map(row => <tr key={row.providerId}>
         <td>{row.rank}</td><th scope="row">{row.name}<small>{row.providerId}</small></th>
         <td>{row.resultCount ?? '—'}</td><td>{statuses[row.status]}</td>
-      </tr>)}</tbody>
-    </table></div>}
+      </tr>)}</RecordTable></div>}
     {data?.total > 0 && <nav className="ap-sapa-pagination" aria-label="Archive coverage pages">
       <span role="status">{first}–{first + data.rows.length - 1} of {data.total.toLocaleString('en-ZA')} {data.total === 1 ? 'player' : 'players'}</span>
       <button type="button" className="ap-secondary" disabled={data.page <= 1}

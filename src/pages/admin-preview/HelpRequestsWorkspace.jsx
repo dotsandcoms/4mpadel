@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../supabaseClient';
@@ -46,10 +47,7 @@ function HelpQueue({ controller, embedded }) {
       </label>
     </div>
     <div className="ap-comms-table-scroll">
-      <table className="ap-comms-table" aria-busy={loading}>
-        <caption className="ap-visually-hidden">Help requests</caption>
-        <thead><tr>{table.headers}</tr></thead>
-        <tbody>
+      <RecordTable sort={table} className="ap-comms-table" aria-busy={loading} caption={<caption className="ap-visually-hidden">Help requests</caption>}>
           {table.order(rows).map(row => <tr key={row.id} className={row.unread ? 'ap-comms-recent' : undefined}>
             <td>
               <button type="button" className="ap-comms-row-button" onClick={() => void open(row.id)} aria-label={`Open ${row.reference} from ${row.requester.name || row.requester.email || 'player'}`}>{row.reference}{row.unread ? ` (${row.unread})` : ''}</button>
@@ -63,8 +61,7 @@ function HelpQueue({ controller, embedded }) {
             <td><time dateTime={row.updatedAt}>{communicationDate(row.updatedAt)}</time></td>
           </tr>)}
           {!rows.length && <tr><td colSpan={6}>{empty}</td></tr>}
-        </tbody>
-      </table>
+        </RecordTable>
     </div>
     <CommunicationPages label="Help request pages" pageNumber={cursors.length}
       previous={!loading && cursors.length > 1 ? () => setCursors(items => items.slice(0, -1)) : undefined}
