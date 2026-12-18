@@ -1,63 +1,42 @@
-import { loadingBlue, lightBrand as b } from '@/theme/tokens';
+import { lightBrand as b } from '@/theme/tokens';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Linking, Modal, Pressable, Text, View } from 'react-native';
+import { Linking, Modal, Pressable, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { supabase } from '@/lib/supabase';
 import type { EventDetail } from '@/lib/events';
-import { Notice } from './event-ui';
+import type { EventAlbum } from '@/lib/media';
 import { EventIcon } from './website-ui';
 import { HomeAction } from '@/components/home-action';
 
-type Album = { id: string; slug: string | null; title: string; cover_image_url: string | null };
-type AlbumState = { eventId: number; album: Album | null; error: boolean };
-
-export function EventMedia({ event, onAction }: { event: EventDetail; onAction: (action: () => Promise<unknown>) => Promise<void> }) {
+export function EventMedia({ event, album, onAction }: { event: EventDetail; album: EventAlbum | null; onAction: (action: () => Promise<unknown>) => Promise<void> }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [albumState, setAlbumState] = useState<AlbumState | null>(null);
-  const [refresh, setRefresh] = useState(0);
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [coverFailed, setCoverFailed] = useState(false);
-  useEffect(() => setCoverFailed(false), [event.id, albumState?.album?.cover_image_url]);
+  useEffect(() => setCoverFailed(false), [event.id, album?.cover_image_url]);
   const images = useMemo(() => Array.isArray(event.media_gallery_urls)
     ? [...new Set(event.media_gallery_urls.filter(url => typeof url === 'string' && url.trim()).map(url => url.trim()))]
     : [], [event.media_gallery_urls]);
-  const media = albumState?.eventId === event.id ? albumState : null;
   const selectedImage = selectedIndex === null ? null : images[selectedIndex];
 
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { data, error } = await supabase.from('albums').select('id, slug, title, cover_image_url')
-          .eq('event_id', event.id).eq('is_active', true).is('parent_album_id', null).limit(1);
-        if (!cancelled) setAlbumState({ eventId: event.id, album: data?.[0] || null, error: !!error });
-      } catch {
-        if (!cancelled) setAlbumState({ eventId: event.id, album: null, error: true });
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [event.id, refresh]);
+  if (!album && !images.length && !event.youtube_playlist_url) return null;
 
   const movePhoto = (direction: number) => setSelectedIndex(index =>
     index === null ? null : (index + direction + images.length) % images.length);
 
   return <>
-    {!media ? <ActivityIndicator accessibilityLabel="Loading event photos" color={loadingBlue} style={{ padding: 24 }} /> : media.error ?
-      <Notice title="Event photos could not load" onRetry={() => { setAlbumState(null); setRefresh(value => value + 1); }}>Please try again to view the event photos.</Notice> :
-      media.album ? <View style={{ backgroundColor: b.elevated, borderRadius: 16, borderWidth: 1, borderColor: b.edge, overflow: 'hidden' }}>
-        {media.album.cover_image_url && !coverFailed ? <Image source={media.album.cover_image_url} accessibilityLabel={`${media.album.title} album cover`} contentFit="cover" contentPosition="top" onError={() => setCoverFailed(true)} style={{ width: '100%', aspectRatio: 1.8, backgroundColor: b.surface }} />
+    {album ? <View style={{ backgroundColor: b.elevated, borderRadius: 16, borderWidth: 1, borderColor: b.edge, overflow: 'hidden' }}>
+        {album.cover_image_url && !coverFailed ? <Image source={album.cover_image_url} accessibilityLabel={`${album.title} album cover`} contentFit="cover" contentPosition="top" onError={() => setCoverFailed(true)} style={{ width: '100%', aspectRatio: 1.8, backgroundColor: b.surface }} />
           : <View style={{ height: 88, backgroundColor: b.surface, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="images-outline" size={28} color={b.muted} accessible={false} /></View>}
         <View style={{ padding: 16, gap: 12 }}>
           <View style={{ gap: 4 }}>
             <Text style={{ color: b.muted, fontSize: 12 }}>Event photography</Text>
-            <Text accessibilityRole="header" style={{ color: b.premium, fontSize: 20, lineHeight: 25, fontWeight: '600' }}>{media.album.title}</Text>
+            <Text accessibilityRole="header" style={{ color: b.premium, fontSize: 20, lineHeight: 25, fontWeight: '600' }}>{album.title}</Text>
           </View>
           <HomeAction label="Open gallery" icon="media" kind="primary" compact fullWidth accentColor={b.messagingAction}
-            accessibilityLabel={`Open ${media.album.title} photo gallery in the app`} onPress={() => router.push({ pathname: '/media/[id]', params: { id: media.album!.id } })} />
+            accessibilityLabel={`Open ${album.title} photo gallery in the app`} onPress={() => router.push({ pathname: '/media/[id]', params: { id: album.id } })} />
         </View>
       </View> : images.length > 0 ? <View style={{ backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#f3f4f6', overflow: 'hidden' }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 20, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' }}>
@@ -70,11 +49,7 @@ export function EventMedia({ event, onAction }: { event: EventDetail; onAction: 
             <Image source={{ uri: url }} style={{ width: '100%', height: '100%' }} contentFit="contain" />
           </Pressable>)}
         </View>
-      </View> : !event.youtube_playlist_url && <View style={{ backgroundColor: '#fff', padding: 24, paddingVertical: 64, borderRadius: 16, alignItems: 'center', gap: 10 }}>
-        <EventIcon name="camera" color="#e5e7eb" size={48} />
-        <Text style={{ color: '#0f172a', fontSize: 16, fontWeight: '500' }}>No Media Yet</Text>
-        <Text style={{ color: '#65726B', fontSize: 14 }}>Media will be added after the event.</Text>
-      </View>}
+      </View> : null}
     {!!event.youtube_playlist_url && <View style={{ backgroundColor: '#fff', borderRadius: 16, borderWidth: 1, borderColor: '#f3f4f6', padding: 20, gap: 12 }}>
       <Text accessibilityRole="header" style={{ color: '#0f172a', fontSize: 14, fontWeight: '500' }}>Event Highlights</Text>
       <HomeAction label="Watch highlights" icon="live" kind="outline" fullWidth accentColor={b.messagingAction} onPress={() => void onAction(() => Linking.openURL(event.youtube_playlist_url!))} />

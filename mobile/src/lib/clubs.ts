@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { joinedOne } from './query-result';
 
 export const PUBLIC_CLUB_STATUSES = ['published', '4m_approved', '4m_premium'] as const;
 const GROUP_FIELDS = 'id,name,slug,short_name,status,logo_url,website_url,share_logo,share_website';
@@ -8,7 +9,7 @@ export type Coordinate = { latitude: number; longitude: number };
 export type ClubGroup = { id: string; name: string; slug: string; shortName: string; logo: string | null; website: string | null; shareLogo: boolean; shareWebsite: boolean; about?: string; city?: string; province?: string };
 export type Club = { approved: boolean; sapaRegistered: boolean; clubType: string; group: ClubGroup | null; groupId: string | null; shortName: string; id: string; slug: string; name: string; status: string; logo: string | null; cover: string | null; city: string; province: string; country: string; address: string; coordinate: Coordinate | null; indoor: number | null; outdoor: number | null };
 export type ClubDetails = Club & { tagline: string; about: string; facilities: string[]; facilityDetails: { title: string; description: string }[]; hours: { day: string; label: string }[]; hoursNotes: string; access247: boolean; website: string | null; phone: string | null; email: string | null; whatsapp: string | null; socials: { label: string; url: string }[]; gallery: { url: string; caption: string; category: string }[]; courtDetails: { label: string; count: number | null; features: string[]; image: string | null }[]; surface: string; lighting: string; totalCourts: number | null; googlePlaceId: string | null; googleUrl: string | null; googleRating: number | null; googleReviews: number | null; googleUpdated: string | null };
-export type ClubEvent = { id: number; slug: string | null; name: string; start: string; end: string; image: string | null; status: string | null };
+export type ClubEvent = { id: number; slug: string | null; name: string; start: string; end: string; image: string | null; status: string | null; isSapaProTour: boolean };
 export type ClubOrganisation = { id: string; name: string; logo: string | null; type: string };
 export type ClubCoach = { id: string; name: string; logo: string | null; city: string };
 export type ClubCommunity = { players: number | null; team: { id: number; name: string; photo: string | null; role: string }[] };
@@ -35,6 +36,14 @@ export function parseClub(row: Record<string, unknown>): Club | null {
   return { approved: row.verified === true || row.status === '4m_approved' || row.status === '4m_premium', sapaRegistered: row.sapa_registered === true, clubType: text(row.club_type), group, groupId: text(row.group_id) || group?.id || null, shortName: text(row.short_name), id: text(row.id), name: text(row.name), slug: text(row.slug), status: text(row.status), logo: group?.shareLogo && group.logo ? group.logo : publicPhoto(row.logo_url), cover: publicPhoto(row.cover_image_url), city: text(row.city), province: text(row.province), country: text(row.country), address: text(row.address), coordinate: coordinate(row.lat, row.lng), indoor: count(object(courts.indoor).count), outdoor: count(object(courts.outdoor).count) };
 }
 export function clubLocation(club: Club) { return [club.city, club.province].filter(Boolean).join(' · ') || club.country || 'Location not listed'; }
+export function eventVenueClubs(event: { venue?: string | null; venues?: string[] | null }, clubs: Club[]) {
+  const venues = [...(event.venues ?? []), event.venue].map(value => text(value).toLowerCase()).filter(Boolean);
+  return clubs.filter((club): club is Club & { logo: string } => {
+    if (!club.logo) return false;
+    return [club.name, club.shortName].map(value => text(value).toLowerCase()).filter(Boolean)
+      .some(name => venues.some(venue => venue === name || venue.startsWith(`${name},`)));
+  });
+}
 export async function fetchPublicClubArea(id: string, name: string) {
   if (!id && !name) return null;
   const query = supabase.from('clubs').select('city,country,lat,lng').in('status', [...PUBLIC_CLUB_STATUSES]);
@@ -71,6 +80,21 @@ export function filterClubs(clubs: Club[], query: string, origin: Coordinate | n
     .filter(row => !origin || row.distance !== null && row.distance <= radius)
     .sort((a, z) => origin ? a.distance! - z.distance! || a.club.name.localeCompare(z.club.name) : term ? a.club.name.localeCompare(z.club.name) : 0);
 }
+export function suggestVenueClubs(clubs: Club[], query: string) {
+  const term = normalized(query);
+  if (!term) return [];
+  const directoryMatches = new Set(filterClubs(clubs, query, null, 0).map(({ club }) => club.id));
+
+  return clubs.flatMap(club => {
+    const initials = normalized(club.name.split(/\s+/).map(word => word[0]).join(''));
+    const aliases = [normalized(club.name), normalized(club.shortName)];
+    if (term.length > 1) aliases.push(initials);
+    if (aliases.includes(term)) return [{ club, rank: 0 }];
+    if (aliases.some(alias => alias.startsWith(term))) return [{ club, rank: 1 }];
+    return directoryMatches.has(club.id) ? [{ club, rank: 2 }] : [];
+  }).sort((a, z) => a.rank - z.rank || a.club.name.localeCompare(z.club.name)).map(({ club }) => club);
+}
+
 let cache: { expires: number; clubs: Club[] } | null = null;
 export async function fetchClubs(signal?: AbortSignal, fresh = false): Promise<Club[]> {
   if (!fresh && cache && cache.expires > Date.now()) return cache.clubs;
@@ -170,16 +194,27 @@ export function eventMatchesClub(event: { venue?: unknown; venues?: unknown }, c
   return names.some(name => venues.some(venue => name === venue || name.includes(venue) || venue.includes(name)));
 }
 export async function fetchClubEvents(club: Club, signal?: AbortSignal): Promise<ClubEvent[]> {
-  let query = supabase.from('calendar').select('id,slug,event_name,start_date,end_date,venue,venues,image_url,custom_image_url,poster_image_url,sapa_status').or('sanction_status.eq.approved,sanction_status.is.null').neq('is_visible', false).order('start_date', { ascending: false }).limit(200);
+  let query = supabase.from('calendar').select('id,slug,event_name,start_date,end_date,venue,venues,image_url,custom_image_url,poster_image_url,sapa_status,is_sapa_pro_tour').or('sanction_status.eq.approved,sanction_status.is.null').neq('is_visible', false).order('start_date', { ascending: false }).limit(200);
   if (signal) query = query.abortSignal(signal);
   const { data, error } = await query; if (error) throw error;
-  return (data ?? []).filter(row => eventMatchesClub(row, club)).map(row => ({ id: Number(row.id), slug: text(row.slug) || null, name: text(row.event_name), start: text(row.start_date), end: text(row.end_date), image: publicPhoto(row.custom_image_url) || publicPhoto(row.poster_image_url) || publicPhoto(row.image_url), status: text(row.sapa_status) || null }));
+  return (data ?? []).filter(row => eventMatchesClub(row, club)).map(row => ({ id: Number(row.id), slug: text(row.slug) || null, name: text(row.event_name), start: text(row.start_date), end: text(row.end_date), image: publicPhoto(row.custom_image_url) || publicPhoto(row.poster_image_url) || publicPhoto(row.image_url), status: text(row.sapa_status) || null, isSapaProTour: row.is_sapa_pro_tour === true }));
 }
 export async function fetchClubOrganisations(clubId: string, signal?: AbortSignal): Promise<ClubOrganisation[]> {
   let query = supabase.from('club_organisations').select('organisations(id,name,logo_url,org_type,status)').eq('club_id', clubId);
   if (signal) query = query.abortSignal(signal);
   const { data, error } = await query; if (error) throw error;
   return (data ?? []).flatMap(row => { const org = object(Array.isArray(row.organisations) ? row.organisations[0] : row.organisations); return org.status === 'approved' && text(org.id) && text(org.name) ? [{ id: text(org.id), name: text(org.name), logo: publicPhoto(org.logo_url), type: text(org.org_type) }] : []; });
+}
+
+export async function fetchOrganisationClubs(organisationId: string, signal: AbortSignal): Promise<Club[]> {
+  const { data, error } = await supabase.from('club_organisations')
+    .select(`clubs(${FIELDS})`).eq('organisation_id', organisationId).abortSignal(signal);
+  if (error) throw error;
+  return (data ?? []).flatMap(row => {
+    const joined = joinedOne<Record<string, unknown>>(row.clubs);
+    const club = joined && parseClub(joined);
+    return club ? [club] : [];
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 /** Same approved coach directory as the website, without application/contact fields. */
 export async function fetchClubCoaches(club: Club, signal?: AbortSignal): Promise<ClubCoach[]> {

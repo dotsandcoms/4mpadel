@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
+require('./test-native-organisation-navigation.cjs');
 function load(path, modules) {
   const code = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
@@ -26,12 +27,13 @@ test('quick event cards display saved SAPA points without using unranked default
   }
 });
 
-test('Calendar and Home cards show SAPA points and independent Pro Tour badges', () => {
+function cardModules() {
   const jsx = (type, props) => ({ type, props });
-  const modules = {
+  return {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'react-native': { StyleSheet: { create: styles => styles }, Pressable: 'Pressable', Text: 'Text', View: 'View' },
     '@/theme/tokens': { lightBrand: {} },
+    '@/hooks/use-reduced-motion': { useReducedMotion: () => true },
     '@/theme/sapa': { lightSapaTone: () => ({}), sapaLabel: tier => tier },
     '@/lib/event-rules': load('src/lib/event-rules.ts'),
     '@/lib/quick-event-points': { quickEventSapaPoints },
@@ -46,6 +48,45 @@ test('Calendar and Home cards show SAPA points and independent Pro Tour badges',
       resolveScheduleEntryCta: () => ({ action: 'manage' }),
     },
   };
+}
+
+test('Calendar cards show the full poster before the cover and tier artwork', () => {
+  const modules = cardModules();
+  let state, artwork;
+  modules.react = { useState(initial) {
+    if (state === undefined) state = initial;
+    return [state, next => { state = typeof next === 'function' ? next(state) : next; }];
+  } };
+  modules['@/lib/home'].featuredBackgroundSource = () => 'tier';
+  const { EventArtwork } = load('src/components/event-artwork.tsx', modules);
+  modules['@/components/event-artwork'] = { EventArtwork };
+  const { jsx } = modules['react/jsx-runtime'];
+  modules['react/jsx-runtime'].jsx = (type, props) => {
+    if (type === EventArtwork) artwork = props;
+    return jsx(type, props);
+  };
+  const { CalendarEventCard } = load('src/components/events/calendar-event-card.tsx', modules);
+  function render(media) {
+    CalendarEventCard({ event: { ...base, ...media }, saved: false });
+    return EventArtwork(artwork).props.children.props;
+  }
+  const both = { custom_image_url: 'cover.jpg', poster_image_url: 'poster.jpg' };
+  assert.equal(render({ ...both, image: 'legacy.jpg' }).source.uri, 'poster.jpg');
+  assert.equal(render({ ...both, poster_image_url: '  ' }).source.uri, 'cover.jpg');
+  const poster = render(both);
+  assert.equal(poster.source.uri, 'poster.jpg');
+  assert.equal(poster.contentFit, 'contain');
+  poster.onError();
+  const cover = render(both);
+  assert.equal(cover.source.uri, 'cover.jpg');
+  assert.equal(cover.contentFit, 'cover');
+  cover.onError();
+  assert.equal(render(both).source, 'tier');
+  assert.equal(render({ ...both, poster_image_url: 'replacement.jpg' }).source.uri, 'replacement.jpg');
+});
+
+test('Calendar and Home cards show SAPA points and independent Pro Tour badges', () => {
+  const modules = cardModules();
   const { CalendarEventCard } = load('src/components/events/calendar-event-card.tsx', modules);
   const { SpotlightRail, UpcomingEntries, LocalNowRail, LocalResults } = load('src/components/home-feed.tsx', modules);
   const event = { ...base, event_name: 'The Invitational', is_quick_event: true, sapa_status: 'Bronze', points: 300 };
@@ -58,7 +99,7 @@ test('Calendar and Home cards show SAPA points and independent Pro Tour badges',
   const cards = [
     row => CalendarEventCard({ event: row, ...actions, saved: false }),
     row => UpcomingEntries({ events: [row], ...actions }),
-    row => SpotlightRail({ events: [row], ...actions }).props.renderCard(row),
+    row => SpotlightRail({ events: [row], ...actions, active: false }).props.renderCard(row),
   ];
   for (const render of cards) {
     const rendered = render(event);
@@ -114,7 +155,7 @@ test('event tiers include untiered events in All and My schedule', () => {
   const filters = { search: '', timing: 'upcoming', city: '' };
   const ids = tier => Array.from(filterEvents(events, { ...filters, tier }, [], now), event => event.id);
   assert.deepEqual(ids('sapa-pro-tour'), [3, 5]);
-  assert.deepEqual(ids('silver-bronze'), [5, 6]);
+  assert.deepEqual(ids('sapa-other'), [1, 2, 4, 6]);
   assert.deepEqual(ids(''), [1, 2, 3, 4, 5, 6, 7, 8]);
   assert.deepEqual(ids('Gold'), [4]);
   const saved = filterEvents(events, { ...filters, timing: 'saved', tier: '' }, [1, 5, 7], now);
@@ -232,4 +273,51 @@ test('calendar hides cancelled events in default upcoming and past lists but sup
     assert.equal(filterEvents(events, { ...filters, status: 'all' }, [], now).length, 2);
     assert.equal(events.length, 2);
   }
+});
+
+test('SAPA Calendar requests the tour flag and shows SPT first, independently of tier', async () => {
+  const rows = [
+    { ...base, id: 1, sapa_status: 'Gold', is_sapa_pro_tour: true },
+    { ...base, id: 2, sapa_status: 'Gold', is_sapa_pro_tour: false },
+    { ...base, id: 3, sapa_status: null, is_sapa_pro_tour: true },
+  ];
+  const query = {
+    select(fields) { assert.ok(fields.split(/, */).includes('is_sapa_pro_tour')); return this; },
+    eq() { return this; }, or() { return this; }, order() { return this; },
+    range: async () => ({ data: rows }),
+  };
+  const api = load('src/lib/sapa-federation.ts', {
+    './supabase': { supabase: { from: table => { assert.equal(table, 'calendar'); return query; } } },
+    './query-result': { joinedOne },
+  });
+  const events = await api.fetchSapaCalendar('sapa', '2026-09-01');
+  const jsx = (type, props) => ({ type, props });
+  const modules = {
+    'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
+    'react-native': { StyleSheet: { create: value => value }, View: 'View', Text: 'Text', SectionList: 'List' },
+    'expo-router': { useRouter: () => ({}), useFocusEffect() {} },
+    react: { useState: initial => [Array.isArray(initial) ? events : initial, () => {}], useCallback: fn => fn, useMemo: fn => fn() },
+    '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
+    '@/lib/sapa-federation': api,
+    '@/theme/sapa': { lightSapaTone: () => ({}) },
+    '@/theme/tokens': { lightBrand: {} },
+  };
+  const badge = load('src/components/events/sapa-pro-tour-badge.tsx', modules);
+  const { SapaCalendar } = load('src/components/sapa/calendar.tsx', {
+    ...modules, '@/components/events/sapa-pro-tour-badge': badge,
+  });
+  const list = SapaCalendar({ federationId: 'sapa' }).props.children.find(node => node.type === 'List');
+  const cards = list.props.sections[0].data.map(item => {
+    const row = list.props.renderItem({ item });
+    return row.type(row.props);
+  });
+  const tags = card => card.props.children[1].props.children.at(-1).props.children.filter(Boolean);
+  assert.equal(tags(cards[0])[0].type, badge.SapaProTourBadge);
+  assert.equal(tags(cards[0])[1].props.children, 'Gold');
+  assert.match(cards[0].props.accessibilityLabel, /SAPA Pro Tour, Gold/);
+  assert.doesNotMatch(cards[1].props.accessibilityLabel, /SAPA Pro Tour/);
+  assert.equal(tags(cards[1]).length, 1);
+  assert.equal(tags(cards[1])[0].props.children, 'Gold');
+  assert.equal(tags(cards[2])[0].type, badge.SapaProTourBadge);
+  assert.match(JSON.stringify(badge.SapaProTourBadge()), /"children":"SPT"/);
 });

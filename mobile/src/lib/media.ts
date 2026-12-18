@@ -7,6 +7,7 @@ export type MediaAlbum = {
   youtube_playlist_url: string | null; event_id: number | null;
 };
 export type MediaPhoto = { id: string; image_url: string; thumbnail_url: string | null; caption: string | null };
+export type EventAlbum = Pick<MediaAlbum, 'id' | 'title' | 'cover_image_url'>;
 const albumFields = 'id,title,description,cover_image_url,album_date,created_at,is_featured,photographer_name,photographer_instagram,youtube_playlist_url,event_id';
 export const PHOTO_PAGE_SIZE = 60;
 
@@ -33,6 +34,14 @@ export async function fetchMediaAlbums(parentId?: string, limit?: number): Promi
   const { data, error } = await query;
   if (error) throw error;
   return data ?? [];
+}
+
+export async function fetchEventAlbum(eventId: number): Promise<EventAlbum | null> {
+  const { data, error } = await supabase.from('albums').select('id,title,cover_image_url')
+    .eq('event_id', eventId).eq('is_active', true).is('parent_album_id', null)
+    .order('created_at', { ascending: false }).order('id').limit(1);
+  if (error) throw error;
+  return data?.[0] ?? null;
 }
 
 export async function fetchMediaAlbum(id: string) {

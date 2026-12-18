@@ -19,6 +19,11 @@ export async function openSitePath(path: string, options?: { forceBrowser?: bool
     router.push('/media');
     return;
   }
+  const organisation = /^\/organisations\/([^/?#]+)(?:[?#].*)?$/.exec(path);
+  if (!options?.forceBrowser && organisation) {
+    router.push({ pathname: '/organisations/[slug]', params: { slug: decodeURIComponent(organisation[1]) } });
+    return;
+  }
   if (!options?.forceBrowser && /^\/players(?:[?#]|$)/.test(path)) {
     const id = new URL(siteUrl(path)).searchParams.get('id');
     if (id && /^\d+$/.test(id)) router.push({ pathname: '/players/[id]', params: { id } });

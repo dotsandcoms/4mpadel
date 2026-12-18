@@ -7,6 +7,7 @@ import { type PlayerMatch, isMatchWinner } from '@/lib/matches';
 export default function MatchResultSheet() {
   const { match: raw, context } = useLocalSearchParams<{ match?: string; context?: string }>();
   const router = useRouter();
+  const scheduled = context === 'home-schedule';
   let match: PlayerMatch | null = null;
   try {
     const parsed = JSON.parse(raw || 'null');
@@ -20,12 +21,12 @@ export default function MatchResultSheet() {
   ];
   const setWins = [scores.filter(s => Number(s.Score1) > Number(s.Score2)).length, scores.filter(s => Number(s.Score2) > Number(s.Score1)).length];
   const winners = [info?.Challenger?.IsWinner ?? setWins[0] > setWins[1], info?.Challenged?.IsWinner ?? setWins[1] > setWins[0]];
-  const victory = match && context !== 'following' ? isMatchWinner(match) : undefined;
+  const victory = match && !scheduled && context !== 'following' ? isMatchWinner(match) : undefined;
   const location = info?.Venue || info?.Location;
   return <ScrollView style={{ flex: 1 }} contentInsetAdjustmentBehavior="never" contentContainerStyle={{ padding: 16, paddingTop: 24, paddingBottom: 36 }}>
     <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 16 }}>
-      <Text accessibilityRole="header" style={{ flex: 1, fontSize: 18 }}>Match result</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close match result" hitSlop={12} onPress={() => router.back()}><Text style={{ fontSize: 24, color: '#65726B' }}>×</Text></Pressable>
+      <Text accessibilityRole="header" style={{ flex: 1, fontSize: 18 }}>{scheduled ? 'Scheduled match' : 'Match result'}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={scheduled ? 'Close scheduled match' : 'Close match result'} hitSlop={12} onPress={() => router.back()}><Text style={{ fontSize: 24, color: '#65726B' }}>×</Text></Pressable>
     </View>
     {!match ? <Text style={{ color: '#65726B' }}>Select a completed match from your profile to view its result.</Text> :
       <View style={{ padding: 16, borderRadius: 16, borderWidth: 1, borderColor: '#16251f20', backgroundColor: '#FFFFFF', gap: 14 }}>
@@ -60,7 +61,7 @@ export default function MatchResultSheet() {
         </View>
         {!!location && <Text style={{ color: '#65726B', fontSize: 11 }}>{location}</Text>}
         {!!info?.Court && <View style={{ alignSelf: 'flex-start', borderRadius: 9, borderWidth: 1, borderColor: '#f9731640', backgroundColor: '#f973161a', paddingHorizontal: 9, paddingVertical: 4 }}><Text style={{ fontSize: 10, letterSpacing: 0.6, color: '#f97316' }}>{info.Court.toUpperCase()}</Text></View>}
-        {!scores.length && <Text style={{ color: '#65726B', fontSize: 13 }}>The score is not available here yet.</Text>}
+        {!scheduled && !scores.length && <Text style={{ color: '#65726B', fontSize: 13 }}>The score is not available here yet.</Text>}
       </View>}
   </ScrollView>;
 }

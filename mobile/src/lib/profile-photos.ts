@@ -9,14 +9,14 @@ import { supabase } from './supabase';
 
 export const MAX_PLAYER_GALLERY_PHOTOS = 15;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-type PhotoKind = 'profile' | 'gallery';
+type PhotoKind = 'profile' | 'gallery' | 'coach' | 'coach_gallery';
 
 async function pickPhoto(kind: PhotoKind) {
   // Image-only system pickers do not need access to the entire photo library.
   const result = await ImagePicker.launchImageLibraryAsync({
     mediaTypes: ['images'],
     allowsMultipleSelection: false,
-    allowsEditing: kind === 'profile',
+    allowsEditing: kind !== 'gallery',
     aspect: [1, 1],
     quality: 1,
   });
@@ -24,8 +24,8 @@ async function pickPhoto(kind: PhotoKind) {
 }
 
 /** Convert HEIC and large camera images to a bounded JPEG before uploading. */
-async function uploadPhoto(playerId: number, asset: ImagePicker.ImagePickerAsset, kind: PhotoKind) {
-  const maxEdge = kind === 'profile' ? 1024 : 2048;
+async function uploadPhoto(playerId: number | string, asset: ImagePicker.ImagePickerAsset, kind: PhotoKind) {
+  const maxEdge = kind === 'gallery' || kind === 'coach_gallery' ? 2048 : 1024;
   const context = ImageManipulator.manipulate(asset.uri);
   let rendered: ImageRef | undefined;
   let file: File | undefined;
@@ -54,7 +54,7 @@ async function uploadPhoto(playerId: number, asset: ImagePicker.ImagePickerAsset
       upsert: false,
     });
     if (error) throw new Error(error.message);
-    return storage.getPublicUrl(path).data.publicUrl;
+    return path;
   } finally {
     context.release();
     rendered?.release();
@@ -63,11 +63,37 @@ async function uploadPhoto(playerId: number, asset: ImagePicker.ImagePickerAsset
   }
 }
 
+export function pickCoachPhoto() {
+  return pickPhoto('coach');
+}
+
+function publicProfilePhoto(path: string) {
+  return supabase.storage.from('profile-pics').getPublicUrl(path).data.publicUrl;
+}
+
+export async function uploadCoachPhoto(playerId: string, asset: ImagePicker.ImagePickerAsset) {
+  return publicProfilePhoto(await uploadPhoto(playerId, asset, 'coach'));
+}
+
+export async function pickCoachGalleryPhotos(limit: number) {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: ['images'],
+    allowsMultipleSelection: limit > 1,
+    selectionLimit: limit,
+    quality: 1,
+  });
+  return result.canceled ? [] : result.assets.slice(0, limit);
+}
+
+export function uploadCoachGalleryPhoto(playerId: string, asset: ImagePicker.ImagePickerAsset) {
+  return uploadPhoto(playerId, asset, 'coach_gallery');
+}
+
 /** Saves independently of the details form, including on incomplete profiles. */
 export async function changeProfilePhoto(playerId: number): Promise<string | null> {
   const asset = await pickPhoto('profile');
   if (!asset) return null;
-  const url = await uploadPhoto(playerId, asset, 'profile');
+  const url = publicProfilePhoto(await uploadPhoto(playerId, asset, 'profile'));
   const { data, error } = await supabase.from('players').update({ image_url: url })
     .eq('id', playerId).select('id').maybeSingle();
   if (error) throw new Error(error.message);
@@ -86,7 +112,7 @@ export async function addGalleryPhoto(playerId: number): Promise<string[] | null
   if (gallery.length >= MAX_PLAYER_GALLERY_PHOTOS) {
     throw new Error('Your gallery is full. Remove a photo before adding another.');
   }
-  const url = await uploadPhoto(playerId, asset, 'gallery');
+  const url = publicProfilePhoto(await uploadPhoto(playerId, asset, 'gallery'));
   const next = [...gallery, url];
   await updateGallery(playerId, next);
   return next;

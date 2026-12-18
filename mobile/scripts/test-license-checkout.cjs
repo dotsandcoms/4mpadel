@@ -100,7 +100,6 @@ function licenseBenefitsFixture(copy = async () => true) {
   const { act, create } = require('react-test-renderer');
   global.IS_REACT_ACT_ENVIRONMENT = true;
   const calls = [];
-  const mod = { exports: {} };
   const modules = {
     react: React,
     'react/jsx-runtime': require('react/jsx-runtime'),
@@ -110,6 +109,7 @@ function licenseBenefitsFixture(copy = async () => true) {
       Image: 'Image', Pressable: 'Pressable', Text: 'Text', View: 'View', StyleSheet: { create: value => value },
     },
     '@expo/vector-icons': { Ionicons: 'Ionicons' },
+    'expo-image': { Image: 'FederationLogo' },
     'expo-router': { Link: 'RouterLink' },
     '@/assets/images/court-sport.png': 1,
     '@/assets/images/samir-salie-sports-performance.jpeg': 2,
@@ -118,15 +118,46 @@ function licenseBenefitsFixture(copy = async () => true) {
     '@/components/home-action': { HomeAction: 'HomeAction' },
     '@/theme/tokens': { lightBrand: {} },
   };
-  const source = ts.transpileModule(fs.readFileSync('src/components/license-benefits.tsx', 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
-  }).outputText;
-  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: id => modules[id] });
-  return { Benefit: mod.exports.LicenseBenefits, React, act, create, calls };
+  const loadComponent = file => {
+    const mod = { exports: {} };
+    const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    }).outputText;
+    vm.runInNewContext(source, { module: mod, exports: mod.exports, require: id => modules[id] });
+    return mod.exports;
+  };
+  return { Benefit: loadComponent('src/components/license-benefits.tsx').LicenseBenefits, loadComponent, React, act, create, calls };
 }
 
 const activeBenefitsLicence = { license_type: 'full', status: 'active' };
 const benefitBundle = (number, licenses = [activeBenefitsLicence]) => ({ license_number: number, licenses });
+
+test('Licence summary shows the published badge after the image has loaded', async () => {
+  const { loadComponent, React, act, create } = licenseBenefitsFixture();
+  const { LicenseSummary } = loadComponent('src/components/license-summary.tsx');
+  const bundle = { name: 'Jamie Taylor', license_number: ' 4M-000123 ', licenses: [] };
+  const render = (logoUrl, license_number = bundle.license_number) => React.createElement(LicenseSummary, { bundle: { ...bundle, license_number }, logoUrl });
+  let screen;
+  try {
+    await act(async () => { screen = create(render('https://example.com/sapa.png')); });
+    const logo = () => screen.root.findByType('FederationLogo');
+    assert.equal(logo().props.source.uri, 'https://example.com/sapa.png');
+    assert.equal(logo().props.style[1].opacity, 0);
+    await act(async () => logo().props.onLoad());
+    assert.equal(logo().props.style[1], false);
+    assert.equal(logo().parent.findByProps({ children: 'Jamie Taylor' }).props.accessibilityRole, 'header');
+    const membership = screen.root.findByProps({ accessibilityLabel: 'SAPA licence number 4M-000123' });
+    assert.equal(membership.props.children, '4M-000123');
+    assert.equal(membership.parent, logo().parent.findByProps({ children: 'Jamie Taylor' }).parent);
+    await act(async () => screen.update(render('https://example.com/sapa-new.png')));
+    assert.equal(logo().props.style[1].opacity, 0);
+    await act(async () => screen.update(render(null, ' ')));
+    assert.equal(screen.root.findAllByType('FederationLogo').length, 0);
+    assert.equal(screen.root.findAllByProps({ accessibilityLabel: 'SAPA licence number 4M-000123' }).length, 0);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+});
 
 test('Benefits shows the assigned licence number and copies only that number', async () => {
   const { Benefit, React, act, create, calls } = licenseBenefitsFixture();
@@ -135,6 +166,7 @@ test('Benefits shows the assigned licence number and copies only that number', a
     await act(async () => { screen = create(React.createElement(Benefit, { bundle: benefitBundle('SAPA00017') })); });
     assert.equal(screen.root.findByProps({ accessibilityLabel: 'Court Sport logo' }).props.source, 1);
     assert.equal(screen.root.findByType('RouterLink').props.href, 'https://www.courtsport.co.za/');
+    assert.notEqual(screen.root.findByProps({ children: 'Visit courtsport.co.za' }).props.style.textDecorationLine, 'underline');
     assert.equal(screen.root.findByProps({ selectable: true }).props.children, 'SAPA00017');
     const copy = screen.root.findByType('HomeAction');
     assert.equal(copy.props.label, 'Copy number');
@@ -204,8 +236,14 @@ test('SAPA Benefits can collapse and reopen with each sponsor logo and contact a
     assert.equal(screen.root.findAllByProps({ accessibilityRole: 'link' }).length, 0);
     await act(async () => disclosure.props.onPress());
     assert.deepEqual(screen.root.findAllByType('Image').map(node => node.props.source), [1, 2, 3]);
+    for (const [source, name] of [[2, 'Samir Salie Sports Performance'], [3, 'Little Tuscany Boutique Hotel']]) {
+      const heading = screen.root.findByProps({ source }).parent;
+      assert.equal(heading.props.style.flexDirection, 'row');
+      assert.equal(heading.findByProps({ children: name }).props.accessibilityRole, 'header');
+    }
     const links = screen.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'link');
     assert.equal(links.length, 4);
+    assert.ok(links.every(link => link.findByType('Text').props.style.textDecorationLine !== 'underline'));
     assert.deepEqual(links.map(link => link.findAllByType('Ionicons').map(icon => icon.props.name)), [[], ['logo-instagram'], [], ['mail-outline']]);
     assert.equal(links[1].props.accessibilityLabel, 'Samir on Instagram');
     assert.equal(links[3].props.accessibilityLabel, 'marketing@littletuscany.co.za');
@@ -219,4 +257,65 @@ test('SAPA Benefits can collapse and reopen with each sponsor logo and contact a
   } finally {
     if (screen) await act(async () => screen.unmount());
   }
+});
+
+test('the federation licence card and benefits use the current account and clear on sign-out', async () => {
+  const React = require('react');
+  const { act, create } = require('react-test-renderer');
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const mod = { exports: {} };
+  const requests = [];
+  let notifyAuth;
+  let unsubscribed = false;
+  const modules = {
+    react: React,
+    'react/jsx-runtime': require('react/jsx-runtime'),
+    'react-native': { ActivityIndicator: 'ActivityIndicator', Text: 'Text', View: 'View', StyleSheet: { create: styles => styles } },
+    'expo-router': { useFocusEffect: callback => React.useEffect(callback, [callback]), useRouter: () => ({ push() {} }) },
+    '@/components/home-action': { HomeAction: 'HomeAction' },
+    '@/components/license-summary': { LicenseSummary: 'LicenseSummary' },
+    '@/components/license-benefits': { LicenseBenefits: 'LicenseBenefits' },
+    '@/lib/licenses': { fetchLicenses: () => new Promise(resolve => { requests.push(resolve); }) },
+    '@/lib/supabase': { supabase: { auth: { onAuthStateChange(callback) {
+      notifyAuth = callback;
+      return { data: { subscription: { unsubscribe() { unsubscribed = true; } } } };
+    } } } },
+    '@/theme/tokens': { lightBrand: {} },
+  };
+  const source = ts.transpileModule(fs.readFileSync('src/components/sapa/current-licence.tsx', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  vm.runInNewContext(source, { module: mod, exports: mod.exports, require: id => modules[id] });
+
+  const logoUrl = 'https://example.test/sapa.png';
+  const first = { player_id: 1, name: 'First account', licenses: [] };
+  const second = { player_id: 2, name: 'Second account', licenses: [] };
+  let screen;
+  try {
+    await act(async () => { screen = create(React.createElement(mod.exports.CurrentSapaLicence, { logoUrl })); });
+    await act(async () => notifyAuth('INITIAL_SESSION', { user: { id: 'first' } }));
+    assert.equal(requests.length, 1);
+    await act(async () => notifyAuth('SIGNED_OUT', null));
+    await act(async () => requests[0](first));
+    assert.equal(screen.root.findAllByType('LicenseSummary').length, 0);
+    assert.equal(screen.root.findAllByType('LicenseBenefits').length, 0);
+    assert.deepEqual(screen.root.findAllByType('HomeAction').map(action => action.props.label), [
+      'Sign in',
+      'Buy or renew a licence',
+    ]);
+
+    await act(async () => notifyAuth('SIGNED_IN', { user: { id: 'second' } }));
+    await act(async () => requests[1](second));
+    assert.equal(screen.root.findByType('LicenseSummary').props.bundle, second);
+    assert.equal(screen.root.findByType('LicenseSummary').props.logoUrl, logoUrl);
+    const benefits = screen.root.findByType('LicenseBenefits');
+    assert.equal(benefits.props.title, 'Member benefits');
+    assert.equal(benefits.props.bundle, second);
+
+    await act(async () => notifyAuth('SIGNED_OUT', null));
+    assert.equal(screen.root.findAllByType('LicenseBenefits').length, 0);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+  assert.equal(unsubscribed, true);
 });

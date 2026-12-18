@@ -48,7 +48,7 @@ export function makeCompanionSchedule(bundle: HomeBundle, now = Date.now()): Com
     return { id: `match-${info.EventName}-${info.Date}-${pair}-${opponents}`, kind: 'match', title: info.EventName || 'Upcoming match',
       subtitle: [pair, opponents].filter(Boolean).join(' vs '), venue: info.Venue || info.Location || '', court: info.Court || '',
       startAt: date.time, expiresAt: endOfDay(date.time), allDay: date.allDay,
-      status: 'Scheduled match', path: '/profile' };
+      status: 'Scheduled match', path: info.NativeFixtureId && info.EventUrl?.startsWith('/events/') ? info.EventUrl : '/profile' };
   });
   const counts = { match: 0, event: 0 };
   const items = [...new Map([...matches, ...events].map(item => [item.id, item])).values()]

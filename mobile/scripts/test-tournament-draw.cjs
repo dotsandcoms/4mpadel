@@ -2,6 +2,16 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const mod = { exports: {} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/tournament-draw.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, { module: mod, exports: mod.exports, URL, Intl, Date });
 const { publishedDrawChoices, rankedinDrawSections, nativeDrawSections, drawMatchWhen } = mod.exports;
+test('4M rotation deep links show the actual players and scores for the requested fixture', () => {
+  const rotation = { players: ['A', 'B', 'C', 'D'].map(id => ({ id, name: 'Player ' + id })),
+    fixtures: [{ id: 'r1-m1', one: ['A','B'], two: ['C','D'] }, { id: 'r2-m1', one: ['B','C'], two: ['A','D'], score: [10,14] }] };
+  const games = rotation.fixtures.map((f,i) => ({ id: String(i), americano_fixture_key: f.id, round_number: i+1, status: f.score ? 'completed' : 'scheduled' }));
+  const rounds = nativeDrawSections(games, [], [], [], [], [], rotation)[0].rounds;
+  assert.deepEqual(Array.from(rounds[0].matches[0].two.players, p => p.name), ['Player C','Player D']);
+  assert.deepEqual(Array.from(rounds[1].matches[0].one.players, p => p.name), ['Player B','Player C']);
+  assert.equal(rounds[1].matches[0].winner, 2);
+});
+
 const fixture = require('./fixtures/tournament-draw.json');
 const completedFixture = require('./fixtures/tournament-draw-results.json');
 const adidasFixture = require('./fixtures/tournament-draw-adidas.json');
@@ -152,6 +162,12 @@ test('round robin preserves standings, names and deduplicates mirrored pool matc
   assert.equal(match.winner, 2); assert.equal(match.summary, true);
   assert.deepEqual(Array.from(match.scores, s => Array.from(s)), [[2, 4]]);
 });
+test('draw photos match the same RankedIn ID with different case or whitespace', () => {
+  const profiles = [{ ...directory[0], rankedin_id: ' r000342302 ' }];
+  const match = rankedinDrawSections(fixture.draw, profiles)[0].rounds[0].matches[0];
+  assert.equal(match.one.players[0].id, '454');
+  assert.equal(match.one.players[0].photo, 'https://test.invalid/brett.jpg');
+});
 test('ambiguous profiles and mismatched RankedIn identities cannot acquire someone else’s picture', () => {
   const mismatch = [{ ...directory[0], rankedin_id: 'wrong' }, { ...directory[0], id: 999, rankedin_id: 'wrong' }];
   assert.equal(rankedinDrawSections(fixture.draw, mismatch)[0].rounds[0].matches[0].one.players[0].photo, null);
@@ -168,16 +184,56 @@ test('native finals and third-place playoffs sharing a round number stay separat
   ];
   const entries = ['a', 'b', 'c', 'd'].map(id => ({ id, player_one_name: id }));
   for (const input of [matches, [...matches].reverse()]) {
-    const before = JSON.stringify(input), rounds = nativeDrawSections(input, entries, [], [], [])[0].rounds;
-    assert.equal(new Set(rounds.map(r => r.id)).size, 2);
+    const before = JSON.stringify(input), sections = nativeDrawSections(input, entries, [], [], []);
+    assert.deepEqual(Array.from(sections, s => s.name), ['Main draw', '3rd place playoff']);
+    const rounds = sections.flatMap(section => section.rounds);
     assert.deepEqual(Array.from(rounds, r => [r.name, Array.from(r.matches, m => m.id)]), [['Final', ['final']], ['3rd place playoff', ['third']]]);
     assert.equal(JSON.stringify(input), before);
   }
 });
+test('4M gives a bye the existing advanced card, retaining real walkovers and undecided slots', () => {
+  const entries = [{ id: 'a', player_one_name: 'Alex', player_one_id: 7, seed_number: 1 }, { id: 'b', player_one_name: 'Chris' }];
+  const profiles = [{ id: 7, name: 'Alex', image_url: 'https://test.invalid/alex.jpg', nationality: 'ZA' }];
+  const match = overrides => nativeDrawSections([{ id: '1', round_number: 1, entry_one_id: 'a', status: 'walkover', ...overrides }], entries, [], [], [], profiles)[0].rounds[0].matches[0];
+  const bye = match({ winner_entry_id: 'a' });
+  assert.equal(bye.status, 'Bye');
+  assert.equal(bye.winner, 1);
+  assert.equal(bye.two.placeholder, 'Bye');
+  assert.equal(bye.one.seed, '1');
+  assert.equal(bye.one.players[0].country, 'ZA');
+  assert.equal(bye.one.players[0].photo, profiles[0].image_url);
+  assert.equal(match({ entry_one_id: null, entry_two_id: 'a' }).winner, 2);
+  assert.equal(match({ entry_two_id: 'b', winner_entry_id: 'a' }).status, 'Walkover');
+  assert.equal(match({ status: 'pending' }).two.placeholder, 'To be confirmed');
+});
+test('4M uses the same main and placement brackets as the Super Finals elimination draw', () => {
+  const games = (size, first, offset) => {
+    const matches = [];
+    for (let count = size / 2, round = 1; count >= 1; count /= 2, round++) {
+      for (let slot = 1; slot <= count; slot++) matches.push({
+        id: [size,round,slot].join('-'), stage: first > 1 ? 'placement' : 'knockout',
+        round_code: first > 1 ? `places_${first}_${first + size - 1}_r${round}` : 'r' + round,
+        round_number: round + offset, bracket_position: slot, status: 'pending',
+      });
+    }
+    return matches;
+  };
+  const sizes = [[32,1,0],[16,17,6]];
+  const native = nativeDrawSections(sizes.flatMap(args => games(...args)).reverse(), [], [], [], []);
+  const linked = rankedinDrawSections(sizes.map(([size,first]) => ({ BaseType: 'Elimination',
+    Elimination: { PlacesStartPos: first, PlacesEndPos: first + size - 1,
+      DrawCells: games(size, first, 0).map(m => ({ MatchId: m.id, Round: m.round_number, MatchOrder: m.bracket_position })) } })));
+  const shape = sections => Array.from(sections, s => [s.name, s.kind, Array.from(s.rounds, r => [r.name, Array.from(r.matches, m => m.id)])]);
+  assert.equal(native.length, 2);
+  assert.deepEqual(shape(native), shape(linked));
+});
 function drawBoard(sections, matchId, results) {
   const hooks = { useState: initial => [initial, () => {}], useMemo: fn => fn(), useEffect() {} };
   const modules = {
-    './tournament-bracket': { TournamentBracket: 'TournamentBracket' },
+    './division-picker': { DivisionPicker: 'DivisionPicker' },
+    './zoomable-draw': { ZoomableDraw: 'ZoomableDraw' },
+    'react-native-gesture-handler': {}, 'react-native-safe-area-context': {},
+    '@/lib/event-pdf-export': {}, '@/lib/tournament-draw-export': {},
     react: hooks,
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' },
     'react-native': { ...Object.fromEntries(['ActivityIndicator', 'Pressable', 'ScrollView', 'Text', 'View'].map(name => [name, name])), StyleSheet: { create: value => value } },
@@ -210,9 +266,11 @@ test('Draws and Results show only the selected final or playoff and title each m
     }
   }
 });
-test('draw and results tabs render in-app rather than routing through a browser', () => {
+test('local event results open in Matches while the Draws tab stays in-app', () => {
   const screen = fs.readFileSync('src/app/(tabs)/(calendar)/events/[id].tsx', 'utf8');
-  assert.match(screen, /<TournamentDraw event=/); assert.doesNotMatch(screen, /View published draws|openSitePath\(eventDrawPath/);
+  assert.match(screen, /<TournamentDraw event=/);
+  assert.match(screen, /routeTab === 'results' \? 'Matches'/);
+  assert.doesNotMatch(screen, /const eventTabs = \[[^\]]*'Results'|View published draws|openSitePath\(eventDrawPath/);
 });
 test('website draw links route to the native tab and retain explicit native source and notification targets', async () => {
   const routes = [], browsers = [], module = { exports: {} };

@@ -2,6 +2,7 @@ import { ProfileEmailChange } from '@/components/profile-email-change';
 import { homeFeedCache } from '@/lib/home-feed-cache';
 import { missingProfileFields, normalizeProfileSelection } from '@/lib/profile-completion';
 import { playerCountryFlag } from '@/lib/player-hub';
+import { isPlayerTeam, playerTeamNames } from '@/lib/players';
 import { SponsorField } from '@/components/sponsor-field';
 import { parseSponsors, serializeSponsors } from '@/lib/sponsors';
 import { Image } from 'expo-image';
@@ -367,6 +368,8 @@ export default function EditProfileScreen() {
   }
 
   const name = player?.name?.trim() || 'Player';
+  const team = player?.player_team;
+  const teamName = isPlayerTeam(team) ? playerTeamNames[team] : 'No team assigned';
 
   return (
     <KeyboardAvoidingView
@@ -460,6 +463,7 @@ export default function EditProfileScreen() {
               <SelectField presentation="dialog" label="Playing hand" value={form.playingHand} valid={!!form.playingHand} options={PLAYING_HAND_OPTIONS} onChange={(value) => patch('playingHand', value)} />
               <SelectField presentation="dialog" label="Home club" value={form.clubId} error={errors.clubId} valid={clubReady && !errors.clubId} options={clubOptions} searchable emptyLabel="No clubs match that search." onChange={(value) => patch('clubId', value)} />
               {form.clubId === 'Other' && <LiquidField label="Club name" value={form.customClub} error={errors.customClub} invalid={!!errors.customClub} valid={filled(form.customClub) && !errors.customClub} onChangeText={(value) => patch('customClub', value)} autoCapitalize="words" />}
+              <LiquidField label="Player team" value={teamName} editable={false} hint="Team assignments are managed by 4M Padel." />
             </ProfileSection>
 
             <ProfileSection

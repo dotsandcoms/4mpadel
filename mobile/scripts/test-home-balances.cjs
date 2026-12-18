@@ -5,6 +5,8 @@ const vm = require('node:vm');
 const ts = require('typescript');
 const compile = file => ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
 const source = compile('src/lib/home.ts');
+const homeFeed = {};
+vm.runInNewContext(compile('src/lib/home-feed.ts'), { exports: homeFeed, Date });
 const own = patch => ({ id: 'reg-1', event_id: 553, email: 'me@example.com', payment_status: 'paid', division: 'Open', calendar: { event_name: 'Brad Test', start_date: '2099-10-01' }, ...patch });
 function setup(rows, due = .5, fail = false) {
   const calls = [];
@@ -12,6 +14,7 @@ function setup(rows, due = .5, fail = false) {
   const mod = { exports: {} };
   vm.runInNewContext(source, { module: mod, exports: mod.exports, Date, Map, Set, console, require: id => ({
     supabase: { from: () => query }, joinedOne: v => Array.isArray(v) ? v[0] : v,
+    spotlightEventPhase: homeFeed.spotlightEventPhase,
     formatMoney: n => `R ${n.toFixed(2)}`,
     fetchEntryBalances: async id => { calls.push(id); if (fail) throw Error('Offline'); return rows.filter(r => r.email === 'me@example.com').map(r => ({ registrationId: r.id, known: true, paid: 1, price: 1 + due, due })); },
   }) });
