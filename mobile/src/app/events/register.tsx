@@ -173,7 +173,7 @@ function RegistrationFlow() {
           }
         }
         setLicences(options);
-        setLicenseChoice(options[0]?.type);
+        setLicenseChoice(payOnly ? undefined : options[0]?.type);
         const regs = await fetchMyEventRegistrations(row.id, email);
         if (payOnly) { setTshirtLogoUrl(regs[0]?.tshirt_logo_url); setTshirtSponsorName(regs[0]?.tshirt_sponsor_name); }
 
@@ -203,9 +203,13 @@ function RegistrationFlow() {
       }
       if (payOnly && row.is_manual && payment_return !== '1') {
         if (!email) throw new Error('Sign in to pay your existing entry.');
-        const result = await invokeCheckout({ ...input, eventId: row.id, mode: 'pay', payForPartner: restoredPartnerPayment });
-        setQuote(result.quote);
-        setPaymentOptions(result.quote.entries || []);
+        // Always load the options without leftover selections, even after a retry.
+        // The first quote lists entries only. Review gets a fresh, priced quote.
+        const result = await invokeCheckout({
+          mode: 'pay', eventId: row.id, divisionIds: [], partnerEmail: '', tshirtSize: '', partnerTshirtSize: '',
+          accessGrantId: null, isTest: __DEV__,
+        });
+        if (entry && !result.quote.entries?.some(item => item.id === entry)) throw new Error('This entry is no longer available for payment. Return to the event and refresh.');
         const restored: Record<string, PartnerChoice> = {};
         for (const entry of result.quote.entries || []) {
           if (!entry.divisionId) continue;
@@ -216,7 +220,8 @@ function RegistrationFlow() {
           restored[entry.divisionId] = { fullLicensePrice: partnerEligibility?.full_price == null ? undefined : Number(partnerEligibility.full_price), partnerEmail: entry.partnerEmail, partnerName: entry.partnerName || undefined, tshirtLogoUrl: entry.partnerTshirtLogoUrl, tshirtSponsorName: entry.partnerTshirtSponsorName, partnerId: p?.id, image_url: p?.image_url, activeLicence: !!(partnerEligibility?.full || partnerEligibility?.temporary), payForPartner: entry.partnerEmail && entry.partnerPaymentStatus !== 'paid' ? restoredPartnerPayment ?? true : false };
         }
         setPartners(restored);
-        if (entry && !(result.quote.entries || []).some(item => item.id === entry)) throw new Error('This entry is no longer available for payment. Return to the event and refresh.');
+        setPaymentOptions(result.quote.entries || []);
+        setStep(2);
         const targetIds = entry ? (result.quote.entries || []).filter(item => item.id === entry && item.divisionId).map(item => item.divisionId!) : Object.keys(restored);
         setSelected(targetIds);
         setPaymentChoices(Object.fromEntries((result.quote.entries || []).map(item => {
@@ -308,6 +313,13 @@ function RegistrationFlow() {
     } else if (router.canGoBack()) router.back();
     else router.replace({ pathname: '/events/[id]', params: { id: String(event?.id || id) } });
   };
+  const missingPaymentLicence = paymentOptions.some(item => {
+    const key = item.divisionId;
+    if (!key || !divisions.find(d => d.id === key)?.license_required) return false;
+    const choice = paymentChoices[key];
+    return (choice?.self && !hasLicence && !licenseChoice)
+      || (choice?.partner && !partners[key]?.activeLicence && !partners[key]?.licenseChoice);
+  });
   const review = () => run(async () => {
     if (needsPartnerPaymentAcknowledgment && !partnerPayAccepted) throw new Error('Confirm that you accept responsibility for your partner’s payment before continuing.');
     const result = await invokeCheckout(input);
@@ -484,22 +496,26 @@ function RegistrationFlow() {
             <ActionButton label="Edit my profile" secondary disabled={refreshingProfile} onPress={() => { editingProfile.current = true; router.push('/edit-profile'); }} />
           </>}
           {payOnly && step === 2 && <>
-            {!paymentOptions.length && <ActionButton label="Retry payment options" busy={busy} onPress={load} />}
-            <Notice title="Choose what to pay">Select your entry, your partner’s entry, or both in each division. Only the selected fees will appear in Review & Pay.</Notice>
-            {paymentOptions.map(item => {
-              const key = item.divisionId || 'weekly';
-              const choice = paymentChoices[key] || { self: false, partner: false };
-              return <View key={item.id} style={{ backgroundColor: brand.elevated, borderColor: brand.edge, borderWidth: 1, borderRadius: 16, padding: 16, gap: 12 }}>
-                <Text style={{ color: brand.premium, fontWeight: '700', fontSize: 18 }}>{item.division}</Text>
-                {([['self', item.playerName, item.paymentStatus], ['partner', item.partnerName, item.partnerPaymentStatus]] as const).map(([person, name, status]) => name && status !== 'paid' ? <Pressable key={person} accessibilityRole="checkbox" accessibilityState={{ checked: choice[person] }} onPress={() => togglePayment(key, person)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><Ionicons name={choice[person] ? 'checkbox' : 'square-outline'} size={24} color={brand.accent} /><Text style={{ color: brand.premium, flex: 1 }}>{person === 'self' ? 'My entry' : `${name}’s entry`}</Text><Text style={{ color: brand.muted }}>{formatMoney(item.unitFee || 0)}</Text></Pressable> : null)}
-                {item.paymentStatus === 'paid' && <Text style={{ color: brand.muted }}>Your entry is paid</Text>}
-                {item.partnerName && item.partnerPaymentStatus === 'paid' && <Text style={{ color: brand.muted }}>Your partner’s entry is paid</Text>}
-                {divisions.find(d => d.id === item.divisionId)?.license_required && choice.self && !hasLicence && <LicencePicker name="You" value={licenseChoice} onChange={setLicenseChoice} options={licences} />}
-                {divisions.find(d => d.id === item.divisionId)?.license_required && choice.partner && !partners[key]?.activeLicence && <LicencePicker name={item.partnerName || 'Your partner'} value={partners[key]?.licenseChoice} onChange={licenseChoice => setPartners(current => ({ ...current, [key]: { ...current[key], licenseChoice } }))} options={partnerLicenceOptions(licences, partners[key])} />}
-              </View>;
-            })}
-            {needsPartnerPaymentAcknowledgment && <PartnerPaymentRequirement checked={partnerPayAccepted} onPress={() => setPartnerPayAccepted(value => !value)} />}
-            <ActionButton label="Continue to Review & Pay" busy={busy} disabled={!paymentOptions.some(item => paymentChoices[item.divisionId || 'weekly']?.self || paymentChoices[item.divisionId || 'weekly']?.partner)} onPress={review} />
+            {!paymentOptions.length ? <>
+              <Notice title="Payment options unavailable">{error || 'Return to your entry and refresh its payment status.'}</Notice>
+              <ActionButton label="Retry payment options" busy={busy} onPress={load} />
+            </> : <>
+              <Notice title="Choose what to pay">Select your entry, your partner’s entry, or both in each division. Only the selected fees will appear in Review & Pay.</Notice>
+              {paymentOptions.map(item => {
+                const key = item.divisionId || 'weekly';
+                const choice = paymentChoices[key] || { self: false, partner: false };
+                return <View key={item.id} style={{ backgroundColor: brand.elevated, borderColor: brand.edge, borderWidth: 1, borderRadius: 16, padding: 16, gap: 12 }}>
+                  <Text style={{ color: brand.premium, fontWeight: '700', fontSize: 18 }}>{item.division}</Text>
+                  {([['self', item.playerName, item.paymentStatus], ['partner', item.partnerName, item.partnerPaymentStatus]] as const).map(([person, name, status]) => name && status !== 'paid' ? <Pressable key={person} accessibilityRole="checkbox" accessibilityState={{ checked: choice[person] }} onPress={() => togglePayment(key, person)} style={{ minHeight: 48, flexDirection: 'row', gap: 12, alignItems: 'center' }}><Ionicons name={choice[person] ? 'checkbox' : 'square-outline'} size={24} color={brand.accent} /><Text style={{ color: brand.premium, flex: 1 }}>{person === 'self' ? 'My entry' : `${name}’s entry`}</Text><Text style={{ color: brand.muted }}>{formatMoney(item.unitFee || 0)}</Text></Pressable> : null)}
+                  {item.paymentStatus === 'paid' && <Text style={{ color: brand.muted }}>Your entry is paid</Text>}
+                  {item.partnerName && item.partnerPaymentStatus === 'paid' && <Text style={{ color: brand.muted }}>Your partner’s entry is paid</Text>}
+                  {divisions.find(d => d.id === item.divisionId)?.license_required && choice.self && !hasLicence && <LicencePicker name="You" value={licenseChoice} onChange={setLicenseChoice} options={licences} />}
+                  {divisions.find(d => d.id === item.divisionId)?.license_required && choice.partner && !partners[key]?.activeLicence && <LicencePicker name={item.partnerName || 'Your partner'} value={partners[key]?.licenseChoice} onChange={licenseChoice => setPartners(current => ({ ...current, [key]: { ...current[key], licenseChoice } }))} options={partnerLicenceOptions(licences, partners[key])} />}
+                </View>;
+              })}
+              {needsPartnerPaymentAcknowledgment && <PartnerPaymentRequirement checked={partnerPayAccepted} onPress={() => setPartnerPayAccepted(value => !value)} />}
+              <ActionButton label="Continue to Review & Pay" busy={busy} disabled={missingPaymentLicence || !paymentOptions.some(item => paymentChoices[item.divisionId || 'weekly']?.self || paymentChoices[item.divisionId || 'weekly']?.partner)} onPress={review} />
+            </>}
             <ActionButton label="Back to my entry" secondary onPress={back} />
           </>}
           {!payOnly && step === 2 && <>

@@ -14,7 +14,7 @@ const policy = JSON.parse(readFileSync(path.join(root, '.github/workstreams.json
 
 test('app-only changes skip web; shared API clients always validate all consumers', () => {
   assert.deepEqual(classifyPaths(['mobile/src/app/settings.tsx']), { web: false, mobile: true, backend: false, workflow: true });
-  for (const file of ['mobile/src/lib/protected-data-api.ts', 'mobile/supabase/functions/_shared/protected-data-api.ts']) {
+  for (const file of ['mobile/src/lib/protected-data-api.ts', 'mobile/supabase/functions/_shared/protected-data-api.ts', 'mobile/supabase/functions/_shared/division-capacity.mjs']) {
     assert.deepEqual(classifyPaths([file]), { web: true, mobile: true, backend: true, workflow: true });
     assert.equal(skipWebBuild([file]), false);
   }
