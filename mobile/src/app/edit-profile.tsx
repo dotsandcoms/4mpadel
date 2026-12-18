@@ -31,7 +31,7 @@ import {
   clubIdOf,
   clearProfileDraft,
   fetchClubs,
-  fetchProfileBundle,
+  fetchProfilePlayer,
   loadProfileDraft,
   updatePlayerDetails,
   type ClubRow,
@@ -217,16 +217,16 @@ export default function EditProfileScreen() {
       const email = data.user?.email ?? null;
       setLogin({ id: data.user?.id || '', email: email || '', pendingEmail: data.user?.new_email || '' });
       setClubs(clubRows); setSponsorInput('');
-      const next = await fetchProfileBundle(email);
-      setPlayer(next.player);
-      if (next.player) {
+      const player = await fetchProfilePlayer(email);
+      setPlayer(player);
+      if (player) {
         const [details, identity, deferred] = await Promise.all([
-          fetchProfileDetails(next.player.id),
+          fetchProfileDetails(player.id),
           supabase.rpc('own_player_identity'),
           loadProfileDraft(email ?? undefined).catch(() => null),
         ]);
         if (identity.error) throw new Error('Your private identity details could not be loaded. Please try again.');
-        const loadedForm = { ...formFromPlayer(next.player, clubRows), idNumber: identity.data?.idNumber || '', dateOfBirth: details?.date_of_birth || '', playtomicLevel: details?.playtomic_level == null ? '' : String(details.playtomic_level), playtomicProofPath: details?.playtomic_proof_path || '', playtomicNoProfile: details?.playtomic_no_profile === true, playtomicExtraction: profileExtraction(details) };
+        const loadedForm = { ...formFromPlayer(player, clubRows), idNumber: identity.data?.idNumber || '', dateOfBirth: details?.date_of_birth || '', playtomicLevel: details?.playtomic_level == null ? '' : String(details.playtomic_level), playtomicProofPath: details?.playtomic_proof_path || '', playtomicNoProfile: details?.playtomic_no_profile === true, playtomicExtraction: profileExtraction(details) };
         setDetailsReady(true);
         const restored = restoreDeferredDetails(loadedForm, deferred);
         setBirthDateEdited(false);

@@ -62,3 +62,31 @@ test('expanding notification updates marks them read and queues a second group w
     await act(async () => { first.resolve(true); await settle(); }); assert.deepEqual(calls, [['0'],['1']]);
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
+
+test('Home and Profile share the last unread count during a tab switch and clear it together', async () => {
+  const requests = [];
+  const hook = load('src/hooks/use-notification-unread.ts', {
+    'expo-router': { useFocusEffect: callback => React.useEffect(callback, [callback]) },
+    'react-native': { AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) } },
+    'expo-notifications': { addNotificationReceivedListener: () => ({ remove() {} }) },
+    '@/lib/notification-read-state': {
+      fetchNotificationSnapshot: () => { const d = deferred(); requests.push(d); return d.promise; },
+      subscribeDrawerNotificationReads: () => () => {},
+    },
+  });
+  const counts = {};
+  function Bell({ tab }) { counts[tab] = hook.useNotificationUnread('alice'); return null; }
+  const bell = tab => React.createElement(Bell, { tab, key: tab });
+  let renderer;
+  try {
+    await act(async () => { renderer = create(bell('Home')); });
+    await act(async () => { requests[0].resolve({ unread: 2 }); });
+    await act(async () => renderer.update([bell('Home'), bell('Profile')]));
+    assert.deepEqual(counts, { Home: 2, Profile: 2 });
+    await act(async () => { requests.at(-1).resolve({ unread: 0 }); });
+    assert.deepEqual(counts, { Home: 0, Profile: 0 });
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+  for (const path of ['src/app/(tabs)/profile.tsx', 'src/components/home-header.tsx', 'src/components/coach-profile-tab.tsx']) {
+    assert.match(fs.readFileSync(path, 'utf8'), /<NotificationBell onPress=/);
+  }
+});

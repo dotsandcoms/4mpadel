@@ -94,7 +94,7 @@ async function screen({ os = 'ios', saved = null, edit = false, playerOverrides 
       loadProfileDraft: async () => saved,
       saveProfileDraft: async draft => drafts.push(draft),
       clearProfileDraft: async email => cleared.push(email),
-      fetchProfileBundle: async () => ({ player }),
+      fetchProfilePlayer: async () => player,
       updatePlayerDetails: async (id, data) => updates.push({ id, ...data }),
     },
   };

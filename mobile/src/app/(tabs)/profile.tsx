@@ -2,8 +2,7 @@ import { CoachProfileTab } from '@/components/coach-profile-tab';
 import { useCoachProfile } from '@/components/coach-profile-provider';
 import { PlayerLicenseCard } from '@/components/player-license-card';
 import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
-import { Observe } from 'expo-observe';
+import { useRouter } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
@@ -17,7 +16,6 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MenuButton } from '@/components/app-drawer';
-import { FadeUp } from '@/components/fade-up';
 import { EmptyBlock } from '@/components/home-event-card';
 import { NotificationBell } from '@/components/home-header';
 import { ObserveReady } from '@/components/observe-ready';
@@ -29,25 +27,24 @@ import {
   type EventScope,
   type ProfileSection,
 } from '@/components/profile-agenda';
-import { LicenseCallout, ProfileHero, ProfileStatsCard } from '@/components/profile-hero';
+import { ProfileHero, ProfileStatsCard } from '@/components/profile-hero';
 import { PressableScale } from '@/components/pressable-scale';
 import { Toast, type ToastKind } from '@/components/toast';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import {
   eventPath,
-  fetchHomeBundle,
+  fetchSchedule,
+  fetchPendingPayments,
+  withEntryBalances,
   type CalendarEvent,
-  type HomeBundle,
 } from '@/lib/home';
 import { hapticLight, hapticMedium } from '@/lib/haptics';
 import {
-  fetchProfileBundle,
+  fetchProfileMatches,
   fetchProfileTransactions,
   galleryOf,
   rankingsOf,
   updateGallery,
-  type ProfileBundle,
-  type ProfileTransaction,
   type RankingRow,
 } from '@/lib/profile';
 import { openSitePath } from '@/lib/site';
@@ -55,32 +52,45 @@ import { addGalleryPhoto, MAX_PLAYER_GALLERY_PHOTOS } from '@/lib/profile-photos
 import { supabase } from '@/lib/supabase';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
 
-const EMPTY_PROFILE: ProfileBundle = {
-  player: null,
-  stats: { matchCount: 0, played: 0, wins: 0, losses: 0, lastFive: [], winRatio: 0 },
-  tempLicense: null,
-};
+import { useHomeOwner, useHomeResource, usePlayerOverview, type Owner } from '@/hooks/use-home-feed';
+import { useScreenActive } from '@/hooks/use-screen-active';
+import { fetchHomeFixtures } from '@/lib/home-fixtures';
+import { companionDrawMatch } from '@/lib/home-draw-fixtures';
+import { homeFeedCache } from '@/lib/home-feed-cache';
 
 /** Profile tab. Edit lives on `/edit-profile`, pushed as a native stack page. */
 export default function ProfileScreen() {
   const { coach, viewingCoach } = useCoachProfile();
-  return coach && viewingCoach ? <CoachProfileTab coach={coach} /> : <PlayerProfileScreen />;
+  const owner = useHomeOwner();
+  if (coach && viewingCoach) return <CoachProfileTab coach={coach} />;
+  return <PlayerProfileScreen key={owner?.key} owner={owner} />;
 }
 
-function PlayerProfileScreen() {
+function PlayerProfileScreen({ owner }: { owner?: Owner }) {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const tabPad = useTabScenePadding();
   const { width } = useWindowDimensions();
   const pagerRef = useRef<ScrollView>(null);
   const [pagerH, setPagerH] = useState(0);
-  const [bundle, setBundle] = useState<ProfileBundle>(EMPTY_PROFILE);
-  const [home, setHome] = useState<HomeBundle | null>(null);
-  const [fipLinked, setFipLinked] = useState(false);
-  const [transactions, setTransactions] = useState<ProfileTransaction[]>([]);
-  const [txLoading, setTxLoading] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [statsReady, setStatsReady] = useState(false);
+  const active = useScreenActive();
+  const { email, signedIn, profile, career } = usePlayerOverview(owner, active);
+  const player = profile.data ?? null;
+  const loading = !owner || profile.loading;
+  const schedule = useHomeResource(owner, active, 'schedule', 60000, () => fetchSchedule(email, true), signedIn);
+  const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
+  const fixtures = useHomeResource(owner, active, `home-fixtures:${player?.id}`, 15000,
+    () => fetchHomeFixtures(player?.id), !!player);
+  const history = useHomeResource(owner, active, `profile:matches:${player?.id}:${player?.rankedin_id}`, 300000,
+    () => player ? fetchProfileMatches(player) : Promise.resolve([]), !!player?.rankedin_id);
+  const tx = useHomeResource(owner, active, `profile:transactions:${player?.id}`, 0,
+    () => fetchProfileTransactions(email, player?.id), !!player);
+  const fip = useHomeResource(owner, active, `profile:fip:${player?.id}`, 60000, async () => {
+    const { data, error } = await supabase.from('player_fip_links').select('local_player_id')
+      .eq('local_player_id', player!.id).eq('status', 'verified').limit(1).maybeSingle();
+    if (error) throw error;
+    return !!data;
+  }, !!player);
   const [refreshing, setRefreshing] = useState(false);
   const [section, setSection] = useState<ProfileSection>('events');
   const [eventView, setEventView] = useState<AgendaFilter>('upcoming');
@@ -92,10 +102,7 @@ function PlayerProfileScreen() {
   const [selectedRanking, setSelectedRanking] = useState<RankingRow | null>(null);
   const [toast, setToast] = useState<{ id: number; message: string; kind: ToastKind } | null>(null);
   const toastSeq = useRef(0);
-  const [statsPlayId, setStatsPlayId] = useState(0);
   const [followerRefreshKey, setFollowerRefreshKey] = useState(0);
-  const loadId = useRef(0);
-  const statsPlayerId = useRef<number | null>(null);
 
   const dismissToast = useCallback(() => setToast(null), []);
   function flash(message: string, kind: ToastKind = 'error') {
@@ -103,92 +110,43 @@ function PlayerProfileScreen() {
     setToast({ id: toastSeq.current, message, kind });
   }
 
-  const load = useCallback(async (soft?: boolean) => {
-    const currentLoad = ++loadId.current;
+  async function refresh() {
+    setRefreshing(true);
     setFollowerRefreshKey(value => value + 1);
-    if (!soft) setLoading(true);
     try {
-      const { data } = await supabase.auth.getUser();
-      if (currentLoad !== loadId.current) return;
-      const email = data.user?.email ?? null;
-      const next = await fetchProfileBundle(email, player => {
-        if (currentLoad !== loadId.current) return;
-        if (statsPlayerId.current !== player?.id) setStatsReady(false);
-        setBundle(previous => ({
-          player,
-          stats: previous.player?.id === player?.id ? previous.stats : EMPTY_PROFILE.stats,
-          tempLicense: previous.player?.id === player?.id ? previous.tempLicense : null,
-        }));
-        setLoading(false);
-        setFipLinked(false);
-        if (email && player) {
-          void fetchHomeBundle(email).then(next => {
-            if (currentLoad === loadId.current) setHome(next);
-          }).catch(err => console.warn('[profile] Activity could not load', err));
-          setTxLoading(true);
-          void fetchProfileTransactions(email)
-            .then(next => { if (currentLoad === loadId.current) setTransactions(next); })
-            .catch(() => { if (currentLoad === loadId.current) setTransactions([]); })
-            .finally(() => { if (currentLoad === loadId.current) setTxLoading(false); });
-        } else {
-          setHome(null);
-          setTransactions([]);
-        }
-        if (player) {
-          void (async () => {
-            try {
-              const { data: link } = await supabase.from('player_fip_links').select('local_player_id')
-                .eq('local_player_id', player.id).eq('status', 'verified').limit(1).maybeSingle();
-              if (currentLoad === loadId.current) setFipLinked(!!link);
-            } catch { /* The FIP badge is optional. */ }
-          })();
-        }
-      });
-      if (currentLoad !== loadId.current) return;
-      // Stats can finish after a photo save; retain the current player fields.
-      setBundle(current => ({ ...next, player: current.player?.id === next.player?.id ? current.player : next.player }));
-      statsPlayerId.current = next.player?.id ?? null;
-      setStatsReady(true);
-      const ranks = rankingsOf(next.player);
-      setSelectedRanking((current) => current ?? ranks[0] ?? null);
-    } catch (err) {
-      if (currentLoad === loadId.current) {
-        Observe.reportError(new Error('Profile data load failed'));
-        console.warn('[profile]', err);
-      }
+      await Promise.all([profile, career, schedule, payments, fixtures, history, tx, fip].map(resource => resource.refresh(true)));
     } finally {
-      if (currentLoad === loadId.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      setRefreshing(false);
     }
-  }, []);
+  }
 
-  useFocusEffect(
-    useCallback(() => {
-      setStatsPlayId((n) => n + 1);
-      void load(true);
-      return () => { loadId.current += 1; };
-    }, [load])
-  );
-
-  const player = bundle.player;
   const rankings = rankingsOf(player);
+  const selected = rankings.find(row => selectedRanking && row.org === selectedRanking.org &&
+    row.age_group === selectedRanking.age_group && row.match_type === selectedRanking.match_type) ?? rankings[0] ?? null;
   const gallery = galleryOf(player);
-  const pendingEvents = (home?.pending ?? []).filter((row) => row.kind === 'payment');
-  const upcomingEvents = home?.upcomingSchedule ?? [];
-  const pastEvents = home?.pastSchedule ?? [];
-  const upcomingMatches = home?.upcomingMatches ?? [];
-  const pastMatches = home?.pastMatches ?? [];
+  const transactions = tx.data ?? [];
+  const { upcomingEvents, pastEvents } = useMemo(() => {
+    const withBalance = withEntryBalances(payments.data ?? []);
+    return {
+      upcomingEvents: schedule.data?.upcoming.map(withBalance) ?? [],
+      pastEvents: schedule.data?.past.map(withBalance) ?? [],
+    };
+  }, [schedule.data, payments.data]);
+  const upcomingMatches = (fixtures.data ?? []).map(fixture => fixture.draw ? companionDrawMatch(fixture.draw) : {
+    MatchId: fixture.id,
+    Info: { EventName: fixture.eventName, Date: fixture.startsAt, Court: fixture.court,
+      Challenger: { Name: fixture.teamOne.join(' & ') }, Challenged: { Name: fixture.teamTwo.join(' & ') } },
+  });
+  const pastMatches = history.data ?? [];
   const pendingEventIds = useMemo(() => {
     const ids = new Set<number>();
     for (const event of upcomingEvents) {
-      if (pendingEvents.some((row) => row.path.includes(String(event.slug || event.id)))) {
+      if (payments.data?.some((row) => row.eventId === event.id || row.path.split(/[/?#]/).includes(String(event.slug || event.id)))) {
         ids.add(event.id);
       }
     }
     return ids;
-  }, [pendingEvents, upcomingEvents]);
+  }, [payments.data, upcomingEvents]);
   const sectionCounts = {
     events: upcomingEvents.length + pastEvents.length,
     matches: upcomingMatches.length + pastMatches.length,
@@ -208,11 +166,16 @@ function PlayerProfileScreen() {
     }
   }
 
-
   async function openEvent(event: CalendarEvent, action?: 'register' | 'pay' | 'manage') {
     const path = eventPath(event);
     await openSitePath(path);
     void action;
+  }
+
+  async function showSavedGallery(images: string[]) {
+    if (!owner || !player) return;
+    homeFeedCache.replace(owner.key, 'profile:sapa-main-v2', { ...player, additional_images: images });
+    await profile.refresh();
   }
 
   async function removeGalleryImage(index: number) {
@@ -222,11 +185,7 @@ function PlayerProfileScreen() {
     const next = gallery.filter((_, i) => i !== index);
     try {
       await updateGallery(player.id, next);
-      setBundle((current) =>
-        current.player?.id === player.id
-          ? { ...current, player: { ...current.player, additional_images: next } }
-          : current
-      );
+      await showSavedGallery(next);
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Unable to remove photo.');
     } finally {
@@ -242,9 +201,7 @@ function PlayerProfileScreen() {
     try {
       const next = await addGalleryPhoto(player.id);
       if (!next) return;
-      setBundle(current => current.player?.id === player.id
-        ? { ...current, player: { ...current.player, additional_images: next } }
-        : current);
+      await showSavedGallery(next);
       flash('Photo added to your gallery.', 'success');
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Unable to add photo. Please try again.');
@@ -263,15 +220,7 @@ function PlayerProfileScreen() {
             Profile
           </Text>
           <View className="flex-row items-center">
-            <NotificationBell
-              label={
-                (home?.pending.length ?? 0) > 0
-                  ? `Notifications, ${home?.pending.length} waiting`
-                  : 'Notifications'
-              }
-              onPress={() => router.push('/notifications')}
-              ringing={(home?.pending.length ?? 0) > 0}
-            />
+            <NotificationBell onPress={() => router.push('/notifications')} />
             <Pressable accessibilityRole="button" accessibilityLabel="Account & settings" onPress={() => router.push('/settings')} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}><SymbolView name={{ ios: 'gearshape', android: 'settings', web: 'settings' }} size={22} tintColor="#2449D8" /></Pressable>
             <MenuButton />
           </View>
@@ -295,8 +244,8 @@ function PlayerProfileScreen() {
       {!loading && !player ? (
         <View className="px-5 pt-2">
           <EmptyBlock
-            title="No Profile Found"
-            body="We couldn't link your account to a player profile."
+            title={profile.error ? 'Profile unavailable' : 'No Profile Found'}
+            body={profile.error ? 'Please try again in a moment.' : "We couldn't link your account to a player profile."}
           />
         </View>
       ) : null}
@@ -304,27 +253,26 @@ function PlayerProfileScreen() {
       {player ? (
         <>
           <View className="px-5 pt-2">
-            <FadeUp>
-              <ProfileHero
-                player={player}
-                stats={bundle.stats}
-                playId={statsPlayId}
-                fipLinked={fipLinked}
-                statsReady={statsReady}
-                followerRefreshKey={followerRefreshKey}
-                onFollowersPress={() => router.push({ pathname: '/followers', params: { playerId: String(player.id) } })}
-              />
-            </FadeUp>
+            <ProfileHero
+              player={player}
+              stats={career.data}
+              fipLinked={fip.data}
+              followerRefreshKey={followerRefreshKey}
+              onFollowersPress={() => router.push({ pathname: '/followers', params: { playerId: String(player.id) } })}
+            />
             <PlayerLicenseCard />
-            {statsReady ? (
-              <FadeUp className="mt-3">
-                <ProfileStatsCard stats={bundle.stats} skillRating={player.skill_rating} playId={statsPlayId} />
-              </FadeUp>
-            ) : (
-              <View className="mt-3 h-[48px] justify-center rounded-2xl border border-court-edge bg-court-elevated p-4" accessibilityLabel="Loading match statistics">
-                <View className="h-4 w-32 rounded bg-court-surface" />
-              </View>
-            )}
+            <View className="mt-3">
+              {career.data ? (
+                <ProfileStatsCard stats={career.data} skillRating={player.skill_rating} />
+              ) : career.loading ? (
+                <View className="h-[48px] justify-center rounded-2xl border border-court-edge bg-court-elevated p-4" accessibilityLabel="Loading match statistics">
+                  <View className="h-4 w-32 rounded bg-court-surface" />
+                </View>
+              ) : (
+                <Text className="py-3 text-sm text-court-muted">{career.error
+                  ? 'Couldn’t load match statistics. Pull down to retry.' : 'No saved career record available.'}</Text>
+              )}
+            </View>
           </View>
 
           <View className="mt-4 pb-3">
@@ -353,17 +301,18 @@ function PlayerProfileScreen() {
                 pendingEventIds={pendingEventIds}
                 upcomingMatches={upcomingMatches}
                 completedMatches={pastMatches}
+                historyStatus={history.error ? 'Couldn’t load match results. Pull down to retry.'
+                  : history.loading ? 'Loading saved results…'
+                  : career.data && pastMatches.length < career.data.played
+                    ? `${pastMatches.length} of ${career.data.played} career results saved` : undefined}
                 playerId={String(player.id)}
                 rankings={rankings}
-                selectedRanking={selectedRanking}
+                selectedRanking={selected}
                 onSelectRanking={setSelectedRanking}
                 transactions={transactions}
-                txLoading={txLoading}
+                txLoading={tx.loading}
                 refreshing={refreshing}
-                onRefresh={() => {
-                  setRefreshing(true);
-                  void load(true);
-                }}
+                onRefresh={refresh}
                 onOpenEvent={openEvent}
                 bottomPad={tabPad}
                 photosContent={

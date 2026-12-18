@@ -34,14 +34,6 @@ type Props = {
 
 export function HomeHeader({ onSearch, onNotifications, followers, transparent }: Props) {
   const drawer = useDrawerOptional();
-  const help = useHelpInbox();
-  const { owner } = useMessagingInbox();
-  const noticeCount = useNotificationUnread(owner) + help.unread;
-  const noticeLabel =
-    noticeCount > 0
-      ? `Notifications, ${noticeCount} waiting`
-      : 'Notifications';
-
   return (
     <View
       className="flex-row items-center justify-between px-4"
@@ -58,8 +50,7 @@ export function HomeHeader({ onSearch, onNotifications, followers, transparent }
 
       <View className="flex-row items-center">
         <TourTarget id="header.notifications" onActivate={onNotifications}>
-          <HomeAction label={noticeLabel} icon="bell" kind="icon" onPress={onNotifications} />
-          {noticeCount > 0 && <View pointerEvents="none" style={{ position: 'absolute', top: 8, right: 8, minWidth: 18, height: 18, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#B7352D' }}><Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '600' }}>{noticeCount > 99 ? '99+' : noticeCount}</Text></View>}
+          <NotificationBell onPress={onNotifications} />
         </TourTarget>
         {followers && <PlayerFollowerCount header playerId={followers.playerId} onPress={followers.onPress} />}
         <TourTarget id="header.search" onActivate={onSearch}><HomeAction label="Search" icon="search" kind="icon" onPress={onSearch} /></TourTarget>
@@ -69,15 +60,12 @@ export function HomeHeader({ onSearch, onNotifications, followers, transparent }
   );
 }
 
-export function NotificationBell({
-  label,
-  onPress,
-  ringing,
-}: {
-  label: string;
-  onPress: () => void;
-  ringing: boolean;
-}) {
+export function NotificationBell({ onPress }: { onPress: () => void }) {
+  const { owner } = useMessagingInbox();
+  const help = useHelpInbox();
+  const count = useNotificationUnread(owner) + (owner && help.owner === owner ? help.unread : 0);
+  const ringing = count > 0;
+  const label = ringing ? `Notifications, ${count} waiting` : 'Notifications';
   const reduced = useReducedMotion();
   const active = useScreenActive();
   const rotate = useSharedValue(0);
@@ -144,62 +132,22 @@ export function NotificationBell({
       {ringing ? (
         <>
           <Animated.View
+            pointerEvents="none"
             accessibilityElementsHidden
             style={[
-              {
-                position: 'absolute',
-                top: 8,
-                right: 8,
-                width: 8,
-                height: 8,
-                borderRadius: 4,
-                backgroundColor: '#EF4444',
-                pointerEvents: 'none',
-              },
+              { position: 'absolute', top: 3, right: 1, width: 18, height: 18, borderRadius: 9, backgroundColor: '#EF4444' },
               pingStyle,
             ]}
           />
           <View
+            pointerEvents="none"
             accessibilityElementsHidden
             importantForAccessibility="no-hide-descendants"
-            style={{
-              position: 'absolute',
-              top: 8,
-              right: 8,
-              width: 8,
-              height: 8,
-              borderRadius: 4,
-              backgroundColor: '#EF4444',
-              borderWidth: 1.5,
-              borderColor: brand.page,
-            }}
-          />
+            style={{ position: 'absolute', top: 3, right: 1, minWidth: 18, height: 18, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#B7352D' }}>
+            <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '600' }}>{count > 99 ? '99+' : count}</Text>
+          </View>
         </>
       ) : null}
-    </Pressable>
-  );
-}
-
-function HeaderIcon({
-  name,
-  label,
-  onPress,
-}: {
-  name: 'magnifyingglass';
-  label: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable
-      onPress={() => {
-        hapticLight();
-        onPress();
-      }}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      hitSlop={8}
-      className="h-11 w-11 items-center justify-center">
-      <SymbolView name={{ ios: name, android: 'search', web: 'search' }} size={20} tintColor={brand.premium} />
     </Pressable>
   );
 }

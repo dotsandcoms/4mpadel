@@ -663,7 +663,7 @@ test('the official rail includes current Bronze and Promises events without dupl
 
 // Exercise the hook's lifecycle without a device or a second React renderer.
 // Deferred API responses make ownership and independent loading races deterministic.
-function homeHarness() {
+function homeHarness(linked = false) {
   const slots = [], effects = [], calls = [], timers = new Set();
   let cursor = 0, source = '4m', active = true, enabled = true, auth;
   const payments = deferred(), cache = createHomeFeedCache();
@@ -680,6 +680,7 @@ function homeHarness() {
   const modules = {
     react,
     '@/lib/home-feed-cache': { homeFeedCache: cache },
+    '@/lib/profile': { fetchProfileStats: response('career', { played: 76 }) },
     '@/lib/event-publication': { eventPromotionCutoff: () => '2026-12-05' },
     '@/lib/home-feed': { homeTourEvents },
     '@/lib/home-tour-presentation': { fetchHomeTourPresentation: response('tour-presentation', {}) },
@@ -689,7 +690,7 @@ function homeHarness() {
     } } },
     './use-screen-active': { useScreenActive: () => active },
     '@/lib/home': {
-      fetchPlayer: response('profile', { name: 'Alice', rankedin_id: null }),
+      fetchPlayer: response('profile', { id: 1, name: 'Alice', rankedin_id: linked ? 'R123456789' : null }),
       fetchSchedule: response('schedule', { upcoming: [], registrationByEvent: new Map() }),
       fetchPendingPayments: response('payments', payments.promise),
       fetchFeatured: response('spotlight', [{ id: 1 }]), fetchHappeningNow: response('happening', []), fetchRecentResults: response('results', []),
@@ -706,8 +707,36 @@ function homeHarness() {
       setInterval(fn, period) { const timer = { fn, period }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
   const render = () => { cursor = 0; return mod.exports.useHomeFeed(source, enabled); };
   const flush = async () => { for (let i = 0; i < 16; i++) { render(); while (effects.length) effects.shift()(); await Promise.resolve(); } return render(); };
-  return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
+  const openProfile = () => {
+    cursor = 1000; // Fresh hook state for another tab, sharing only the memory cache.
+    return mod.exports.usePlayerOverview({ id: 'a', email: 'a@example.com', key: 'a:a@example.com' }, true);
+  };
+  return { calls, timers, payments, render, flush, openProfile, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
 }
+test('a saved gallery supersedes an older profile request and cannot cross accounts', async () => {
+  const cache = createHomeFeedCache(), old = deferred();
+  cache.setOwner('alice');
+  const pending = cache.load('alice', 'profile', 1000, () => old.promise);
+  cache.replace('alice', 'profile', ['new']);
+  old.resolve(['old']);
+  assert.equal(await pending, undefined);
+  assert.deepEqual(cache.read('alice', 'profile'), ['new']);
+  cache.setOwner('bob');
+  cache.replace('alice', 'profile', ['alice']);
+  assert.equal(cache.read('bob', 'profile'), undefined);
+});
+test('Profile can show the prefetched career immediately while Home payments are still pending', async () => {
+  const app = homeHarness(true);
+  await app.flush();
+  const tab = app.openProfile();
+  assert.equal(tab.profile.data.name, 'Alice');
+  assert.equal(tab.career.data.played, 76);
+  assert.equal(tab.career.loading, false);
+  assert.deepEqual(app.calls.filter(([key]) => ['profile', 'career', 'matches'].includes(key)).map(([key]) => key), ['profile', 'career']);
+  app.account('b');
+  assert.equal(app.openProfile().career.data, undefined);
+  app.payments.resolve([]);
+});
 test('Home mounts safely before auth is ready and displays spotlight before a slow private request completes', async () => {
   const app = homeHarness();
   assert.doesNotThrow(app.render);

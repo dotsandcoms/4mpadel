@@ -9,6 +9,12 @@ export function createHomeFeedCache(now: () => number = Date.now) {
       if (next === owner) return;
       owner = next; epoch++; values.clear(); pending.clear(); revisions.clear();
     },
+    replace<T>(account: string, key: string, data: T) {
+      if (account !== owner) return;
+      pending.delete(key);
+      revisions.set(key, (revisions.get(key) || 0) + 1);
+      values.set(key, { data, at: now() });
+    },
     invalidate(prefixes: string[]) {
       for (const key of new Set([...values.keys(), ...pending.keys()])) if (prefixes.some(prefix => key.startsWith(prefix))) {
         values.delete(key); pending.delete(key); revisions.set(key, (revisions.get(key) || 0) + 1);

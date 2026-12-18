@@ -1,8 +1,8 @@
+import type { PlayerRow } from './profile';
 import { eventPromotionFilter, southAfricanEventDay } from './event-publication';
 import { withSapaMainRanking } from './sapa-main-ranking';
-import { fetchHomeRankingChange } from '@/lib/rankings';
 import { joinedOne } from './query-result';
-import { fetchPlayerMatches, type PlayerMatch } from '@/lib/matches';
+import type { PlayerMatch } from '@/lib/matches';
 import { supabase } from '@/lib/supabase';
 import { siteUrl } from '@/lib/site';
 import { fetchEntryBalances } from '@/lib/entry-balances';
@@ -15,9 +15,6 @@ const CALENDAR_FIELDS =
   'id, event_name, start_date, end_date, start_time, end_time, event_status, city, venue, sapa_status, is_sapa_pro_tour, slug, registered_players, featured_event, is_spotlight, is_manual, is_quick_event, featured_live, live_youtube_url, registration_opens_at, registration_closes_at, rankedin_url, organiser_name, organiser_badge_text, points, entry_fee, category_fees, allow_payments, custom_image_url, poster_image_url, image_url';
 
 const SPOTLIGHT_FIELDS = `${CALENDAR_FIELDS},tournament_tag,tournament_divisions(age_category,is_active)` as const;
-
-const RANKEDIN_PROFILE =
-  'https://api.rankedin.com/v1/player/playerprofileinfoasync';
 
 export type CalendarEvent = {
   id: number;
@@ -89,6 +86,8 @@ export type HomePlayer = {
   club_id?: string | number | null;
 };
 
+export type ProfilePlayer = HomePlayer & Pick<PlayerRow, 'rankings' | 'match_form' | 'additional_images' | 'player_team' | 'skill_rating'>;
+
 export type PendingKind = 'payment' | 'profile';
 
 export type PendingAction = {
@@ -128,78 +127,11 @@ const EMPTY: HomeBundle = {
 
 const AUTO_RESULT_TIERS = new Set(['gold', 'super gold', 's gold', 'major']);
 
-type HomeBundleOptions = {
-  strictSchedule?: boolean;
-  deferPlayerExtras?: boolean;
-  onPlayer?: (player: HomePlayer | null) => void;
-};
-
-export async function fetchHomeBundle(email?: string | null, options?: HomeBundleOptions): Promise<HomeBundle> {
-  const normalised = email?.trim().toLowerCase() ?? '';
-
-  const [player, happeningNow, featured, recentResults, schedule, payments] =
-    await Promise.all([
-      normalised ? fetchPlayer(normalised).then(value => {
-        options?.onPlayer?.(value ? { ...value, winLoss: null } : null);
-        return value;
-      }) : Promise.resolve(null),
-      fetchHappeningNow(),
-      fetchFeatured(),
-      fetchRecentResults(),
-      normalised ? fetchSchedule(normalised, options?.strictSchedule) : Promise.resolve({ upcoming: [], past: [], registrationByEvent: new Map<number, RegistrationState>() }),
-      normalised ? fetchPendingPayments(normalised) : Promise.resolve([] as PendingAction[]),
-    ]);
-
-  const pending = [...payments, ...profileGaps(player)];
-  const balanceEvents = new Set(payments.filter(p => p.balanceDue && p.balanceDue > 0).map(p => p.eventId));
-  const withBalance = (event: CalendarEvent): CalendarEvent => balanceEvents.has(event.id)
-    ? { ...event, isPaid: false, hasOutstandingPayment: true, hasEntryBalance: true } : event;
-
-  let winLoss: string | null = null;
-  let rankingChange: number | null = null;
-  let upcomingMatches: PlayerMatch[] = [];
-  let pastMatches: PlayerMatch[] = [];
-  if (player?.rankedin_id && !options?.deferPlayerExtras) {
-    const extras = await fetchHomePlayerExtras({ ...player, winLoss: null });
-    winLoss = extras.winLoss;
-    rankingChange = extras.rankingChange;
-    upcomingMatches = extras.upcomingMatches;
-    pastMatches = extras.pastMatches;
-  }
-
-  return {
-    player: player ? { ...player, winLoss, rankingChange } : null,
-    happeningNow,
-    featured: featured.map(event => withBalance({
-      ...event,
-      ...(schedule.registrationByEvent?.get(event.id) ?? { isRegistered: false, isPaid: false, hasOutstandingPayment: false }),
-      registrationKnown: schedule.registrationByEvent !== null,
-    })),
-    recentResults,
-    upcomingSchedule: schedule.upcoming.map(withBalance),
-    pastSchedule: schedule.past.map(withBalance),
-    upcomingMatches,
-    pastMatches,
-    pending,
-  };
-}
-
-export async function fetchHomePlayerExtras(player: HomePlayer) {
-  if (!player.rankedin_id) return {
-    winLoss: null, rankingChange: null,
-    upcomingMatches: [] as PlayerMatch[], pastMatches: [] as PlayerMatch[],
-  };
-  const [winLoss, matches, rankingChange] = await Promise.all([
-    fetchWinLoss(player.rankedin_id),
-    fetchPlayerMatches(player.rankedin_id),
-    fetchHomeRankingChange(player),
-  ]);
-  return {
-    winLoss,
-    rankingChange,
-    upcomingMatches: matches.upcoming,
-    pastMatches: matches.past,
-  };
+// My Entries and Help only need the signed-in player's schedule and balances.
+export async function fetchAccountSchedule(email: string) {
+  const [schedule, payments] = await Promise.all([fetchSchedule(email, true), fetchPendingPayments(email)]);
+  const withBalance = withEntryBalances(payments);
+  return { upcomingSchedule: schedule.upcoming.map(withBalance), pastSchedule: schedule.past.map(withBalance) };
 }
 
 export async function fetchPendingActions(email?: string | null, strict = false): Promise<PendingAction[]> {
@@ -412,39 +344,20 @@ export function isEventLive(event: Pick<CalendarEvent, 'start_date' | 'end_date'
   return now.getTime() >= start.getTime() && now.getTime() <= end.getTime();
 }
 
-export async function fetchPlayer(email: string, strict = false): Promise<Omit<HomePlayer, 'winLoss'> | null> {
+export async function fetchPlayer(email: string, strict = false): Promise<Omit<ProfilePlayer, 'winLoss'> | null> {
   try {
     const { data, error } = await supabase
       .from('players')
       .select(
-        'id, name, rank_label, points, region, racket_brand, rankedin_id, category, gender, rankings, image_url, license_type, paid_registration, contact_number, nationality, home_club, club_id, bio, court_side, playing_hand'
+        'id, name, rank_label, points, region, racket_brand, rankedin_id, category, gender, rankings, image_url, license_type, paid_registration, contact_number, nationality, home_club, club_id, bio, court_side, playing_hand, match_form, additional_images, player_team, skill_rating'
       )
       .ilike('email', email.trim().replace(/[\\%_]/g, '\\$&'))
       .maybeSingle();
     if (error && strict) throw error;
     if (error || !data) return null;
-    return withSapaMainRanking(data) as Omit<HomePlayer, 'winLoss'>;
+    return withSapaMainRanking(data) as Omit<ProfilePlayer, 'winLoss'>;
   } catch (error) {
     if (strict) throw error;
-    return null;
-  }
-}
-
-async function fetchWinLoss(rankedinId: string): Promise<string | null> {
-  try {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
-    const res = await fetch(
-      `${RANKEDIN_PROFILE}?rankedinId=${encodeURIComponent(rankedinId)}&language=en`,
-      { signal: ctrl.signal }
-    );
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      Statistics?: { WinLossDoublesCurrentYear?: string };
-    };
-    return json?.Statistics?.WinLossDoublesCurrentYear ?? null;
-  } catch {
     return null;
   }
 }
@@ -779,6 +692,12 @@ export function profileGaps(player: Omit<HomePlayer, 'winLoss'> | null): Pending
     });
   }
   return actions;
+}
+
+export function withEntryBalances(payments: PendingAction[]) {
+  const balanceEvents = new Set(payments.filter(p => p.balanceDue && p.balanceDue > 0).map(p => p.eventId));
+  return (event: CalendarEvent): CalendarEvent => balanceEvents.has(event.id)
+    ? { ...event, isPaid: false, hasOutstandingPayment: true, hasEntryBalance: true } : event;
 }
 
 export async function fetchPendingPayments(email: string, strict = false): Promise<PendingAction[]> {

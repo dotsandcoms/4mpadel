@@ -1,21 +1,12 @@
 import { Image } from 'expo-image';
 import { SymbolView } from 'expo-symbols';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
-import Animated, {
-  Easing,
-  runOnJS,
-  useAnimatedReaction,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
-
+import type { ProfilePlayer } from '@/lib/home';
 import { FadeUp } from '@/components/fade-up';
 import { IdentityBadge } from '@/components/home-player-card';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
 import { PlayerTeamBadge } from '@/components/players/player-team-badge';
-import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import {
   formatPoints,
   formatRank,
@@ -28,61 +19,10 @@ import { courtSideLabel, playingHandLabel } from '@/lib/player-preferences';
 import { hapticLight } from '@/lib/haptics';
 import { lightBrand as brand, motion } from '@/theme/tokens';
 
-const COUNT_MS = 800;
-const countEase = Easing.bezier(
-  motion.easing.decelerate[0],
-  motion.easing.decelerate[1],
-  motion.easing.decelerate[2],
-  motion.easing.decelerate[3]
-);
-
-/**
- * Count a number up from 0. `playId` restarts the run when Profile is focused
- * again — the tab stays mounted, so target alone would not retrigger.
- */
-function useCountTo(target: number, decimals = 0, playId = 0) {
-  const reduced = useReducedMotion();
-  const sv = useSharedValue(reduced ? target : 0);
-  const [shown, setShown] = useState(() => (reduced ? target : 0));
-  const [seenPlayId, setSeenPlayId] = useState(playId);
-
-  if (playId !== seenPlayId) {
-    setSeenPlayId(playId);
-    if (!reduced) setShown(0);
-  }
-
-  useEffect(() => {
-    if (reduced) {
-      sv.value = target;
-      setShown(target);
-      return;
-    }
-
-    sv.value = 0;
-    sv.value = withTiming(target, {
-      duration: COUNT_MS,
-      easing: countEase,
-    });
-  }, [playId, reduced, sv, target]);
-
-  const factor = 10 ** decimals;
-  useAnimatedReaction(
-    () => Math.round(sv.value * factor) / factor,
-    (next, prev) => {
-      if (next !== prev) runOnJS(setShown)(next);
-    }
-  );
-
-  return { shown, sv };
-}
-
-
 type HeroProps = {
-  player: PlayerRow;
-  stats: ProfileStats;
-  playId?: number;
+  player: ProfilePlayer;
+  stats?: ProfileStats | null;
   fipLinked?: boolean;
-  statsReady?: boolean;
   followerRefreshKey?: number;
   onFollowersPress?: () => void;
 };
@@ -94,14 +34,11 @@ function rankNumber(label?: string | null) {
 }
 
 /** Profile identity card with the same badges and SAPA career heading as Home. */
-export function ProfileHero({ player, stats, playId = 0, fipLinked = false, statsReady = true, followerRefreshKey = 0, onFollowersPress }: HeroProps) {
+export function ProfileHero({ player, stats, fipLinked = false, followerRefreshKey = 0, onFollowersPress }: HeroProps) {
   const license = licenseBadge(player.license_type);
   const name = player.name?.trim() || 'Player';
   const rankN = rankNumber(player.rank_label);
-  const rankCount = useCountTo(rankN ?? 0, 0, playId);
-  const pointsCount = useCountTo(player.points ?? 0, 0, playId);
-  const matchesCount = useCountTo(stats.matchCount, 0, playId);
-  const rankValue = rankN == null ? formatRank(player.rank_label) : `#${rankCount.shown}`;
+  const rankValue = formatRank(player.rank_label);
   const sapaProfile = rankN != null || player.license_type?.toLowerCase() === 'full';
   const photo = 64;
   const side = courtSideLabel(player.court_side);
@@ -154,13 +91,20 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
         <PlayerTeamBadge team={player.player_team} />
       </View>
       <View className="mt-3 rounded-xl bg-court-surface px-3 py-2.5">
-        <Text className="mb-2 text-[11px] font-bold text-court-muted">SAPA Career</Text>
+        <View className="mb-2 flex-row flex-wrap items-center justify-between">
+          <Text className="text-[11px] font-bold text-court-muted">SAPA Career</Text>
+          {stats ? (
+            <Text className="text-[11px] text-court-muted">
+              Matches as of {new Date(stats.savedAt).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' })}
+            </Text>
+          ) : null}
+        </View>
         <View className="flex-row items-stretch">
           <Stat value={rankValue} label="Rank" color={brand.premium} />
           <View className="w-px self-stretch bg-court-edge" />
-          <Stat value={player.points == null ? '—' : formatPoints(pointsCount.shown)} label="Points" color={brand.accent} />
+          <Stat value={player.points == null ? '—' : formatPoints(player.points)} label="Points" color={brand.accent} />
           <View className="w-px self-stretch bg-court-edge" />
-          <Stat value={statsReady ? String(matchesCount.shown) : '—'} label="Matches" color={brand.premium} />
+          <Stat value={stats ? String(stats.matchCount) : '—'} label="Matches" color={brand.premium} />
         </View>
       </View>
     </View>
@@ -170,23 +114,12 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
 export function ProfileStatsCard({
   stats,
   skillRating,
-  playId = 0,
 }: {
   stats: ProfileStats;
   skillRating?: PlayerRow['skill_rating'];
-  playId?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const ratioTarget = Math.min(100, Math.max(0, stats.winRatio));
-  const played = useCountTo(stats.played, 0, playId);
-  const wins = useCountTo(stats.wins, 0, playId);
-  const losses = useCountTo(stats.losses, 0, playId);
-  const ratio = useCountTo(ratioTarget, 1, playId);
-  const trackW = useSharedValue(0);
-
-  const fillStyle = useAnimatedStyle(() => ({
-    width: (trackW.value * ratio.sv.value) / 100,
-  }));
   return (
     <View className="overflow-hidden rounded-2xl border border-court-edge bg-court-elevated">
       <Pressable
@@ -204,9 +137,9 @@ export function ProfileStatsCard({
       {expanded ? (
         <View style={{ paddingHorizontal: 14, paddingBottom: 16 }}>
           <View className="flex-row" style={{ gap: 8 }}>
-            <MiniStat label="Matches" value={String(played.shown)} />
-            <MiniStat label="Won" value={String(wins.shown)} labelColor={brand.accent} />
-            <MiniStat label="Lost" value={String(losses.shown)} labelColor={brand.danger} />
+            <MiniStat label="Matches" value={String(stats.played)} />
+            <MiniStat label="Won" value={String(stats.wins)} labelColor={brand.accent} />
+            <MiniStat label="Lost" value={String(stats.losses)} labelColor={brand.danger} />
             {skillRating != null && Number.isFinite(Number(skillRating)) ? (
               <MiniStat label="Skill" value={String(skillRating)} labelColor={brand.premium} highlight />
             ) : null}
@@ -217,28 +150,27 @@ export function ProfileStatsCard({
             {stats.lastFive.length ? (
               <View accessible accessibilityLabel={`Last 5 matches: ${stats.lastFive.map(mark => mark === 'W' ? 'win' : 'loss').join(', ')}`} className="flex-row" style={{ gap: 6 }}>
                 {stats.lastFive.map((mark, index) => (
-                  <FadeUp key={`${playId}-${mark}-${index}`} delay={index * motion.stagger}>
+                  <FadeUp key={`${mark}-${index}`} delay={index * motion.stagger}>
                     <View className="h-6 w-6 items-center justify-center rounded-full" style={{ backgroundColor: mark === 'W' ? brand.glass : '#FBECEB' }}>
                       <Text style={{ fontSize: 11, fontWeight: '700', color: mark === 'W' ? brand.accent : brand.danger }}>{mark}</Text>
                     </View>
                   </FadeUp>
                 ))}
               </View>
-            ) : <Text className="text-xs text-court-faint">No matches yet</Text>}
+            ) : <Text className="text-xs text-court-faint">{stats.played ? 'Recent form unavailable' : 'No matches yet'}</Text>}
           </View>
 
           <View className="mt-4">
             <View className="mb-2 flex-row items-center justify-between">
               <Text className="text-xs font-semibold text-court-muted">Win ratio</Text>
-              <Text className="text-sm font-bold text-court-ink" style={{ fontVariant: ['tabular-nums'] }}>{ratio.shown.toFixed(1)}%</Text>
+              <Text className="text-sm font-bold text-court-ink" style={{ fontVariant: ['tabular-nums'] }}>{ratioTarget.toFixed(1)}%</Text>
             </View>
             <View
               accessibilityRole="progressbar"
               accessibilityLabel="Win ratio"
               accessibilityValue={{ min: 0, max: 100, now: Math.round(ratioTarget) }}
-              className="h-2 w-full overflow-hidden rounded-full bg-court-surface"
-              onLayout={event => { trackW.value = event.nativeEvent.layout.width; }}>
-              <Animated.View className="h-full rounded-full" style={[{ backgroundColor: brand.accent }, fillStyle]} />
+              className="h-2 w-full overflow-hidden rounded-full bg-court-surface">
+              <View className="h-full rounded-full" style={{ backgroundColor: brand.accent, width: `${ratioTarget}%` }} />
             </View>
           </View>
         </View>
