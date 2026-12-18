@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { localDay } from './tournament/utils/tournament/scheduling.js';
 
@@ -22,8 +23,7 @@ function RequestRows({ rows, teams, season, onReview }) {
   const table = useTableSort([
     ['Player', 'name'], ['Requested team', 'teamName'], ['Status', row => statuses[row.status]], ['Action'],
   ]);
-  return <div className="ap-league-table"><table><thead><tr>{table.headers}</tr></thead>
-    <tbody>{table.order(rows).map(request => {
+  return <div className="ap-league-table"><RecordTable sort={table}>{table.order(rows).map(request => {
       const needsReview = request.status === 'pending';
       const canReverse = request.status === 'approved';
       const blocker = needsReview ? approveBlocker(request, teams, season.teams) : canReverse ? reversalBlocker(request, teams, season.teams) : '';
@@ -35,7 +35,7 @@ function RequestRows({ rows, teams, season, onReview }) {
           onClick={() => onReview('decline', request)}>Reverse approval</button>}
           {blocker && <p>{blocker}</p>}
         </td></tr>;
-    })}</tbody></table></div>;
+    })}</RecordTable></div>;
 }
 
 export default function NativeTeamLeagueRegistration({ event, season, teams, signup, setupDirty, onSetup, onReview, onRetry, onRefresh, onFixtures }) {

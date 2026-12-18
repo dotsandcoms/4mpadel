@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import PendingTabCount from './PendingTabCount.jsx';
 import { decisionCount, pendingProfiles } from './adminReviewData.js';
@@ -154,21 +155,18 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:li
           {[...new Set(data.rows.map(row=>row.status).filter(Boolean))].sort().map(value=><option key={value}>{value}</option>)}
         </SearchableDropdown></label>
       </div>
-      <section className="ap-section of-table" data-kind={kind}>
-        <table>
-          <thead><tr>{table.headers}</tr></thead>
-          <tbody>{table.order(rows).map(row => <tr key={row.id}>
+      <section className="ap-section of-table">
+        <RecordTable sort={table}>{table.order(rows).map(row => <tr key={row.id}>
             <td><div className="of-name">
               {row.logo_url && <img src={safeMedia(row.logo_url)} referrerPolicy="no-referrer" width="44" height="44" alt="" loading="lazy"/>}
               <span><strong>{row.name}</strong><small>{row.short_name || row.slug || 'No short name recorded'}</small></span>
             </div></td>
-            <td>{row.contact_email || 'No contact email'}<small>{row.contact_phone}</small></td>
+            <td className="of-contact">{row.contact_email || 'No contact email'}<small>{row.contact_phone}</small></td>
             <td><ProfileStatus value={row.status} fallback="Not recorded" /></td>
             <td><button className="ap-secondary" disabled={busy} onClick={() => setSelected(row)}>View profile
               <PendingTabCount count={decisionCount(pending?.get(String(row.id)))} />
             </button></td>
-          </tr>)}</tbody>
-        </table>
+          </tr>)}</RecordTable>
         {!rows.length && (!reviewing || !reviewKey || pending?.size > 0) && <p className="of-notice">
           {reviewing && !reviewKey ? 'No decisions are waiting for review.' : 'No records match these filters.'}
         </p>}

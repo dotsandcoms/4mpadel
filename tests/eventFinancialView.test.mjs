@@ -213,7 +213,31 @@ test('only the platform view can review, sign off and open the correct payment w
   assert.match(await page.$eval(pay, el => el.closest('tr').innerText), /Complete – Pending Payout/);
   await page.click(pay);
   assert.deepEqual(await page.evaluate(() => window.opened.slice(0, 2)), ['payouts', 4]);
-  await page.setViewport({ width: 390, height: 844 });
-  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  for (const width of [390, 320]) {
+    await page.setViewport({ width, height: 844 });
+    await page.waitForSelector('.em-finance .ap-mobile-sort select', { visible: true });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(await page.$eval('.em-finance .pp-table-wrap', el => el.scrollWidth <= el.clientWidth), true);
+    // Labels follow hidden columns, including the footer whose first cell spans four columns.
+    for (const section of ['tbody', 'tfoot']) {
+      assert.deepEqual(await page.$$eval(section + ' tr:first-child [data-amount]', cells =>
+        cells.map(cell => cell.dataset.columnLabel)), ['Paid', 'Billed', 'Collected', 'Est. 4M fee',
+        'Owing to organiser', 'Paid to organiser', 'Still owed']);
+    }
+  }
+  await page.select('.em-finance .ap-mobile-sort select', '0:1');
+  assert.equal(await page.$eval('.em-finance tbody tr:first-child td:first-child button', n => n.textContent), 'Cape Town Classic');
+  await page.evaluate(() => window.show(true, false));
+  await page.waitForSelector('.em-table tbody td[data-column-label="Event tier"]', { visible: true });
+  assert.equal(await page.$eval('.em-directory .pp-table-wrap', el => el.scrollWidth <= el.clientWidth), true);
+  await page.click('.em-columns summary');
+  assert.equal(await page.$eval('.em-columns > div', el => el.scrollWidth <= el.clientWidth), true);
+  await page.click('[aria-label="Move Event tier up"]');
+  await page.click('.em-columns .em-column-choice input');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.em-table tbody td:first-child[data-field=tier]');
+  assert.equal(await page.$eval('.em-table tbody td:first-child', el => el.dataset.columnLabel), 'Event tier');
+  await page.click('.em-table .em-row-actions button');
+  assert.equal(await page.evaluate(() => window.opened[0]), 'event');
   assert.deepEqual(errors, []);
 });

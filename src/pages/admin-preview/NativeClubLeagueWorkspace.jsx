@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Plus } from 'lucide-react';
@@ -194,14 +195,15 @@ function ClubTimeProposals({ context, season, round, review, onReload }) {
 
 function ClubFixtures({ context, season, round, event, rows, setRows, dirty, setupDirty, current, pool,
   onSelect, review, onSetup, onReload, signupBlocker, onSignup }) {
+  const editable = current && round.state !== 'completed';
   const table = useTableSort([
     ['Fixture', row => [names.get(row.homeId), names.get(row.awayId)]],
     ['Start (SAST)', row => booking(row).starts], ['Court', row => booking(row).court],
     ['Minutes', row => Number(booking(row).duration) || null],
+    ...(editable ? [['Booking']] : []),
   ]);
   const [error, setError] = useState('');
   const allFixtures = fixturesOf(round), hasFixtures = allFixtures.length > 0;
-  const editable = current && round.state !== 'completed';
   const roundDraft = current && round.state === 'draft';
   const canPublish = event.is_visible !== false && (event.sanction_status ?? 'approved') === 'approved'
     && (event.registration_access ?? 'public') === 'public';
@@ -240,8 +242,7 @@ function ClubFixtures({ context, season, round, event, rows, setRows, dirty, set
         {editable && poolFixtures.some(fixture => fixture.status === 'unplayed') && <BatchBooking event={event} pool={pool} rows={rows}
           apply={fill => { try { editRows(fill()); } catch (problem) { setError(problem.message); } }}/>}
         <div className="ap-league-table" tabIndex={0} aria-label="Fixture bookings">
-          <table><thead><tr>{table.headers}{editable && <th scope="col">Booking</th>}</tr></thead>
-            <tbody>{table.order(poolFixtures).map((fixture, index) => {
+          <RecordTable sort={table}>{table.order(poolFixtures).map((fixture, index) => {
               const row = booking(fixture);
               const canEdit = editable && fixture.status !== 'played';
               return <tr key={fixture.id}>
@@ -256,8 +257,7 @@ function ClubFixtures({ context, season, round, event, rows, setRows, dirty, set
                 {editable && <td>{canEdit && (row.starts || row.court) && <button type="button" className="ap-text-button"
                   aria-label={`Clear booking for fixture ${index + 1}`} onClick={() => editRow(fixture.id, { starts: '', court: '', duration: '' })}>Clear</button>}</td>}
               </tr>;
-            })}</tbody>
-          </table>
+            })}</RecordTable>
         </div>
       </div>
     </div>}
@@ -334,10 +334,8 @@ function ClubResults({ context, season, round, current, pool, onSelect, review, 
       <PoolSelector pools={round.pools} selected={pool.id} onSelect={onSelect}/>
       <div className="ap-club-work-area">
         <div className="ap-league-table ap-club-standings" tabIndex={0} aria-label="Pool standings">
-          <table><thead><tr>{table.headers}</tr></thead>
-            <tbody>{table.order(pool.standings).map(row => <tr key={row.entryId}><td>{row.position}</td><th scope="row">{names.get(row.entryId)}</th>
-              <td>{row.played}</td><td>{row.wins}</td><td>{row.losses}</td><td>{row.setsFor}–{row.setsAgainst}</td><td>{row.gamesFor}–{row.gamesAgainst}</td></tr>)}</tbody>
-          </table>
+          <RecordTable sort={table}>{table.order(pool.standings).map(row => <tr key={row.entryId}><td>{row.position}</td><th scope="row">{names.get(row.entryId)}</th>
+              <td>{row.played}</td><td>{row.wins}</td><td>{row.losses}</td><td>{row.setsFor}–{row.setsAgainst}</td><td>{row.gamesFor}–{row.gamesAgainst}</td></tr>)}</RecordTable>
         </div>
         <ul className="ap-club-entries">{pool.fixtures.map(fixture => {
           const match = `${names.get(fixture.homeId)} vs ${names.get(fixture.awayId)}`;

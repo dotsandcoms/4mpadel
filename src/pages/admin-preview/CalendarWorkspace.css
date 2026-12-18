@@ -43,3 +43,52 @@
 .cw-weekly-draft small { display:block; margin-top:4px; color:var(--ap-muted); }
 
 .cw-day--today .cw-day-number { border-radius: 50%; background: var(--ap-accent); color: var(--ap-on-accent); font-weight: 750; }
+
+/* A compact month opens the same day agenda as the desktop date button. */
+.cw-day-count { display: none; }
+@media screen and (max-width: 820px) {
+  .cw-mobile-tools summary { padding: 12px 0; color: var(--ap-accent); font-weight: 700; cursor: pointer; }
+  .cw-mobile-tools { margin-bottom: 12px; }
+  .cw-workspace .cw-filters {
+    display: grid;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    padding: 12px;
+  }
+  .cw-workspace .cw-filters > label { min-width: 0; font-size: 13px; align-content: end; }
+  .cw-workspace .cw-filters .cw-search { grid-column: 1 / -1; min-width: 0; min-height: 44px; }
+  .cw-filters .cw-search input { width: 100%; }
+  .cw-month-heading .cw-actions { flex-wrap: wrap; }
+  .cw-month-heading label { display: grid; gap: 4px; min-width: 0; }
+  .cw-month-grid { min-width: 0; }
+  .cw-weekday { padding: 10px 0; font-size: 12px; text-align: center; }
+  .cw-day { min-height: 0; min-width: 0; padding: 0; }
+  .cw-day .cw-day-number {
+    display: grid;
+    grid-template-rows: 22px 18px;
+    justify-items: center;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 0;
+    font-size: 14px;
+    font-weight: 650;
+  }
+  .cw-day--today .cw-day-number { border-radius: 0; }
+  .cw-day-count {
+    display: block;
+    min-width: 20px;
+    padding: 0 4px;
+    color: var(--ap-accent);
+    background: var(--ap-info-bg);
+    font-size: 12px;
+    font-weight: 750;
+    border-radius: 6px;
+  }
+  .cw-day :is(.cw-month-event,.ap-text-button) { display: none; }
+  .cw-workspace .cw-record-action-row :is(.ap-primary,.ap-secondary) {
+    flex: 1 1 8rem;
+    padding: 8px;
+    font-size: 13px;
+  }
+  .cw-table .pp-person { min-width: 0; }
+  .cw-agenda-row { overflow-wrap: anywhere; }
+}

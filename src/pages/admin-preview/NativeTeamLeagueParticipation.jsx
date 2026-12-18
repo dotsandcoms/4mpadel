@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download } from 'lucide-react';
@@ -88,15 +89,12 @@ export default function NativeTeamLeagueParticipation({ context, season, onBack 
     {page && !page.rows.length && <p>No recorded games are available for this league.</p>}
     {page?.rows.length > 0 && <>
       <p role="status">Games {page.offset + 1}–{page.offset + page.rows.length} of {page.totalGames} · {page.fixtureCount} {page.fixtureCount === 1 ? 'fixture' : 'fixtures'}</p>
-      <div className="ap-league-table"><table aria-label="Recorded doubles games">
-        <thead><tr>{table.headers}</tr></thead>
-        <tbody>{table.order(page.rows).map(row => <tr key={`${row.fixtureId}:${row.gameNumber}`}>
+      <div className="ap-league-table"><RecordTable sort={table} aria-label="Recorded doubles games">{table.order(page.rows).map(row => <tr key={`${row.fixtureId}:${row.gameNumber}`}>
           {pooled && <td>{row.poolName}</td>}<td>{row.round}</td><td>{row.gameNumber}</td>
           <td><ParticipationPair team={row.homeTeamName} players={row.homePlayers} /></td>
           <td><ParticipationPair team={row.awayTeamName} players={row.awayPlayers} /></td>
           <td>{row.sets.map(set => set.join('–')).join(', ')}</td><td>{row.winner === 'home' ? row.homeTeamName : row.awayTeamName}</td>
-        </tr>)}</tbody>
-      </table></div>
+        </tr>)}</RecordTable></div>
     </>}
     {(offset > 0 || page?.totalGames > pageSize) && <footer aria-label="Report pages">
       <button type="button" className="ap-secondary" disabled={offset === 0} onClick={() => setOffset(value => Math.max(0, value - pageSize))}>Previous page</button>

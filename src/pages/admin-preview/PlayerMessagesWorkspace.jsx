@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { Plus, Send, X } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -30,9 +31,7 @@ function PlayerQueue({ state }) {
     </div>
     <CommunicationFeedback error={inboxError} />
     <div className="ap-comms-table-scroll" tabIndex={0} role="region" aria-label="Player conversations">
-      <table className="ap-comms-table" aria-busy={inboxLoading}>
-        <thead><tr>{table.headers}</tr></thead>
-        <tbody>
+      <RecordTable sort={table} className="ap-comms-table" aria-busy={inboxLoading}>
           {table.order(rows).map(row => <tr key={row.id} className={row.unread > 0 ? 'ap-comms-recent' : undefined}>
             <td><button type="button" className="ap-comms-row-button" onClick={() => openConversation(row)}>{row.title || 'Player conversation'}</button>
               <small>{row.lastMessageMine ? 'You: ' : ''}{row.preview || (row.lastMessageId ? 'Shared content' : 'No messages yet')}</small></td>
@@ -43,8 +42,7 @@ function PlayerQueue({ state }) {
             <td><time dateTime={row.updatedAt}>{communicationDate(row.updatedAt)}</time></td>
           </tr>)}
           {!rows.length && <tr><td colSpan={6}>{inboxLoading ? 'Loading conversations…' : inboxError ? 'Conversations could not be loaded.' : 'No conversations match this view.'}</td></tr>}
-        </tbody>
-      </table>
+        </RecordTable>
     </div>
     <CommunicationPages label="Player conversation pages" pageNumber={cursors.length}
       previous={!inboxLoading && cursors.length > 1 ? () => { setRows([]); setCursors(current => current.slice(0, -1)); } : undefined}

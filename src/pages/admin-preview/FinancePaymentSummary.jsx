@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React,{useEffect,useMemo,useRef,useState} from 'react';
 import {financePlayerSummary,financeEventSummary} from './financeOverviewData.js';
@@ -47,12 +48,10 @@ export default function FinancePaymentSummary({entries,links,period,onSelect,sta
     }}>{exporting ? 'Preparing Excel…':`Export ${kind} summary Excel`}</button></div>
     {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
     <div className="fo-table-scroll" role="region" aria-label={`${label} payment summary`} tabIndex={0}>
-      <table><thead><tr>{table.headers}</tr></thead>
-        <tbody>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.key}>
+      <RecordTable sort={table}>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.key}>
           <th scope="row"><button type="button" className="fo-type-link fo-player" onClick={()=>onSelect(completeGroups.get(row.key))}>{kind==='player' && <Avatar profile={row.profile}/>}<span className="fo-player-copy">{row.name}<small>{row.profile?.id!=null ? `${label} ID: ${row.profile.id}` : `Payment ID: ${[...row.paymentIds][0]}`} · View ledger →</small></span></button></th>
           <td>{row.count}</td><td>{money(row.gross)}</td><td>{money(row.refunds)}</td><td className="fo-entry-amount">{money(row.net)}</td>
-        </tr>)}</tbody>
-      </table>
+        </tr>)}</RecordTable>
     </div>
     {!rows.length && <p role="status">{query || status ? `No ${kind} payments match your filters.` : 'No receipts or refunds in this period.'}</p>}
     <nav className="fo-pagination" aria-label={`${label} payment pages`}><span role="status">{rows.length ? `${(current-1)*10+1}–${Math.min(current*10,rows.length)} of ${rows.length} records` : '0 records'}</span><button className="ap-secondary" disabled={current===1} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current===pages} onClick={()=>setPage(current+1)}>Next</button></nav>

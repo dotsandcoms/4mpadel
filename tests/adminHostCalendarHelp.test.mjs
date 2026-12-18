@@ -98,8 +98,8 @@ test('unlinked, other-event and revoked tickets cannot open, mark read or receiv
 
 test('the Calendar buttons use the host builders and Help never opens the operator inbox', { timeout: 35000 }, async t => {
   const { outputFiles } = await build({
-    bundle: true, write: false, platform: 'browser', jsx: 'automatic',
-    loader: { '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
+    bundle: true, write: false, platform: 'browser', jsx: 'automatic', outdir: 'out',
+    loader: { '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
     define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
     plugins: [{ name: 'host-fixture', setup(builder) {
       builder.onLoad({ filter: /\/supabaseClient\.[jt]s$/ }, () => ({ contents: 'export const supabase = window.client, isSupabaseConfigured = () => true;' }));
@@ -117,6 +117,7 @@ test('the Calendar buttons use the host builders and Help never opens the operat
       const props = { session: { user: window.actor }, scope: window.scope, scopeId: window.scope.id,
         permissions: window.permissions, checkPlayerAccess: async () => {} };
       createRoot(document.getElementById('app')).render(<MemoryRouter initialEntries={['/calendar?day=2027-03-24']}>
+        <Link to="/calendar?calView=month&month=2027-03" id="month">Month</Link>
         <Link to="/help" id="help">Queue</Link><Link to="/help?event=23" id="outside">Other event</Link>
         <Routes><Route path="/calendar" element={<Calendar {...props} />} /><Route path="/help" element={<Help {...props} />} /></Routes>
       </MemoryRouter>);
@@ -128,7 +129,8 @@ test('the Calendar buttons use the host builders and Help never opens the operat
   page.setDefaultTimeout(7000);
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
-  await page.setContent('<div id="app"></div>');
+  await page.setContent('<!doctype html><div id="app" class="ap-root"></div>');
+  await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
   await page.addScriptTag({ content: 'window.database = ' + database.toString() });
   await page.evaluate(({ permissions, calendar, orgScope }) => {
     window.permissions = permissions;
@@ -136,7 +138,7 @@ test('the Calendar buttons use the host builders and Help never opens the operat
     window.actor = { id: 'operator', email: 'operator@example.test' };
     window.calls = [];
     window.client = {
-      ...window.database(calendar),
+      ...window.database(calendar.map(row => ({ ...row, start_date: '2027-03-24', end_date: '2027-03-25' }))),
       auth: {
         getUser: async () => ({ data: { user: window.actor } }),
         getSession: async () => ({ data: { session: { user: window.actor } } }),
@@ -154,7 +156,7 @@ test('the Calendar buttons use the host builders and Help never opens the operat
       },
     };
   }, { permissions, calendar, orgScope });
-  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
   await page.waitForSelector('.cw-workspace');
   assert.doesNotMatch(await page.$eval('body', el => el.innerText), /preview|demo|event approvals|weekly drafts/i);
   for (const [label, kind] of [['Create event', 'full'], ['Create quick event', 'quick']]) {
@@ -163,6 +165,16 @@ test('the Calendar buttons use the host builders and Help never opens the operat
     assert.equal(await page.$eval('#editor', el => el.innerText), 'North events ' + kind + ' 2027-03-24');
     await page.click('#editor');
   }
+  await page.setViewport({ width: 320, height: 740 });
+  await page.click('#month');
+  await page.waitForSelector('.cw-day-count', { visible: true });
+  assert.equal(await page.$eval('.cw-month-scroll', el => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await page.$$eval('.cw-day-count', badges => badges.length), 2);
+  await page.click('.cw-day-number:has(.cw-day-count)');
+  await page.waitForSelector('.cw-day-list');
+  assert.match(await page.$eval('.cw-day-list', el => el.innerText), /North Open/);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.cw-day-list', { hidden: true });
   await page.click('#help');
   await page.waitForSelector('.ap-comms-row-button');
   assert.deepEqual(await page.$$eval('.ap-comms-row-button', nodes => nodes.map(n => n.innerText)), ['LOCAL-1']);

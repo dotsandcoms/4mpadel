@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -115,14 +116,13 @@ export default function EventSettlementOverview({ client, session, permissions, 
     {loaded?.error && <p role="alert">{loaded.error}</p>}
     {activeLedger?.error && <p role="alert">Settlement figures could not be verified. {activeLedger.error}</p>}
     {loaded?.events && <><div className="fo-table-scroll" tabIndex={0} role="region" aria-label="Event settlement figures">
-      <table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead>
-      <tbody>{table.orderPage(slice).map(event => {
+      <RecordTable sort={table} className="fo-detail-table">{table.orderPage(slice).map(event => {
         const settlement = activeLedger?.summaries?.[event.id];
         return <tr key={event.id}><td><a className="fo-type-link" href={eventHref(event.id)}>{event.event_name}</a><small>{event.organiser_name || 'Organiser unavailable'}</small><small>{financeDate(event.start_date)}</small></td>
           <td>{settlement?.activeEntries ?? '—'}</td>{['grossEntryFees','entryFeesRefunded','organiserRetained','commission','interimPaid','dueToOrg'].map(field => <td key={field}>
             {settlement ? rand(settlement[field]) : '—'}{field === 'dueToOrg' && Boolean(settlement?.issues.length) && <small>Needs review</small>}
           </td>)}</tr>;
-      })}</tbody></table>
+      })}</RecordTable>
     </div>{!rows.length && <p>No events match these filters.</p>}
       {!!slice.length && !activeLedger && <p role="status">Verifying settlement figures for this page…</p>}
       <nav className="fo-pagination" aria-label="Event settlement pages"><span>{rows.length} events · Page {current} of {lastPage}</span>

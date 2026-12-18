@@ -1,0 +1,184 @@
+/* The navigation drawer and the single-column workspace share this breakpoint. */
+@media screen and (max-width: 820px) {
+  .ap-root .ap-main { padding: 18px 12px max(36px, env(safe-area-inset-bottom)); }
+  .ap-root .ap-topbar {
+    position: relative;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    gap: 2px 8px;
+    padding: 5px 10px;
+  }
+  .ap-topbar .ap-top-actions { gap: 4px; flex-wrap: wrap; }
+  .ap-root .ap-topbar :is(.ap-icon-button,.ap-tour-launch,.ap-search-button) {
+    width: 44px;
+    min-height: 44px;
+    padding: 0;
+    flex: none;
+  }
+  .ap-root .ap-topbar .ap-tour-launch span { display: none; }
+  .ap-topbar .ap-scope-trigger { min-height: 44px; grid-template-columns: 18px minmax(0,1fr) 16px; }
+  .ap-topbar .ap-scope-menu {
+    left: -48px;
+    width: min(340px, calc(100vw - 28px));
+    max-height: 65dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: anywhere;
+  }
+  .ap-scope-menu button { min-height: 44px; }
+  .ap-root .ap-sidebar { width: min(310px, 90vw); padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  html:has(.ap-sidebar.is-open) { overflow: hidden; }
+  .ap-sidebar-nav { overscroll-behavior: contain; }
+  .ap-sidebar :is(.ap-nav-destination,.ap-workspace-heading,.ap-logout,.ap-icon-button) { min-height: 44px; }
+  .ap-sidebar .ap-icon-button { width: 44px; }
+  .ap-sidebar .ap-nav-destination > span:not(.ap-workspace-active,.ap-nav-badge,.ap-visually-hidden) { font-size: 15px; }
+
+  /* Show all destinations, including counts on the last tab. */
+  .ap-root :is(.ap-record-tabs,.ap-review-tabs,.pp-tabs,.fo-view-tabs,.lw-tabs,.tm-tabs) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    overflow: visible;
+    min-width: 0;
+    padding-block: 4px;
+  }
+  .ap-root :is(.ap-record-tabs,.ap-review-tabs,.pp-tabs,.fo-view-tabs,.lw-tabs,.tm-tabs) > :is(button,a) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex: 1 1 8rem;
+    min-width: 0;
+    min-height: 44px;
+    padding: 8px 5px;
+    font-size: 13px;
+    font-weight: 700;
+    text-align: center;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border-radius: 6px 6px 0 0;
+  }
+  .ap-root :is(.ap-record-tabs,.ap-review-tabs,.pp-tabs,.fo-view-tabs,.lw-tabs,.tm-tabs)
+    > :is([aria-current]:not([aria-current=false]),[aria-pressed=true],[aria-selected=true]) {
+    background: var(--ap-accent-soft);
+    color: var(--ap-accent);
+    border-bottom: 3px solid currentColor;
+  }
+  .ap-root .ap-tab-count { flex: none; margin-inline-start: 0; font-size: 12px; }
+  .ap-root .ap-heading-actions { gap: 8px; align-items: stretch; }
+  .ap-root .ap-heading-actions > :is(.ap-primary,.ap-secondary) { flex: 1 1 8rem; }
+  .ap-root :is(.ap-primary,.ap-secondary,.ap-filter-search) { min-height: 44px; }
+  .ap-root :is(.ap-page-heading,.pp-heading,.ap-tab-heading,.ap-section-heading) { gap: 10px; }
+  .ap-root :is(.ap-page-heading,.pp-heading) { margin-bottom: 16px; }
+  .ap-root :is(h1,h2,h3,.ap-status,.ap-text-button,.ap-section-heading > div) { overflow-wrap: anywhere; }
+  .ap-root .ap-section-heading { flex-wrap: wrap; }
+  .ap-root :is(.ap-text-button,.ap-status) { white-space: normal; max-width: 100%; }
+  .ap-root :is(.ap-text-button,.ap-back-button) { font-size: 13px; }
+  .ap-root .ap-status { font-size: 12px; }
+
+  /* Full-size editable text prevents focus zoom on iPhones. */
+  .ap-root :is(input:not([type=checkbox],[type=radio],[type=file],[type=range]),textarea,select:not(.ap-select-native)):not([hidden]) {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 16px;
+  }
+  .ap-root .ap-searchable-select .ap-select-trigger:not([multiple]):not([size]) {
+    min-height: 44px;
+    padding-inline: 10px;
+    gap: 6px;
+    font-size: 14px;
+  }
+  .ap-root .ap-select-trigger > span:first-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.35;
+  }
+  .ap-root :is(.ap-filter-search,.pp-search,.cw-search,.fo-search) { min-width: 0; max-width: 100%; }
+  .ap-root :is(.ap-pagination,.ap-pagination > div,.fo-pagination,.co-pagination,.ap-bulk-bar) {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .ap-root .ap-pagination .ap-secondary { padding-inline: 10px; }
+  .ap-root .ap-bulk-bar :is(strong,button) { font-size: 13px; }
+  .ap-root .ap-bulk-bar button { min-height: 40px; }
+  .ap-root .ap-registration-head { column-gap: 12px; }
+  .ap-root .ap-registration-head .ap-column-sort { min-height: 40px; font-size: 12px; }
+  .ap-root .ap-registration-row input { width: 20px; height: 20px; }
+  .ap-root .ap-registration-row .ap-person-cell { min-height: 44px; }
+
+  /* Let long titles, contact details and actions fit in dialogs. */
+  .ap-root :is(.ap-modal-layer,.ap-command-layer) {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 10px;
+  }
+  .ap-root :is(.ap-modal,.ap-command,.ap-drawer,dialog[open]) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    overscroll-behavior: contain;
+  }
+  .ap-root .ap-modal { max-height: calc(100dvh - 20px); }
+  .ap-root .ap-modal > header { padding: 12px 14px; }
+  .ap-root .ap-modal > header .ap-icon-button { flex: none; }
+  .ap-root .ap-modal-body { padding: 14px; }
+  .ap-root :is(.ap-modal-actions,.ap-drawer-actions,.cw-record-action-row) { flex-wrap: wrap; gap: 8px; }
+  .ap-root .ap-command { display: flex; flex-direction: column; max-height: calc(100dvh - 20px); }
+  .ap-root .ap-command-input { grid-template-columns: 22px minmax(0,1fr) auto; }
+  .ap-root .ap-command-results { min-height: 0; }
+  .ap-root .ap-command-results b { font-size: 14px; }
+  .ap-root .ap-command-results small { font-size: 12px; }
+  .ap-root .ap-details-list :is(dt,dd) { font-size: 13px; }
+  .ap-root .ap-team-details-dialog .ap-team-member dd { min-width: 0; }
+  .ap-root .ap-team-totals { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .ap-root .ap-team-totals > span { min-width: 0; }
+
+  .ap-root .fo-breakdown, .ap-root .fo-drawer-body { grid-template-columns: minmax(0,1fr); }
+  .ap-root .fo-ledger-filters > *, .ap-root .fo-toolbar > * { min-width: 0; max-width: 100%; }
+  .ap-root .fo-view-tabs button { flex-basis: 9rem; }
+  .ap-root .ap-today li { grid-template-columns: 84px minmax(0,1fr); overflow-wrap: anywhere; }
+  .ap-root .ap-today b { font-size: 14px; }
+  .ap-root .ap-today :is(time,small) { font-size: 12px; }
+  .ap-root .ap-dashboard-shortcuts > * { flex: 1 1 7rem; }
+  .ap-root .ap-dashboard-network-detail ul li { grid-template-columns: minmax(0,1fr) auto; }
+  .ap-root .ap-dashboard-network-detail ul li a { grid-column: 1 / -1; }
+  .ap-root .ap-dashboard-network-detail ul li .ap-status { grid-area: 2 / 2; }
+  .ap-root .ap-dashboard-network-detail ul li time { grid-area: 2 / 1; text-align: left; }
+  .ap-root input[placeholder] { text-overflow: ellipsis; }
+  .ap-root .ap-team-details-dialog .ap-payment-source { font-size: 12px; }
+  .ap-root .ap-team-details-dialog .ap-player-modal-title small { font-size: 11px; }
+  .ap-root .ap-team-details-dialog .ap-team-member dl > div { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); }
+  .ap-root .ap-team-details-dialog .ap-team-member dt { font-size: 12px; }
+  .ap-root .ap-team-details-dialog .ap-team-member dd { font-size: 13px; }
+  .ap-root .fo-ledger-filters { gap: 12px; }
+  .ap-root .fo-ledger-filters > :is(.fo-status-filter,.fo-date-picker) { flex: 1 1 8rem; }
+  .ap-root .fo-ledger-filters > .fo-date-picker:has(.fo-date-panel) { flex-basis: 100%; }
+  .ap-root .fo-ledger-filters .fo-month-trigger { gap: 4px; padding: 8px; min-height: 44px; }
+  .ap-root .fo-pagination > span:first-child { flex-basis: 100%; }
+  .ap-root .fo-pagination { justify-content: space-between; }
+  .ap-root .fo-pagination .ap-secondary { padding-inline: 8px; }
+  .ap-root .fo-card .fo-watermark { bottom: 0; right: 0; width: 72px; height: 72px; }
+  .ap-root .em-stat-label { overflow-wrap: anywhere; }
+  .ap-root .em-stats > button { min-width: 0; }
+  .ap-root .em-stats small { font-size: 12px; }
+  .ap-root .em-workspace .em-directory .ap-filter-bar { padding: 12px; }
+  .ap-root .em-finance-filter { font-size: 13px; }
+  .ap-root .em-columns label { min-height: 42px; }
+}
+
+@media screen and (max-width: 380px) {
+  .ap-root .ap-topbar .ap-create { padding-inline: 7px; gap: 4px; }
+  .ap-root .ap-topbar .ap-preview-tag svg { display: none; }
+  .ap-root .ap-topbar .ap-top-actions { gap: 2px; }
+  .ap-root .ap-pagination > div { gap: 6px; }
+  .ap-root .ap-pagination .ap-secondary { padding-inline: 7px; }
+  .ap-root .ap-pagination .ap-secondary svg { display: none; }
+  .ap-root .em-stats > button { padding: 12px 10px; }
+  .ap-root .em-stats small { gap: 3px; }
+}
+
+@media screen and (max-height: 540px) and (max-width: 820px) {
+  .ap-root .pp-dialog .pp-dialog-inner { overflow-y: auto; }
+  .ap-root .pp-dialog .pp-drawer-body { flex: none; }
+}

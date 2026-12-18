@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Search } from 'lucide-react';
@@ -11,10 +12,11 @@ import './ReviewSettingsWorkspace.css';
 const categories = ['REGISTRATION', 'PAYMENT', 'DRAW', 'EVENT', 'ADMIN', 'SYSTEM'];
 
 export default function ReviewAuditWorkspace({ client, permissions, scope, refreshRevision }) {
-  const { headers, order, serverOrder } = useTableSort([
+  const table = useTableSort([
     ['Date', 'created_at'], ['Event', row => subject(row.event_id), { pageOnly: true }],
     ['Action', 'summary'], ['Actor', 'actor'], ['Details'],
   ], { server: true, onChange: local => { if (!local) setPage(1); } });
+  const { order, serverOrder } = table;
   const allowAll = permissions.role === 'super_admin' && scope.id === 'all';
   const [events, setEvents] = useState(null);
   const [eventId, setEventId] = useState('');
@@ -79,11 +81,9 @@ export default function ReviewAuditWorkspace({ client, permissions, scope, refre
     </form>
     {error ? <p className="ap-data-notice" role="alert">{error}</p> : !allowAll && events?.length === 0 ? <p>No authorised event records are available.</p> : !view ? <RecordLoading label="Loading audit log…" /> :
       <section className="ap-section pp-table-wrap">
-        <table className="pp-table"><thead><tr>{headers}</tr></thead>
-          <tbody>{order(view.rows).map(item => <tr key={item.id}><td>{date(item.created_at)}</td><td>{subject(item.event_id)}</td>
+        <RecordTable sort={table} className="pp-table">{order(view.rows).map(item => <tr key={item.id}><td>{date(item.created_at)}</td><td>{subject(item.event_id)}</td>
             <td>{item.summary}<small>{item.category}</small></td><td>{item.actor_email || item.actor_role}</td>
-            <td><button className="ap-secondary" type="button" onClick={() => setSelected(item)}>Open activity <ArrowRight size={15}/></button></td></tr>)}</tbody>
-        </table>
+            <td><button className="ap-secondary" type="button" onClick={() => setSelected(item)}>Open activity <ArrowRight size={15}/></button></td></tr>)}</RecordTable>
         {!view.rows.length && <p className="ap-settings-content">No activity matches these filters.</p>}
         <div className="ap-section-heading">
           <button className="ap-secondary" disabled={page === 1} onClick={() => setPage(value => value - 1)}><ChevronLeft size={15}/> Previous</button>

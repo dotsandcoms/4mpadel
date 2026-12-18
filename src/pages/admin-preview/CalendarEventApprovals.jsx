@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, RefreshCw } from 'lucide-react';
@@ -34,10 +35,11 @@ function ApprovalDetails({ row }) {
 }
 
 export default function CalendarEventApprovals({ client, session, scopeId, reviewEventId, onChooseEvent, onBack, onDecision }) {
-  const { headers, order, serverOrder } = useTableSort([
+  const table = useTableSort([
     ['Event', 'event_name'], ['Host', row => row.organisations?.name, { pageOnly: true }],
     ['SAPA tier', 'sapa_status'], ['Federation', 'federation_sanction_status'], ['Action'],
   ], { server: true, onChange: local => { if (!local) setPage(1); } });
+  const { order, serverOrder } = table;
   const userId = session?.user?.id;
   const queueHeading = useRef(null);
   const reviewHeading = useRef(null);
@@ -116,17 +118,14 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
       {reviewEventId && <p className="cw-error" role="alert">This event is no longer waiting for approval or is unavailable.</p>}
       <section className="ap-section cw-panel" aria-label="Events waiting for approval">
         <h2>{data.count} {data.count === 1 ? 'event' : 'events'} waiting for approval</h2>
-        {data.rows.length > 0 ? <div className="pp-table-wrap"><table className="pp-table cw-table">
-          <thead><tr>{headers}</tr></thead>
-          <tbody>{order(data.rows).map(row => <tr key={row.id}>
+        {data.rows.length > 0 ? <div className="pp-table-wrap"><RecordTable sort={table} className="pp-table cw-table">{order(data.rows).map(row => <tr key={row.id}>
             <th scope="row"><strong>{row.event_name}</strong><small>{eventDate(row)}</small></th>
             <td>{row.organisations?.name || 'Organisation name unavailable'}</td>
             <td>{row.sapa_status || 'None'}</td>
             <td>{federationLabels[row.federation_sanction_status] || 'Not recorded'}</td>
             <td><button type="button" className="ap-secondary" aria-label={`Review approval for ${row.event_name}`}
               onClick={() => onChooseEvent(row.id)}>Review approval</button></td>
-          </tr>)}</tbody>
-        </table></div> : <p>No events are waiting for platform approval.</p>}
+          </tr>)}</RecordTable></div> : <p>No events are waiting for platform approval.</p>}
         {lastPage > 1 && <div className="cw-pagination">
           <span>Page {page} of {lastPage}</span>
           <div className="cw-actions">

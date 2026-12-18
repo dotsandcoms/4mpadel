@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -107,9 +108,10 @@ export default function FinanceCollectionsWorkspace({ client, session, permissio
           </label>
         </header>
         <div className="fo-table-scroll" role="region" aria-label="Event collection figures" tabIndex={0}>
-          <table className="fo-detail-table">
-            <thead><tr>{table.headers}</tr></thead>
-            <tbody>{visible.map(event => <tr key={event.id}>
+          <RecordTable sort={table} className="fo-detail-table"
+            footer={<tr><th scope="row">Totals · {events.length} events</th><td>{integer.format(totals.entries)}</td>
+              {[totals.collected, totals.refunds, totals.commission, totals.direct, totals.paid, totals.balanceOwed - totals.overpaid].map((value, index) =>
+                <td key={index}>{money.format(value)}</td>)}</tr>}>{visible.map(event => <tr key={event.id}>
               <th scope="row">{canOpenEvent(event.id)
                 ? <Link className="fo-type-link" to={`/admin/event?event=${encodeURIComponent(event.id)}&tab=statement`}>{event.event_name}</Link> : event.event_name}
                 {!!event.settlement.issues.length && <small>Needs review</small>}
@@ -117,11 +119,7 @@ export default function FinanceCollectionsWorkspace({ client, session, permissio
               </th>
               <td>{integer.format(event.settlement.activeEntries)}</td>
               {['grossEntryFees', 'entryFeesRefunded', 'commission', 'organiserRetained', 'interimPaid', 'dueToOrg'].map(key => <td key={key}>{money.format(event.settlement[key])}</td>)}
-            </tr>)}</tbody>
-            <tfoot><tr><th scope="row">Totals · {events.length} events</th><td>{integer.format(totals.entries)}</td>
-              {[totals.collected, totals.refunds, totals.commission, totals.direct, totals.paid, totals.balanceOwed - totals.overpaid].map((value, index) =>
-                <td key={index}>{money.format(value)}</td>)}</tr></tfoot>
-          </table>
+            </tr>)}</RecordTable>
         </div>
         {!events.length && <p role="status">No events match this filter.</p>}
         {totals.overpaid > 0 && <p>Amounts owed back to 4M {money.format(totals.overpaid)}.</p>}
@@ -134,10 +132,8 @@ export default function FinanceCollectionsWorkspace({ client, session, permissio
       <section className="ap-section fo-breakdown">
         <header className="fo-heading"><div><h2>Collections by month · {collections.year}</h2><p>{money.format(collections.totalRevenue)} total event and licence collections across all years.</p></div></header>
         <div className="fo-table-scroll" role="region" aria-label="Monthly collection figures" tabIndex={0}>
-          <table className="fo-detail-table"><thead><tr>{monthlyTable.headers}</tr></thead>
-            <tbody>{monthlyTable.order(collections.monthly).map(row => <tr key={row.name}><th scope="row">{row.name}</th>
-              <td>{money.format(row.entries)}</td><td>{money.format(row.licenses)}</td><td>{money.format(row.revenue)}</td></tr>)}</tbody>
-          </table>
+          <RecordTable sort={monthlyTable} className="fo-detail-table">{monthlyTable.order(collections.monthly).map(row => <tr key={row.name}><th scope="row">{row.name}</th>
+              <td>{money.format(row.entries)}</td><td>{money.format(row.licenses)}</td><td>{money.format(row.revenue)}</td></tr>)}</RecordTable>
         </div>
       </section>
     </>}

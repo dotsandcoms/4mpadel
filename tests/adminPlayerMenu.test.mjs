@@ -121,6 +121,16 @@ test('Admin restores scrolling and respects player permissions across workspace 
   };
   const profile = '[aria-label="View Test Organiser"]';
   await page.waitForSelector(profile);
+  await page.setViewport({ width: 320, height: 640 });
+  await page.waitForSelector('.pp-directory .ap-mobile-sort select', { visible: true });
+  assert.equal(await page.$eval('.pp-directory .pp-table-wrap', el => el.scrollWidth <= el.clientWidth), true);
+  await page.click('.ap-mobile-menu');
+  await page.waitForSelector('#ap-navigation [aria-label="Close menu"]:focus');
+  assert.equal(await page.$eval('.ap-app', el => el.inert), true);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('.ap-mobile-menu:focus');
+  assert.equal(await page.$eval('.ap-app', el => el.inert), false);
+  await page.setViewport({ width: 1280, height: 900 });
   const collapse = '.ap-brand + [aria-label="Collapse navigation"]';
   await page.click(collapse);
   await page.waitForSelector('.ap-topbar [aria-label="Expand navigation"]:focus');

@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
@@ -34,9 +35,10 @@ export default function PaystackGateway({ client, session, permissions, scopeId,
   const [mode, setMode] = useState(staging ? 'test' : 'live');
   const [filters, setFilters] = useState(() => baseFilters(staging));
   const [page, setPage] = useState(1);
-  const { headers, orderBeforePaging, orderPage } = useTableSort(gatewayColumns, {
+  const table = useTableSort(!staging && mode === 'live' ? [...gatewayColumns, ['Actions']] : gatewayColumns, {
     pageOnly: staging, onChange: local => { if (!local) setPage(1); },
   });
+  const { orderBeforePaging, orderPage } = table;
   const [reload, setReload] = useState(0);
   const [records, setRecords] = useState(null);
   const [linked, setLinked] = useState(null);
@@ -296,15 +298,14 @@ export default function PaystackGateway({ client, session, permissions, scopeId,
       <div className="fo-actions fo-report-actions"><p role="status">{data.pagination.total.toLocaleString()} matching {mode} transactions</p>{!staging && mode === 'live' && <button className="ap-secondary" disabled={!eligible.length || action?.busy || backfillBusy || bulkLookup?.busy || Boolean(backfillReview)} onClick={() => { setBackfill(null); setReview(eligible); }}>Review page reconciliation</button>}
         {canLookup && <button className="ap-secondary" disabled={backfillBusy || action?.busy || bulkLookup?.busy || Boolean(backfillReview)}
           onClick={reviewAllMissing}>{bulkLookup?.busy ? 'Checking ledger matches…' : 'Review all missing receipts'}</button>}</div>
-      <div className="fo-table-scroll" role="region" aria-label="Paystack gateway transactions" tabIndex={0}><table className="fo-detail-table"><thead><tr>{headers}{!staging && mode === 'live' && <th scope="col">Actions</th>}</tr></thead>
-        <tbody>{data.transactions.map(row => <tr key={row.reference}><td>{financeDate(row.createdAt) || 'Not provided'}</td><td>{row.reference}</td>
+      <div className="fo-table-scroll" role="region" aria-label="Paystack gateway transactions" tabIndex={0}><RecordTable sort={table} className="fo-detail-table">{data.transactions.map(row => <tr key={row.reference}><td>{financeDate(row.createdAt) || 'Not provided'}</td><td>{row.reference}</td>
           <td><div className="fo-player-copy">{row.link?.state === 'matched' && <><span className="fo-player-name">{row.link.playerName || 'Player details unavailable'}</span><small>{row.link.eventName || 'Event details unavailable'}</small></>}<small>{gatewayLinkLabel(row.link)}</small></div></td>
           <td><span className={`ap-status ap-status--${financeStatusTone(row.status)}`}>{row.status}</span></td><td>{row.channel && <small>{row.channel}</small>}<GatewayComparisonCell link={row.link}/></td>
           <td>{(row.amountMinor / 100).toLocaleString('en-ZA', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {row.currency}</td>
           {!staging && mode === 'live' && <td>{canConfirmGatewayCheckout(row) ? <button className="fo-type-link" disabled={action?.busy || backfillBusy || bulkLookup?.busy || Boolean(backfillReview)} onClick={() => { setBackfill(null); setReview([row]); }}>Verify checkout</button>
             : canReviewGatewayBackfill(actor, grant, scopeId, row) ? <button className="fo-type-link" disabled={action?.busy || backfillBusy || bulkLookup?.busy || Boolean(backfillReview)}
               onClick={() => openBackfill([row])}>{row.link.unallocated ? 'Review allocation' : 'Review missing receipt'}</button> : <small>—</small>}</td>}
-        </tr>)}</tbody></table></div>
+        </tr>)}</RecordTable></div>
       {!data.transactions.length && <p>No gateway transactions match these filters.</p>}
       <nav className="fo-pagination" aria-label="Gateway pages"><span>Page {activePage} of {pageCount}</span>
         <button type="button" className="ap-secondary" disabled={activePage === 1 || action?.busy || bulkLookup?.busy || Boolean(backfillReview)}
