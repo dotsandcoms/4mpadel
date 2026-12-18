@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,7 +70,7 @@ function fixture() {
   const run = (command, args, options = {}) => spawnSync(command, args, { cwd: folder, env, encoding: 'utf8', ...options });
   const git = (...args) => { const result = run('git', args); assert.equal(result.status, 0, result.stderr); return result.stdout.trim(); };
   git('init', '--initial-branch=main'); git('config', 'user.name', 'Workflow Fixture'); git('config', 'user.email', 'workflow@example.test');
-  for (const file of ['scripts/workflow-install.mjs', 'scripts/workflow-guard.mjs', 'scripts/workflow-vercel-ignore.mjs', 'scripts/lib/workflow-policy.mjs', '.github/workstreams.json']) {
+  for (const file of ['scripts/workflow-install.mjs', 'scripts/workflow-app-ota.mjs', 'scripts/workflow-guard.mjs', 'scripts/workflow-vercel-ignore.mjs', 'scripts/lib/workflow-policy.mjs', '.github/workstreams.json']) {
     mkdirSync(path.dirname(path.join(folder, file)), { recursive: true }); copyFileSync(path.join(root, file), path.join(folder, file));
   }
   writeFileSync(path.join(folder, 'AGENTS.md'), 'Fixture workflow guidance\n');
@@ -165,4 +165,101 @@ test('phone commands permit only internal preview with frozen credentials and no
     const before = sourceManifest(folder); writeFileSync(path.join(folder, 'app.json'), 'different source');
     assert.notEqual(before['app.json'], sourceManifest(folder)['app.json']);
   } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+function otaFixture(t) {
+  const f = fixture();
+  t.after(f.close);
+  const origin = 'git@github.com-work:dotsandcoms/4mpadel.git';
+  const tmp = path.join(f.folder, '.git');
+  const remote = path.join(tmp, 'origin.git');
+  const calls = path.join(tmp, 'calls');
+  const bin = path.join(tmp, 'bin');
+  mkdirSync(bin);
+  mkdirSync(path.join(f.folder, 'mobile'));
+  writeFileSync(path.join(f.folder, 'mobile/app.js'), 'approved');
+  writeFileSync(path.join(f.folder, 'mobile/.gitignore'), 'release/\n.env.local\n');
+  f.git('add', 'mobile');
+  f.git('commit', '-m', 'main release');
+  const commit = f.git('rev-parse', 'HEAD');
+  f.git('clone', '--bare', '.', remote);
+  f.git('remote', 'add', 'origin', origin);
+  // No network or Expo account is needed, even on a machine with EAS installed.
+  Object.assign(f.env, {
+    GIT_ALLOW_PROTOCOL: 'file', GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'url.file://' + remote + '.insteadOf', GIT_CONFIG_VALUE_0: origin,
+    PATH: bin + path.delimiter + f.env.PATH, CALLS: calls, TEST_REMOTE: remote,
+  });
+  function stub(name, body) {
+    const target = path.join(bin, name);
+    writeFileSync(target, '#!/bin/sh\nset -e\n' + body + '\n');
+    chmodSync(target, 0o755);
+  }
+  stub('npm', `test "$1" = ci
+    test ! -e .env.local
+    if [ -n "$MOVE_MAIN" ]; then git --git-dir="$TEST_REMOTE" update-ref refs/heads/main HEAD~1; fi`);
+  stub('npx', `test "$(cat app.js)" = approved
+    test ! -e .env.local
+    echo "$@" >> "$CALLS"
+    sha=$(git rev-parse HEAD)
+    if [ -n "$BAD_RECEIPT" ]; then sha=wrong; fi
+    echo '[{"id":"ios-id","group":"g1","platform":"ios","branch":"production","runtimeVersion":"1","gitCommitHash":"'"$sha"'"},{"id":"android-id","group":"g2","platform":"android","branch":"production","runtimeVersion":"2","gitCommitHash":"'"$sha"'"}]'`);
+  const ota = (...args) => f.run(process.execPath, ['scripts/workflow-app-ota.mjs', ...args]);
+  const publish = () => ota('--publish', '--message', 'Approved release');
+  return { ...f, ota, publish, calls, commit };
+}
+
+test('OTA dry run and squash merge use the clean main snapshot and record its SHA on both platforms', t => {
+  const f = otaFixture(t);
+  f.git('switch', '-c', 'brad/app-tested');
+  f.git('commit', '--allow-empty', '-m', 'same files, different task commit');
+  writeFileSync(path.join(f.folder, 'mobile/.env.local'), 'local only');
+  const check = f.ota();
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /No OTA published/);
+  assert.equal(existsSync(f.calls), false);
+  const release = f.publish();
+  assert.equal(release.status, 0, release.stderr);
+  const args = readFileSync(f.calls, 'utf8').trim();
+  assert.equal(args, `--yes eas-cli@${policy.expoCliVersion} update --channel production --environment production --platform all --message Approved release --non-interactive --json`);
+  const receipt = release.stdout.match(/OTA receipt directory: (.*)/)[1];
+  assert.equal(JSON.parse(readFileSync(path.join(receipt, 'source.json'))).commit, f.commit);
+  for (const update of JSON.parse(readFileSync(path.join(receipt, 'publish.json')))) {
+    assert.equal(update.gitCommitHash, f.commit);
+  }
+});
+
+test('OTA refuses untracked, staged, unmerged and stale source even with a cached origin/main', t => {
+  const f = otaFixture(t);
+  f.git('switch', '-c', 'brad/app-ota');
+  writeFileSync(path.join(f.folder, 'mobile/new.js'), 'not merged');
+  assert.match(f.publish().stderr, /clean checkout/);
+  f.git('add', 'mobile/new.js');
+  assert.match(f.publish().stderr, /clean checkout/);
+  f.git('commit', '-m', 'branch only');
+  f.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.match(f.publish().stderr, /differs from origin\/main/);
+  f.git('switch', '--detach', 'main~1');
+  assert.match(f.publish().stderr, /differs from origin\/main/);
+  assert.equal(existsSync(f.calls), false);
+});
+
+test('OTA fails closed on unexpected flags, automation, remote changes or an incorrect receipt', t => {
+  const f = otaFixture(t);
+  for (const flag of ['--input-dir', '--skip-bundler', '--channel', '--environment', '--branch']) {
+    assert.notEqual(f.ota('--publish', '--message', 'Release', flag).status, 0);
+  }
+  assert.notEqual(f.ota('--publish').status, 0);
+  f.env.CI = 'true';
+  assert.match(f.publish().stderr, /manual/);
+  delete f.env.CI;
+  f.env.MOVE_MAIN = 'yes';
+  assert.match(f.publish().stderr, /changed during preparation/);
+  assert.equal(existsSync(f.calls), false);
+  delete f.env.MOVE_MAIN;
+  f.git('--git-dir=' + f.env.TEST_REMOTE, 'update-ref', 'refs/heads/main', f.commit);
+  f.env.BAD_RECEIPT = 'yes';
+  const result = f.publish();
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Unexpected EAS receipt/);
 });
