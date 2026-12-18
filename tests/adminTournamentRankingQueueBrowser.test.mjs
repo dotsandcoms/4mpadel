@@ -33,6 +33,16 @@ const repairedProposal = { ...proposal, rows: [{ ...missingProfile.rows[0], play
     selectedRoundCode: 'win', pointsRule }] };
 const receipt = { ...identity, reviewToken, confirmedAt: finishedAt, awardCount: 1,
     awards: [{ id: 'fictional-ledger-entry', playerId: '5501', points: 650, roundCode: 'win' }] };
+const mixedAwards = { ...proposal, existing: [
+    { id: 'prior-2', playerId: '5402', name: 'Kai Botha', placement: '2nd', points: 29, rule: null, roundCode: 'finalist' },
+    { id: 'prior-1', playerId: '5401', name: 'Ari Isaacs', placement: '1st', points: 48, rule: '1st', roundCode: 'win' },
+], rows: [
+    { ...proposal.rows[0], entry: { id: 'winning-pair', team_name: 'Ari Isaacs / Example Player' },
+        pointsRule: { ...pointsRule, round_label: '1st', points: 48 } },
+    { ...proposal.rows[0], entry_id: 'another-pair', entry: { id: 'another-pair', team_name: 'Sam Jacobs / Cleo Smith' },
+        players: [{ id: '5502', name: 'Sam Jacobs' }, { id: '5503', name: 'Cleo Smith' }], placement: '5th–8th',
+        pointsRule: { ...pointsRule, round_label: '5th–8th', points: 0 } },
+] };
 const awaitingRow = { ...identity, eventName: 'Fixture Nationals', divisionName: 'Mixed Open',
     state: 'awaiting_review', finishedAt, format: 'group_only' };
 const repairRow = { eventId: '940052', divisionId: repairDivisionId, drawId,
@@ -91,6 +101,7 @@ const fixture = `
             if (name === 'is_super_admin') return authorised(!window.roleRemoved);
             if (['account_is_active', 'can_manage_event'].includes(name)) return authorised(true);
             if (name === 'review_admin_native_ranking_awards') {
+                if (window.scenario === 'mixed') return authorised(${JSON.stringify(mixedAwards)});
                 if (!linking) return authorised(${JSON.stringify(proposal)});
                 return authorised(linked ? ${JSON.stringify(repairedProposal)} : ${JSON.stringify(missingProfile)});
             }
@@ -198,10 +209,12 @@ test('platform ranking queue uses the existing exact award review', async t => {
 
         await page.keyboard.press('Enter');
         await activate(page, 'Review points to award', 'dialog[open]');
-        await contains(page, 'dialog[open]', '650 points');
+        await contains(page, 'dialog[open] th', 'Points');
+        await contains(page, 'dialog[open] tbody td:last-child', '650');
         assert.deepEqual(await awardLog(page), Array(2).fill(['review_admin_native_ranking_awards', { ...awardScope, p_overrides: {} }]));
         await activate(page, 'Award ranking points', 'dialog[open]');
         await contains(page, 'dialog[open] [role="status"]', '1 player award recorded');
+        await contains(page, 'table[aria-label="Recorded awards"] td:last-child', '650');
         await activate(page, 'Done', 'dialog[open]');
         await contains(page, '.tm-status', 'Points recorded');
         await page.waitForFunction(() => document.activeElement.textContent === 'Tournament ranking points');
@@ -222,6 +235,37 @@ test('platform ranking queue uses the existing exact award review', async t => {
         await contains(page, '.tm-status', 'Points recorded');
         await activate(page, 'Back to tournaments');
         assert.equal(await page.evaluate(() => window.back), true);
+    }));
+
+    await t.test('recorded awards and pending recipients stay distinct at phone width', () => withPage('mixed', async page => {
+        await page.waitForSelector(reviewButton);
+        await page.click(reviewButton);
+        const proposed = 'table[aria-label="Proposed awards"]';
+        await contains(page, proposed + ' th', 'Points per player');
+        await contains(page, 'dialog', '2 teams · 3 players');
+        assert.deepEqual(await page.$$eval('table[aria-label="Recorded awards"] tbody tr', rows =>
+            rows.map(row => [...row.cells].map(cell => cell.innerText))), [
+            ['1st', 'Ari Isaacs', '48'], ['2nd', 'Kai Botha\nRule · finalist', '29'],
+        ]);
+        assert.deepEqual(await page.$$eval(proposed + ' tbody tr', rows => rows.map(row => [
+            row.cells[0].innerText, row.querySelector('strong').innerText, row.cells[2].innerText,
+        ])), [['1st', 'Example Player', '48'], ['5th–8th', 'Sam Jacobs\nCleo Smith', '0']]);
+        assert.equal(await page.$$eval(proposed + ' tbody tr', rows => rows[1].innerText.match(/Sam Jacobs/g).length), 1);
+        assert.ok(await page.$eval('dialog', dialog => [dialog, dialog.querySelector('section')].every(el => el.scrollWidth <= el.clientWidth)));
+        await page.setViewport({ width: 320, height: 400 });
+        assert.ok(await page.$eval('dialog', dialog => {
+            const list = dialog.querySelector('section');
+            const footer = dialog.querySelector('footer');
+            const footerTop = footer.getBoundingClientRect().top;
+            list.scrollTop = 80;
+            return list.scrollTop === 80 && Math.abs(list.querySelector('th').getBoundingClientRect().top - list.getBoundingClientRect().top) < 1
+                && footer.getBoundingClientRect().top === footerTop && footer.getBoundingClientRect().bottom <= window.innerHeight;
+        }));
+        await activate(page, 'Review points to award', 'dialog');
+        await contains(page, 'dialog', '3 players will receive points.');
+        assert.deepEqual(await page.$$eval(proposed + ' tbody strong', nodes => nodes.map(el => el.innerText)),
+            ['Example Player', 'Sam Jacobs', 'Cleo Smith']);
+        assert.equal((await awardLog(page)).length, 1);
     }));
 
     const searchForProfile = page => page.$eval('dialog[open] .ap-event-player-search input', input => {
@@ -270,7 +314,7 @@ test('platform ranking queue uses the existing exact award review', async t => {
         const fits = await page.$eval('dialog[open]', dialog => dialog.scrollWidth <= dialog.clientWidth);
         assert.equal(fits, true);
         await activate(page, 'Review points to award', 'dialog[open]');
-        await contains(page, 'dialog[open]', '650 points');
+        await contains(page, 'dialog[open] tbody td:last-child', '650');
         assert.equal((await awardLog(page)).some(([method]) => method.startsWith('confirm_')), false);
     }));
 

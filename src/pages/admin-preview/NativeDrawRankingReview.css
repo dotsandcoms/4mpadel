@@ -1,0 +1,151 @@
+.ap-ranking-dialog[open] {
+  --award-inset: clamp(14px, 3.5vw, 24px);
+  display: flex;
+  flex-direction: column;
+  width: min(660px, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+}
+.ap-ranking-dialog[open] > header {
+  align-items: center;
+  gap: 14px;
+  padding: 20px var(--award-inset);
+}
+.ap-ranking-dialog[open] > header h2 { font-size: 21px; line-height: 1.25; letter-spacing: -.035em; outline: none; }
+.ap-ranking-dialog[open] > header p { margin: 4px 0 0; line-height: 1.4; }
+.ap-ranking-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--ap-accent);
+  background: var(--ap-accent-soft);
+}
+.ap-ranking-dialog .ap-icon-button { flex: none; margin-left: auto; width: 40px; height: 40px; }
+.ap-ranking-dialog[open] > form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+}
+.ap-ranking-dialog footer {
+  flex: none;
+  align-items: center;
+  padding: 16px var(--award-inset);
+  border-top: 1px solid var(--ap-line);
+  gap: 10px;
+}
+.ap-ranking-dialog footer [role=alert] { flex-basis: 100%; }
+.ap-ranking-dialog footer button { font-size: 14px; font-weight: 700; min-height: 42px; white-space: normal; }
+
+.ap-awards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ap-ranking-dialog .ap-awards {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  min-height: 90px;
+  padding: 0 var(--award-inset) 10px;
+  scroll-padding-block: 50px 12px;
+}
+/* Keep the sticky column headings flush with the top of the scrolling area. */
+.ap-ranking-dialog .ap-awards > :first-child { margin-top: 16px; }
+.ap-ranking-dialog .ap-awards:focus-visible { outline-offset: -3px; }
+.ap-awards .ap-draw-announcements h4 { margin: 0; }
+.ap-award-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.ap-award-summary h3 { margin: 0; font-size: 15px; }
+.ap-award-summary > span { color: var(--ap-muted); font-size: 13px; }
+.ap-awards .ap-award-success { display: flex; align-items: center; gap: 8px; color: var(--ap-positive); font-weight: 750; }
+
+/* The embedded draw operations form has other controls above and below the review. */
+.ap-award-list { min-width: 0; max-height: 45dvh; overflow-y: auto; }
+.ap-ranking-dialog .ap-award-list { max-height: none; overflow: visible; }
+table.ap-award-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ap-award-table thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 9px 8px;
+  border: 0;
+  background: var(--ap-bg);
+  color: var(--ap-muted);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .01em;
+  white-space: normal;
+  text-transform: none;
+}
+.ap-award-table thead th:first-child { width: 76px; border-radius: 8px 0 0 8px; text-align: center; }
+.ap-award-table thead th:last-child { width: 132px; border-radius: 0 8px 8px 0; }
+.ap-award-table tbody td { padding: 12px 8px; vertical-align: middle; border: 0; }
+.ap-award-table tbody tr + tr td { border-top: 1px solid var(--ap-line); }
+.ap-award-table tbody td:first-child:not([colspan]) { text-align: center; }
+.ap-award-table tr > :last-child:not([colspan]) { padding-right: 16px; text-align: right; }
+.ap-award-table td.ap-award-points { color: var(--ap-accent); font-size: 17px; font-weight: 800; }
+.ap-award-table.is-recorded .ap-award-points { color: var(--ap-positive); }
+.ap-award-table td.ap-award-choice {
+  border: 0;
+  padding: 0 8px 16px;
+}
+.ap-award-choice p { margin-bottom: 6px; color: var(--ap-muted); }
+.ap-award-place {
+  display: inline-block;
+  min-width: 40px;
+  max-width: 100%;
+  padding-block: 3px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 750;
+  color: var(--ap-muted);
+}
+.ap-award-place[data-place="1st"] { background: #fff0c8; color: #845307; }
+.ap-award-place[data-place="2nd"] { background: #e7edf4; color: #475e79; }
+.ap-award-place[data-place="3rd"] { background: #fae6d8; color: #914924; }
+.ap-award-player { display: inline-block; max-width: 100%; }
+.ap-award-player .ap-award-separator { margin-inline: 5px; color: var(--ap-faint); font-weight: 500; }
+.ap-award-detail { display: block; margin-top: 2px; color: var(--ap-muted); font-size: 12px; }
+.ap-award-pending { display: inline-block; color: var(--ap-warning); font-size: 12px; font-weight: 700; }
+
+@media (max-width: 600px) {
+  .ap-ranking-dialog[open] > header { padding-block: 15px; gap: 8px; }
+  .ap-ranking-dialog[open] > header h2 { font-size: 19px; }
+  .ap-ranking-icon, .ap-award-separator { display: none; }
+  .ap-ranking-dialog > header p span:last-child { display: block; }
+  .ap-ranking-dialog footer { padding-block: 12px; gap: 8px; }
+  .ap-ranking-dialog footer button { font-size: 13px; padding-inline: 10px; min-height: 44px; }
+  .ap-ranking-dialog footer button[type=submit] { flex: 1 0 100%; }
+  .ap-ranking-dialog footer button.ap-secondary { flex-grow: 1; }
+  .ap-ranking-dialog .ap-awards { padding-bottom: 6px; }
+  .ap-award-table thead th, .ap-award-table tbody td { padding-inline: 4px; }
+  .ap-award-table thead th:first-child { width: 54px; }
+  .ap-award-table thead th:last-child { width: 78px; }
+  .ap-award-table tr > :last-child:not([colspan]) { padding-right: 8px; }
+  .ap-award-table thead th { font-size: 11px; line-height: 1.3; }
+  .ap-award-table tbody td { padding-block: 10px; }
+  .ap-award-place:not([data-place="1st"], [data-place="2nd"], [data-place="3rd"]) { font-size: 11.5px; }
+  .ap-award-player { display: block; }
+}
