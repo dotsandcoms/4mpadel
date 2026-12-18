@@ -1769,6 +1769,9 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
     return <Navigate replace to={organiserTournamentPath(queryParams, permissions, selectedScopeId)} />;
   }
   const canSeeWorkspace = canOpen(page) && Boolean(scope);
+  // Module tabs (including Player directory from Events) are normal visits.
+  // Leave links to records, editors and other specific tasks uninterrupted.
+  const moduleEntry = [...queryParams.keys()].every(key => key === 'view' || key === 'calView');
   const displayedScope = scope || { id: 'all', label: 'My authorised access' };
   const eventListKey = JSON.stringify([session?.user?.id, displayedScope.id]);
   const canCreateEvents = canOpen('calendar') && (platformAdmin || Boolean(calendarCreationHost(permissions, displayedScope.id)));
@@ -1956,7 +1959,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
         key={JSON.stringify([userId, page, scope.id, permissions?.role, workspaces.map(group => group.items.map(item => item.page))])}
         userId={userId} page={page} go={go} requestRef={tourRequest} workspaces={workspaces} scopeCount={scopes.length} superAdmin={superAdmin}
         rehearsal={permissions?.role === 'private_rehearsal'}
-        autoStart={!location.search && (!mayLoadEvents || !data.loading) && !commandOpen && !shellDialog && !sidebarOpen} />}
+        autoStart={moduleEntry && (!mayLoadEvents || !data.loading) && !commandOpen && !shellDialog && !sidebarOpen} />}
         navToggle={navCollapsed && navToggle} onMenu={() => setSidebarOpen(true)} scopes={scopes.length ? scopes : [displayedScope]} scope={displayedScope} setScope={setScope} onCommand={() => setCommandOpen(true)} onReload={() => {
       if (acting) playerWorkspace.recheck();
       onRefreshPermissions?.();

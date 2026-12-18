@@ -121,6 +121,9 @@ test('Admin restores scrolling and respects player permissions across workspace 
   };
   const profile = '[aria-label="View Test Organiser"]';
   await page.waitForSelector(profile);
+  await page.waitForSelector('.ap-tour[open]');
+  assert.equal(await page.$eval('.ap-tour h2', el => el.textContent), 'Players');
+  await page.click('.ap-tour-skip');
   await page.setViewport({ width: 320, height: 640 });
   await page.waitForSelector('.pp-directory .ap-mobile-sort select', { visible: true });
   assert.equal(await page.$eval('.pp-directory .pp-table-wrap', el => el.scrollWidth <= el.clientWidth), true);

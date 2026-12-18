@@ -4,11 +4,17 @@ import { createPortal } from 'react-dom';
 import { buildRecordTour, buildTour } from './adminTourSteps.js';
 import './AdminTour.css';
 
-const dismissed = new Set();
+const visited = new Set();
 function seen(key) {
-  if (dismissed.has(key)) return true;
+  if (visited.has(key)) return true;
   try { return Boolean(localStorage.getItem(key)); }
   catch { return false; }
+}
+
+function remember(key, reason) {
+  if (!key) return;
+  visited.add(key);
+  try { localStorage.setItem(key, reason); } catch { /* Keep the choice for this visit. */ }
 }
 
 function visible(root, selector) {
@@ -100,7 +106,7 @@ function positionGuide(dialog, root, step, saved) {
   Object.assign(card.style, { left: left + 'px', top: top + 'px' });
 }
 
-function routeFor({ steps, local }, location) {
+function routeFor({ steps, local }, location, moduleTour) {
   if (location.section) return local.filter(item => item.group === location.section);
   if (location.tab) {
     const start = local.findIndex(item => item.selector === location.tab);
@@ -109,20 +115,21 @@ function routeFor({ steps, local }, location) {
       return [selected, ...local.slice(start + 1).filter(item => item.bar !== selected.bar && !item.destination)];
     }
   }
-  return location.page ? local : steps;
+  return moduleTour || location.page ? local : steps;
 }
 
-function Guide({ root, read, onDismiss, onOpenPage, page, record, startPage, startOnTab }) {
+function Guide({ root, read, onDismiss, onOpenPage, page, record, moduleTour, startPage, startOnTab }) {
   const dialogRef = useRef(null);
   const saved = useRef(new Map());
   const title = useId();
-  const [guide, setGuide] = useState(read);
+  const [guide, setGuide] = useState(() => read(root));
   const [selection, setLocation] = useState(startPage ? { page: true, startOnTab } : {});
   const { local, label } = guide;
   // A link to a specific view can land before its tab strip has loaded.
   const location = selection.startOnTab ? { ...selection, tab: local.find(item => item.active)?.selector } : selection;
-  const route = routeFor(guide, location);
+  const route = routeFor(guide, location, moduleTour);
   const welcome = !location.selector && !location.page;
+  const moduleWelcome = moduleTour && welcome;
   const index = welcome ? -1 : Math.max(0, route.findIndex(item => item.selector === location.selector));
   const step = route[index];
   const Icon = step?.icon || Compass;
@@ -136,7 +143,7 @@ function Guide({ root, read, onDismiss, onOpenPage, page, record, startPage, sta
     const refresh = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const next = read();
+        const next = read(root);
         setGuide(current => current.steps.length === next.steps.length &&
           current.steps.every((item, i) => item.selector === next.steps[i].selector &&
             item.active === next.steps[i].active && item.disabled === next.steps[i].disabled && item.text === next.steps[i].text) ? current : next);
@@ -191,6 +198,10 @@ function Guide({ root, read, onDismiss, onOpenPage, page, record, startPage, sta
   }, [root, step, record, location.tab]);
 
   const jump = i => setLocation(i < 0 ? {} : { ...location, selector: route[i].selector });
+  const jumpToChoice = value => {
+    if (value.startsWith('section:')) setLocation({ page: true, section: value.slice('section:'.length) });
+    else jump(Number(value));
+  };
   const next = () => last ? onDismiss('finished') : jump(index + 1);
   const back = () => {
     if (index === 0 && location.tab && step?.selector === location.tab) setLocation({ page: true, selector: location.tab });
@@ -224,23 +235,26 @@ function Guide({ root, read, onDismiss, onOpenPage, page, record, startPage, sta
   return <dialog ref={dialogRef} className="ap-tour" aria-labelledby={title}
     onClick={event => event.stopPropagation()} onCancel={event => { event.stopPropagation(); event.preventDefault(); onDismiss('skipped'); }} onKeyDown={keyboard}>
     <div className="ap-tour-ring" aria-hidden="true" hidden />
-    <section className="ap-tour-card">
+    <section className={moduleWelcome ? 'ap-tour-card ap-tour-intro' : 'ap-tour-card'}>
       <div className="ap-tour-head">
         <div className="ap-tour-symbol"><Icon size={22} aria-hidden="true" /></div>
         <div className="ap-tour-caption">{step?.group || (record || !welcome ? label : '4M Padel Admin')}</div>
         <button className="ap-tour-skip" type="button" onClick={() => onDismiss('skipped')}>{record ? 'Close tour' : 'Skip tour'}</button>
       </div>
       <div className="ap-tour-description" aria-live="polite" aria-atomic="true">
-        <h2 id={title}>{step?.title || (record || !welcome ? label : 'Welcome to Admin')}</h2>
-        <p>{step?.text || (welcome
+        <h2 id={title}>{step?.title || (record || moduleTour || !welcome ? label : 'Welcome to Admin')}</h2>
+        {moduleWelcome ? <>
+          <p>{guide.intro}</p>
+          <p>To replay, select the compass in the top bar and choose <strong>This page</strong>.</p>
+        </> : <p>{step?.text || (welcome
           ? record ? 'Explore the sections in this record. You can close the guide at any time.'
             : 'Choose a section on this page or start the workspace tour. Use the compass to get help on any page.'
-          : 'The guide will update as controls become available. Return to the overview or close the tour at any time.')}</p>
+          : 'The guide will update as controls become available. Return to the overview or close the tour at any time.')}</p>}
         {step && <div className="ap-tour-progress"><span>Step {index + 1} of {route.length}</span>
           <span aria-hidden="true"><span style={{ width: (index + 1) / route.length * 100 + '%' }} /></span>
         </div>}
       </div>
-      {welcome && local.length > 0 && <div className="ap-tour-page">
+      {welcome && !moduleTour && local.length > 0 && <div className="ap-tour-page">
         <div className="ap-tour-page-title"><MapPin size={16} aria-hidden="true" />{label}</div>
         <div className="ap-tour-sections" role="group" aria-label="Tour one section">
           {groups.map(section => <button type="button" key={section}
@@ -254,16 +268,19 @@ function Guide({ root, read, onDismiss, onOpenPage, page, record, startPage, sta
       {step?.bar && !step.disabled && step.selector !== location.tab && <button type="button" className="ap-tour-explore" onClick={exploreTab}>
         {step.active ? 'Tour this tab' : 'Open tab and tour'} <ArrowRight size={16} aria-hidden="true" />
       </button>}
-      <select className="ap-tour-jump" aria-label="Jump to a tour step" value={step ? index : -1}
-        onChange={event => jump(Number(event.target.value))}>
-        <option value="-1">{welcome ? 'Jump to a step…' : 'Tour overview'}</option>
+      <select className="ap-tour-jump" aria-label={moduleWelcome ? 'Jump to a section or step' : 'Jump to a tour step'}
+        value={step ? index : -1} onChange={event => jumpToChoice(event.target.value)}>
+        <option value="-1">{moduleWelcome ? 'Jump to a section or step…' : welcome ? 'Jump to a step…' : 'Tour overview'}</option>
+        {moduleWelcome && <optgroup label="Tour one section">
+          {groups.map(section => <option key={section} value={'section:' + section}>{section}</option>)}
+        </optgroup>}
         {[...new Set(route.map(item => item.group))].map(group => <optgroup key={group} label={group}>
           {route.map((item, i) => item.group === group && <option key={item.selector} value={i}>{item.title}</option>)}
         </optgroup>)}
       </select>
       <div className="ap-tour-controls">
         {!welcome ? <button type="button" className="ap-secondary" onClick={back}><ArrowLeft size={16} aria-hidden="true" /> Back</button>
-          : local.length > 0 && !record && <button type="button" className="ap-secondary" onClick={() => setLocation({ page: true })}>
+          : local.length > 0 && !record && !moduleTour && <button type="button" className="ap-secondary" onClick={() => setLocation({ page: true })}>
             <MapPin size={16} aria-hidden="true" /> This page</button>}
         <button type="button" className="ap-primary ap-tour-next" onClick={next}>
           {last ? 'Finish' : step ? 'Next' : 'Start tour'}{last ? <Check size={16} aria-hidden="true" /> : <ArrowRight size={16} aria-hidden="true" />}
@@ -275,7 +292,7 @@ function Guide({ root, read, onDismiss, onOpenPage, page, record, startPage, sta
 
 export function RecordTour({ name }) {
   const [root, setRoot] = useState(null);
-  const read = useCallback(() => buildRecordTour(name, selector => visible(root, selector)), [name, root]);
+  const read = useCallback(container => buildRecordTour(name, selector => visible(container, selector)), [name]);
   return <>
     <button type="button" className="ap-tour-record" title="Tour this record" aria-haspopup="dialog"
       aria-label={'Tour ' + name} onClick={event => setRoot(event.currentTarget.closest('dialog, [role="dialog"]'))}>
@@ -288,25 +305,45 @@ export function RecordTour({ name }) {
 export default function AdminTour({ userId, autoStart, workspaces, page, scopeCount, superAdmin, rehearsal, go, requestRef }) {
   const launch = useRef(null);
   const [session, setSession] = useState(null);
-  const key = '4m-admin-tour:v1:' + userId;
-  const read = useCallback(() => buildTour({ workspaces, page, scopeCount, superAdmin, rehearsal,
-    find: selector => visible(session.root, selector) }),
-  [workspaces, page, scopeCount, superAdmin, rehearsal, session]);
+  // Only sidebar destinations get a first visit. Details and tabs have their own manual guides.
+  const isModule = workspaces.some(group => group.items.some(item => item.page === page));
+  const key = isModule ? '4m-admin-tour:v2:' + userId + ':' + page : null;
+  const read = useCallback(root => buildTour({ workspaces, page, scopeCount, superAdmin, rehearsal,
+    find: selector => visible(root, selector) }),
+  [workspaces, page, scopeCount, superAdmin, rehearsal]);
   const started = useRef(false);
-  function open(startPage = false, startOnTab = false) {
+  const open = useCallback(options => {
     started.current = true;
-    setSession({ root: launch.current.closest('.ap-root'), startPage, startOnTab });
-  }
+    if (key && !seen(key)) remember(key, 'opened');
+    setSession({ root: launch.current.closest('.ap-root'), ...options });
+  }, [key]);
   useEffect(() => {
     const requested = requestRef?.current;
     if (requestRef) requestRef.current = null;
     if (started.current || document.querySelector('dialog[open], [aria-modal="true"]')) return;
-    if (requested?.page === page && requested.userId === userId) open(true, requested.startOnTab);
-    else if (autoStart && !seen(key)) open();
-  }, [key, autoStart, requestRef, page, userId]);
+    if (requested?.page === page && requested.userId === userId) {
+      open({ startPage: true, startOnTab: requested.startOnTab });
+      return;
+    }
+    if (!autoStart || !key || seen(key)) return;
+
+    // Lazy modules may still be showing the loading placeholder.
+    const root = launch.current.closest('.ap-root');
+    const observer = new MutationObserver(offerTour);
+    function offerTour() {
+      if (started.current || seen(key) || document.querySelector('dialog[open], [aria-modal="true"]')) {
+        observer.disconnect();
+      } else if (read(root).local.length) {
+        observer.disconnect();
+        open({ moduleTour: true });
+      }
+    }
+    observer.observe(root.querySelector('#admin-preview-content'), { childList: true, subtree: true });
+    offerTour();
+    return () => observer.disconnect();
+  }, [key, autoStart, requestRef, page, userId, read, open]);
   function dismiss(reason) {
-    dismissed.add(key);
-    try { localStorage.setItem(key, reason); } catch { /* Keep the choice for this visit. */ }
+    remember(key, reason);
     setSession(null);
   }
   function openPage(destination, payload) {
