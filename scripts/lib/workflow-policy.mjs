@@ -6,6 +6,7 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/entry-analytics.js',
   'mobile/src/lib/federation-branding.ts',
   'mobile/src/lib/event-publication.ts',
+  'mobile/src/lib/south-african-id.ts',
   'mobile/src/lib/quick-event-points.ts',
   'mobile/src/lib/player-completed-matches.ts',
   'mobile/src/lib/player-match-archive.ts',
