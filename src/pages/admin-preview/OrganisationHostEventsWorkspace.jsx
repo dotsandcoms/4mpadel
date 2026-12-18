@@ -16,7 +16,7 @@ import { loadOrganisationHosts } from './organisationHostEvents.js';
 
 function publicStatus(event) {
   if (event.event_status === 'cancelled') return event.cancellation_refund_status === 'complete' ? 'Archive' : 'Cancelled';
-  if (event.sapa_rules_status === 'pending') return 'Awaiting organiser acceptance';
+  if (event.sapa_rules_status === 'pending') return event.is_visible ? 'Visible · Awaiting organiser acceptance' : 'Awaiting organiser acceptance';
   if (event.sapa_rules_status === 'declined') return 'Organiser declined';
   if (event.sanction_status === 'pending') return event.sapa_review_key ? 'Under review by SAPA' : 'Under review by 4M';
   if (event.sanction_status === 'rejected' && event.rejection_notes?.startsWith('Changes requested:')) return 'Changes requested';
@@ -77,7 +77,7 @@ export default function OrganisationHostEventsWorkspace({
         const editable = event.is_manual && event.event_status !== 'cancelled';
         const league = editable && event.is_league === true && !event.is_weekly && !event.is_quick_event;
         const approved = event.sanction_status === 'approved';
-        const url = approved && publicEventUrl(event);
+        const url = (approved || (event.is_visible && event.sapa_rules_status === 'pending')) && publicEventUrl(event);
         const declined = event.sanction_status === 'rejected' || (event.sanction_requested && event.federation_sanction_status === 'rejected');
         const feedback = declined && event.rejection_notes?.trim();
         return <tr key={event.id}>

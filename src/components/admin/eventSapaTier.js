@@ -37,7 +37,7 @@ export function tournamentPolicy(tier, previous, host, excluded = false) {
     };
 }
 
-export function prepareSapaSubmission(payload, policy, previous, mode) {
+export function prepareSapaSubmission(payload, policy, previous, mode, listOnCalendar = true) {
     if (policy.licence == null) return;
     payload.license_required_default = policy.licence;
     if (!policy.sendRules) return;
@@ -48,9 +48,10 @@ export function prepareSapaSubmission(payload, policy, previous, mode) {
     // Omit the submission field so it cannot queue a legacy invitation.
     if (unchanged && previous.sapa_rules_status === 'pending' && mode === 'draft') {
         delete payload.sapa_rules_status;
+        payload.is_visible = previous.is_visible === true;
     } else {
         payload.sapa_rules_status = mode === 'draft' ? 'draft' : 'pending';
+        payload.is_visible = mode === 'publish' && listOnCalendar;
     }
     payload.sanction_status = 'draft';
-    payload.is_visible = false;
 }

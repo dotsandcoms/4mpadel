@@ -19,7 +19,7 @@ export function EventInformation({ event }: { event: EventDetail }) {
     { label: 'Team Capacity', value: !event.is_quick_event && event.max_teams_capacity ? `${event.max_teams_capacity} teams` : null, icon: 'person' },
     { label: 'Scoring', value: scoring ? scoringLabels[scoring] || scoring : null, icon: 'rosette' },
     { label: 'Format', value: event.is_quick_event ? event.default_match_format : null, icon: 'trophy' },
-    { label: 'Status', value: state === 'open' ? 'Registration Open' : state === 'not-open' ? 'Registration Opening Soon' : state === 'cancelled' ? 'Cancelled' : state === 'finished' ? 'Tournament Finished' : 'Registration Closed', icon: 'clock' },
+    { label: 'Status', value: event.sapa_rules_status === 'pending' ? 'Awaiting confirmation' : state === 'open' ? 'Registration Open' : state === 'not-open' ? 'Registration Opening Soon' : state === 'cancelled' ? 'Cancelled' : state === 'finished' ? 'Tournament Finished' : 'Registration Closed', icon: 'clock' },
   ];
   return <View style={{ margin: -20 }}>{rows.filter(r => r.value !== null && r.value !== undefined && r.value !== '').map(row => <View key={row.label} style={{ paddingHorizontal: 24, paddingVertical: 16, borderBottomWidth: 1, borderBottomColor: '#f9fafb', flexDirection: 'row', alignItems: 'center', gap: 12 }}><EventIcon name={row.icon} color="#9ca3af" size={20} /><Text style={{ color: '#374151', fontSize: 14, fontWeight: '400', flex: 1 }}>{row.label}</Text><Text numberOfLines={1} style={{ maxWidth: 150, fontSize: 14, fontWeight: '400', color: row.highlight ? accent : '#0a0a0a', textAlign: 'right' }}>{String(row.value)}</Text><EventIcon name="chevron.right" size={16} color="#d1d5db" /></View>)}</View>;
 }

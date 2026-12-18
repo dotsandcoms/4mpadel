@@ -2,6 +2,7 @@ import { trackEvent } from './analytics';
 import { supabase } from './supabase';
 import { featuredBackgroundSource, type CalendarEvent } from './home';
 import { loadEventDrawStatus } from './event-draws';
+import { calendarPublicationFilter } from './website/calendar-publication';
 
 export type EventDetail = CalendarEvent & {
   rankedin_id?: string | null;
@@ -36,6 +37,7 @@ export type EventDetail = CalendarEvent & {
   event_status?: string | null;
   is_visible?: boolean | null;
   sanction_status?: string | null;
+  sapa_rules_status?: string | null;
   is_weekly?: boolean | null;
   is_league?: boolean | null;
   image_url?: string | null;
@@ -104,7 +106,7 @@ export async function fetchCalendarEvents(): Promise<EventDetail[]> {
   for (let offset = 0; ; offset += 500) {
     const { data, error } = await supabase.from('calendar').select('*')
       .neq('is_visible', false)
-      .or('sanction_status.eq.approved,sanction_status.is.null')
+      .or(calendarPublicationFilter)
       .order('start_date', { ascending: true }).order('id', { ascending: true })
       .range(offset, offset + 499);
     if (error) throw error;
@@ -127,7 +129,7 @@ export async function fetchCalendarEvents(): Promise<EventDetail[]> {
 
 export async function fetchEvent(identifier: string): Promise<EventDetail> {
   const eventQuery = () => supabase.from('calendar').select('*')
-    .or('sanction_status.eq.approved,sanction_status.is.null');
+    .or(calendarPublicationFilter);
   const numeric = /^\d+$/.test(identifier);
   const result = await (numeric ? eventQuery().eq('id', Number(identifier)) : eventQuery().eq('slug', identifier)).maybeSingle();
   if (result.error) throw result.error;

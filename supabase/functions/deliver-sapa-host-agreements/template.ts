@@ -31,7 +31,7 @@ export function hostAgreementEmail({ email, summary }: HostDetails, sender: stri
   const contentHtml = `
     <p style="${emailStyles.body}">SAPA invites <strong>${escape(summary.host)}</strong> to host this tournament.</p>
     <p style="${emailStyles.panel}padding:12px 16px;border-radius:${emailTheme.radius};"><strong>${escape(date)}</strong> &nbsp;·&nbsp; ${escape(summary.tier)}</p>
-    <p style="${emailStyles.body}">Sign in to 4M Admin and select <strong>${escape(summary.host)}</strong> to accept or decline the offer. Accepting publishes the event on the public calendar.</p>
+    <p style="${emailStyles.body}">Sign in to 4M Admin and select <strong>${escape(summary.host)}</strong> to accept or decline the offer. The event can appear on the calendar while you review it. Registration requires your acceptance.</p>
     ${emailButton(actionUrl, actionLabel)}
     <div style="border-top:1px solid ${emailTheme.line};margin:26px 0 20px;padding-top:22px;">
       <h2 style="${emailStyles.subheading}font-size:20px;">${escape(agreementTitle)}</h2>

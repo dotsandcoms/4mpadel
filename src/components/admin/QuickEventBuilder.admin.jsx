@@ -703,7 +703,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 if (error) throw error;
             }
 
-            toast.success(sendRules ? 'Host agreement pending. One email is queued per invitation.' : needs4MReview ? 'Event under review by SAPA' : isEditing ? 'Quick event updated' : 'Quick event created');
+            toast.success(sendRules ? 'Host agreement pending. Registration stays on hold until acceptance.' : needs4MReview ? 'Event under review by SAPA' : isEditing ? 'Quick event updated' : 'Quick event created');
             onSaved?.({ eventId, isNew: !isEditing, eventName: form.event_name });
             setSavedDetails({
                 underReview: needs4MReview || sendRules,
@@ -756,7 +756,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             <div className="w-full max-w-lg rounded-3xl border border-white/10 bg-[#0a0a0a] p-6 shadow-2xl sm:p-8">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-padel-green/15 text-padel-green"><Check size={28} strokeWidth={3} /></div>
                 <h2 id="quick-event-success-title" className="mt-5 text-2xl font-black text-white">{savedDetails.wasEditing ? 'Quick event updated' : 'Quick event created'}</h2>
-                {savedDetails.sentRules ? <p>The host agreement is ready for the organiser to review. The event stays hidden until accepted.</p> : savedDetails.underReview
+                {savedDetails.sentRules ? <p>The event is on the calendar. Registration stays on hold until the organiser accepts the host agreement.</p> : savedDetails.underReview
                     ? <OrganiserReviewBanner events={[{ event_name: savedDetails.eventName }]} />
                     : <p className="mt-2 text-sm leading-6 text-gray-400">{savedDetails.eventName} is ready. Copy the link to share it with players.</p>}
                 <div className="mt-6 space-y-4">
@@ -1012,7 +1012,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
 
                                     {form.require_access_code && <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3"><KeyRound size={18} className="mt-0.5 shrink-0 text-amber-300" /><div><p className="text-sm font-bold text-amber-100">{isEditing && editingEvent?.registration_access === 'code' && !form.access_code ? 'Existing access code retained' : 'Save the access code securely'}</p><p className="mt-1 text-xs leading-relaxed text-amber-100/80">{isEditing && editingEvent?.registration_access === 'code' && !form.access_code ? 'Your current code will stay unchanged. Saved codes cannot be displayed again.' : 'The saved code cannot be displayed later. You can copy it from the confirmation screen after saving the event.'}</p></div></div>}
 
-                                    {sendRules ? <p>We’ll email the SAPA Pro Tour Host Organiser Agreement to the host. The event stays hidden until they accept.</p> : needs4MReview ? <OrganiserApprovalHint needsReview /> : <section className="rounded-xl border border-white/10 bg-black/20 p-4">
+                                    {sendRules ? <p>We’ll list the event and email the host agreement. Registration stays on hold until the organiser accepts.</p> : needs4MReview ? <OrganiserApprovalHint needsReview /> : <section className="rounded-xl border border-white/10 bg-black/20 p-4">
                                         <h3 className="text-xs font-bold uppercase tracking-wide text-gray-400">Event link</h3>
                                         <div className="mt-2 flex items-center gap-2"><code className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-xs text-gray-300">{reviewLink}</code><button type="button" onClick={() => copyText(reviewLink, 'Event link')} aria-label="Copy event link" className="rounded-lg border border-white/10 p-2.5 text-gray-300 hover:border-padel-green/40 hover:text-padel-green focus-visible:ring-2 focus-visible:ring-padel-green"><Copy size={16} /></button></div>
                                     </section>}
@@ -1023,7 +1023,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                     {saveError && <p role="alert" className="px-6 py-3 text-red-300">{saveError}</p>}
                     <footer className="flex items-center justify-between gap-3 border-t border-white/10 px-5 py-4 sm:px-6">
                         <button type="button" onClick={step === 1 ? onClose : () => setStep((current) => current - 1)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 px-4 text-sm font-bold text-gray-300 hover:bg-white/5">{step === 1 ? 'Cancel' : <><ArrowLeft size={16} /> Back</>}</button>
-                        {step < 5 ? <button type="button" onClick={next} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110">Continue <ArrowRight size={16} /></button> : <button type="button" data-tour="quick-save" onClick={save} disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <Loader2 size={17} className="animate-spin" /> : <Trophy size={17} />}{saving ? (isEditing ? 'Saving changes…' : 'Creating event…') : sendRules ? 'Send host agreement' : needs4MReview ? (editingEvent?.sanction_status === 'pending' ? 'Update submission' : 'Submit for SAPA review') : isEditing ? 'Save quick event' : 'Create quick event'}</button>}
+                        {step < 5 ? <button type="button" onClick={next} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110">Continue <ArrowRight size={16} /></button> : <button type="button" data-tour="quick-save" onClick={save} disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <Loader2 size={17} className="animate-spin" /> : <Trophy size={17} />}{saving ? (isEditing ? 'Saving changes…' : 'Creating event…') : sendRules ? 'List and send agreement' : needs4MReview ? (editingEvent?.sanction_status === 'pending' ? 'Update submission' : 'Submit for SAPA review') : isEditing ? 'Save quick event' : 'Create quick event'}</button>}
                     </footer>
                 </div>
             </div>

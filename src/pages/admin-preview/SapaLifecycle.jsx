@@ -63,16 +63,16 @@ export default function SapaLifecycle({ event, session, client, scopeId, refresh
         <strong>{heading}</strong><p>{text}</p>
       </li>)}</ol>
     </div>
-    <p>Accepting publishes this event on the public calendar. Every player needs a valid SAPA licence.</p>
+    <p>Registration can open once you accept the agreement and the scheduled opening date arrives. Every player needs a valid SAPA licence.</p>
     <label className="ap-sapa-confirm"><input type="checkbox" checked={checked} disabled={status.busy}
       onChange={e => setChecked(e.target.checked)} /><span>{agreementConfirmation}</span></label>
     <div className="ap-heading-actions">
-      <button type="button" className="ap-primary" disabled={!checked || status.busy} onClick={() => decide('accept')}>Accept and publish</button>
+      <button type="button" className="ap-primary" disabled={!checked || status.busy} onClick={() => decide('accept')}>Accept agreement</button>
       <input aria-label="Reason for declining" placeholder="Reason for declining" maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} />
       <button type="button" className="ap-secondary" disabled={!notes.trim() || status.busy} onClick={() => decide('decline')}>Decline offer</button>
     </div>{feedback}
   </details>;
-  if (rules === 'pending') return <p className="pp-notice">Awaiting acceptance by the host organisation. Review the agreement in the host Calendar.</p>;
+  if (rules === 'pending') return <p className="pp-notice">Registration is on hold until the organiser accepts the agreement in the host Calendar.</p>;
   if (event.sanction_status !== 'approved') return <div className="pp-notice">
     {event.sanction_status === 'pending' ? 'Waiting for SAPA review' : event.sanction_status === 'draft' ? 'Draft' : event.rejection_notes?.startsWith('Changes requested:') ? 'Changes requested' : 'Declined'}
     {event.rejection_notes && <p>{event.rejection_notes}</p>}

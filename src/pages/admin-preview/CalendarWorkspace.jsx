@@ -105,7 +105,7 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
   const canReviewApproval = canManageRecords && pendingApproval && Boolean(event.organisation_id);
   const canShowEvent = canShowCalendarEvent(event);
   const websiteVisible = canShowEvent && event.is_visible !== false;
-  const websiteStatus = event.sapa_rules_status === 'pending' ? 'Awaiting organiser acceptance'
+  const websiteStatus = event.sapa_rules_status === 'pending' ? (websiteVisible ? 'Visible · Awaiting organiser acceptance' : 'Hidden · Awaiting organiser acceptance')
     : event.sapa_rules_status === 'declined' ? 'Organiser declined' : pendingApproval ? (event.sapa_review_key ? 'Under review by SAPA' : 'Under review by 4M') : event.sanction_status === 'draft' ? 'Draft'
     : event.sanction_status === 'rejected' ? 'Declined' : websiteVisible ? 'Visible' : 'Hidden';
   const activeRankedinId = calendarRankedinId(event);

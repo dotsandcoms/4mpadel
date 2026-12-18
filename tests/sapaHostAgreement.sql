@@ -11,9 +11,22 @@ alter table public.calendar add column organiser_email text;
 insert into public.organisation_members select id,'owner@example.org','owner' from public.organisations;
 insert into public.organisation_members select id,'admin@example.org','admin' from public.organisations;
 \ir ../supabase/migrations/20261218080537_sapa_host_agreement.sql
+alter table public.calendar add column registration_access text default 'public',
+  add column allow_payments_after_close boolean default true;
+alter table public.tournament_divisions add column entries_close_at timestamptz;
+alter table public.event_registrations add column division_id uuid, add column division text, add column email text;
+create function public.account_is_active() returns boolean language sql as $$select true$$;
+\ir ../supabase/migrations/20261019111524_super_admin_late_registration_override.sql
+\ir ../supabase/migrations/20261217185331_division_late_payments.sql
+-- Older pending offers did not carry a listing preference or an email job.
+update public.calendar set start_date=current_date+30,event_status='active' where id=7;
+set local test.actor='host';
+\ir ../supabase/migrations/20261218091524_sapa_pending_calendar.sql
 
 do $$ begin
   assert not exists(select from private.sapa_host_emails);
+  assert (select is_visible and sapa_rules_status='pending' and sanction_status='draft' from public.calendar where id=7);
+  assert (select not is_visible from public.calendar where id=6);
   assert not exists(select from private.sapa_event_decisions where host_agreement is not null);
   assert not has_table_privilege('authenticated','private.sapa_host_emails','select');
   assert not has_table_privilege('service_role','private.sapa_host_emails','insert');
@@ -25,14 +38,16 @@ end $$;
 set local role authenticated;
 set local test.actor='sapa';
 insert into public.calendar(id,event_name,sapa_status,organiser_email,sapa_rules_status,is_visible,start_date,end_date) values
- (71,'Grand Open','Super Gold','Admin@example.org','pending',false,'2027-04-09','2027-04-12'),
+ (71,'Grand Open','Super Gold','Admin@example.org','pending',true,'2027-04-09','2027-04-12'),
  (72,'Draft','Gold',null,'draft',false,'2027-04-09','2027-04-12'),
- (73,'Major Open','Major',null,'pending',false,'2027-04-09','2027-04-12'),
- (74,'Cancelled','Gold',null,'pending',false,'2027-04-09','2027-04-12');
+ (73,'Major Open','Major',null,'pending',true,'2027-04-09','2027-04-12'),
+ (74,'Cancelled','Gold',null,'pending',true,'2027-04-09','2027-04-12');
 update public.calendar set sapa_rules_status='pending' where id=71;
 update public.calendar set sapa_rules_status='pending',organiser_email='owner@example.org' where id=71;
 update public.calendar set sapa_rules_status='pending',organiser_email='admin@example.org' where id=71;
 update public.calendar set event_status='cancelled' where id=74;
+-- Use an otherwise payable event to isolate the host agreement check.
+update public.calendar set allow_payments_after_close=true where id=71;
 do $$ begin
   begin
     update public.calendar set organiser_email='stranger@example.org',sapa_rules_status='pending' where id=72;
@@ -43,7 +58,17 @@ reset role;
 do $$ begin
   assert (select count(*)=5 from private.sapa_host_emails);
   assert (select count(*)=3 from private.sapa_host_emails where event_id=71);
-  assert (select not is_visible and sapa_rules_status='pending' from public.calendar where id=71);
+  assert (select is_visible and sapa_rules_status='pending' and sanction_status='draft' from public.calendar where id=71);
+  assert (select not is_visible and sapa_rules_status='draft' from public.calendar where id=72);
+  assert (select not is_visible and event_status='cancelled' from public.calendar where id=74);
+  begin
+    perform private.assert_registration_deadline(71,null,null,'test@example.org');
+    raise exception 'entry allowed while acceptance pending';
+  exception when raise_exception then assert sqlerrm like 'Registration requires%'; end;
+  begin
+    perform public.assert_event_registration_payments_open('[{"event_id":71}]');
+    raise exception 'checkout allowed while acceptance pending';
+  exception when raise_exception then assert sqlerrm like 'Registration requires%'; end;
 end $$;
 set local role service_role;
 set local test.actor='service_role';
@@ -85,10 +110,12 @@ begin
     perform public.decide_sapa_event(71,k,'accept',null,'altered',true);
     raise exception 'altered agreement accepted';
   exception when raise_exception then assert sqlerrm like 'Refresh the host agreement%'; end;
-  assert (select not is_visible from public.calendar where id=71);
+  update public.calendar set sapa_rules_status='accepted',sanction_status='approved',is_visible=false where id=71;
+  assert (select is_visible and sapa_rules_status='pending' and sanction_status='draft' from public.calendar where id=71);
   perform public.decide_sapa_event(71,k,'accept',null,agreement,true);
   assert (select is_visible and sanction_status='approved' and rules_regs='Rules' from public.calendar where id=71);
-  insert into public.event_registrations values(71,'registered');
+  perform public.assert_event_registration_payments_open('[{"event_id":71}]');
+  insert into public.event_registrations(event_id,status) values(71,'registered');
   perform public.decide_sapa_event(71,(select sapa_review_key from public.calendar where id=71),'proceed');
   perform public.decide_sapa_event(73,(select sapa_review_key from public.calendar where id=73),'decline','Unavailable',agreement,false);
   assert (select not is_visible and sapa_rules_status='declined' from public.calendar where id=73);

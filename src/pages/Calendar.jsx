@@ -12,7 +12,7 @@ import { useRankedin } from '../hooks/useRankedin';
 import { useMembersOnly } from '../context/MembersOnlyContext';
 import { toast } from 'sonner';
 import { fetchEventEntryCounts, matchesCalendarStatus } from '../utils/calendarEvents';
-import { PUBLIC_EVENT_SANCTIONS } from '../lib/public-directory.js';
+import { calendarPublicationFilter } from '../../mobile/src/lib/website/calendar-publication.ts';
 import {
     fetchScheduledEventIds,
     toggleEventOnSchedule,
@@ -41,6 +41,9 @@ const getStatusColors = (status) => {
     if (s.includes('fip')) return { border: 'border-blue-500/40', text: 'text-blue-500' };
     return { border: 'border-padel-green/40', text: 'text-padel-green' };
 };
+
+const HostStatus = ({ event }) => event.sapa_rules_status === 'pending'
+    ? <span className="text-xs font-medium text-amber-300">Awaiting organiser confirmation</span> : null;
 
 const formatTournamentDate = (startDate, endDate) => {
     if (!startDate) return null;
@@ -95,6 +98,7 @@ const FeaturedTournamentSpotlight = ({ event }) => {
                     {(event.sapa_status || event.is_sapa_pro_tour) && (
                         <div className="flex items-center flex-wrap gap-2 mb-4">
                             {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                            <HostStatus event={event} />
                             {event.sapa_status && <span className={`inline-flex w-fit px-2 py-0.5 rounded-full border ${statusColors.border} ${statusColors.text} bg-transparent text-[8px] font-black uppercase tracking-widest`}>
                                 {event.sapa_status}
                             </span>}
@@ -197,6 +201,7 @@ const FeaturedEventCard = ({ event, index }) => {
                 <div className="flex flex-col justify-center flex-1 p-4 sm:p-6 z-20 overflow-hidden">
                     <div className="flex flex-wrap items-center gap-2 mb-2 sm:mb-3">
                         {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                        <HostStatus event={event} />
                         <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${badgeColor}`}>
                             {event.sapa_status}
                         </span>
@@ -465,6 +470,7 @@ const CalendarEventItem = ({ event, index, onSchedule, isOnSchedule, scheduleBus
                         {/* Status Row */}
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-0.5">
                             {event.is_sapa_pro_tour && <SapaProTourBadge />}
+                            <HostStatus event={event} />
                             <span className={`px-2 py-0.5 rounded-full text-[8px] font-black uppercase tracking-widest border ${statusColors.border} ${statusColors.text} bg-transparent`}>
                                 {event.sapa_status}
                             </span>
@@ -702,7 +708,7 @@ const Calendar = () => {
                 .from('calendar')
                 .select('*')
                 .neq('is_visible', false)
-                .or(PUBLIC_EVENT_SANCTIONS)
+                .or(calendarPublicationFilter)
                 .order('start_date', { ascending: true })
                 .order('id', { ascending: true });
 
@@ -763,6 +769,7 @@ const Calendar = () => {
                     venue: localEvent.venue || localEvent.clubName,
                     sapa_status: localEvent.sapa_status || pe.sapa_status,
                     is_sapa_pro_tour: localEvent.is_sapa_pro_tour,
+                    sapa_rules_status: localEvent.sapa_rules_status,
                     is_league: localEvent.is_league ?? pe.is_league,
                     live_youtube_url: localEvent.live_youtube_url,
                     featured_live: localEvent.featured_live,
@@ -938,7 +945,7 @@ const Calendar = () => {
                                 >
                                     {ev.is_sapa_pro_tour && <SapaProTourBadge className="w-7 h-auto" />}
                                     <span className={`w-2 h-2 rounded-full ${bgGradient} shadow-[0_0_8px_rgba(255,255,255,0.3)] flex-shrink-0`}></span>
-                                    <span className="truncate">{ev.event_name}</span>
+                                    <span className="truncate">{ev.sapa_rules_status === 'pending' && 'Provisional · '}{ev.event_name}</span>
                                 </Link>
                             )
                         })}
