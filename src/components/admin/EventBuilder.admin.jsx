@@ -2060,7 +2060,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             warnings.push('External-payment registrations stay pending until an event admin confirms payment');
         }
         if (policy.licence != null && !organisation?.id && !form.organisation_id) errors.push('Select the host organisation for this SAPA tournament.');
-        if (sendRules && !form.rules_regs?.replace(/<[^>]*>/g, '').trim()) errors.push('Enter the rules for the organiser to accept.');
+        if (sendRules && !form.rules_regs?.replace(/<[^>]*>/g, '').trim()) errors.push('Enter the event rules for players.');
         if (submitToSapa && sapaRequest.error) errors.push(sapaRequest.error);
         if (!submitToSapa && !nativeTournamentOnly && !form.is_weekly && form.sanction_requested && !form.federation_id) {
             errors.push('Select a federation for sanctioning');
@@ -2796,7 +2796,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
             await reloadDivisionsForEvent(eventId);
 
             toast.success(
-                sendRules && mode !== 'draft' ? 'Rules sent to the organiser for acceptance'
+                sendRules && mode !== 'draft' ? 'Host agreement pending. One email is queued per invitation.'
                 : (submitToSapa || organisation) && (savedEvent?.sanction_status ?? payload.sanction_status) === 'pending'
                     ? 'Event under review by SAPA'
                     : organisation
@@ -4693,7 +4693,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                                     {selectedFederationIsSapa && SAPA_LICENSE_TIERS.has(form.sapa_status) && (
                                                         <div className="flex items-start gap-2 rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-3 text-xs leading-relaxed text-sky-100">
                                                             <Shield size={16} className="mt-0.5 shrink-0 text-sky-300" />
-                                                            <p>Every division requires a valid SAPA licence. The organiser must accept the rules before listing.</p>
+                                                            <p>Every division requires a valid SAPA licence. The organiser must accept the host agreement before listing.</p>
                                                         </div>
                                                     )}
                                                 </>
@@ -5402,7 +5402,7 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
 
                                 {organisation && (
                                     <div className="bg-padel-green/5 border border-padel-green/20 rounded-xl px-4 py-3 text-xs text-padel-green font-semibold">
-                                        {sendRules ? 'The host organisation must accept the rules before publication.' : needs4MReview ? 'SAPA must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
+                                        {sendRules ? 'We’ll email the SAPA Pro Tour Host Organiser Agreement to the host. The event stays hidden until they accept.' : needs4MReview ? 'SAPA must approve this event before it appears on the public calendar.' : 'No additional 4M approval is required.'}
                                     </div>
                                 )}
                             </div>
@@ -5469,11 +5469,11 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                         type="button"
                                         onClick={() => handleSave('publish', { stayOpen: true })}
                                         disabled={saving || uploadingCover || reviewIssues.errors.length > 0}
-                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : sendRules ? 'Send rules to organiser' : needs4MReview ? 'Submit for SAPA review' : (!nativeTournamentOnly && form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
+                                        title={reviewIssues.errors.length > 0 ? 'Fix blocking issues before publishing' : sendRules ? 'Send host agreement' : needs4MReview ? 'Submit for SAPA review' : (!nativeTournamentOnly && form.sanction_requested ? 'Submit for federation approval' : 'Publish and keep editing')}
                                         className="bg-padel-green text-black px-5 py-2 rounded-xl font-bold flex items-center gap-2 hover:bg-white transition-colors disabled:opacity-50"
                                     >
                                         {saving ? <Loader2 className="animate-spin" size={16} /> : <Save size={16} />}
-                                        {saving ? 'Saving...' : sendRules ? 'Send rules to organiser' : needs4MReview ? (underReview ? 'Update submission' : 'Submit for SAPA review')
+                                        {saving ? 'Saving...' : sendRules ? 'Send host agreement' : needs4MReview ? (underReview ? 'Update submission' : 'Submit for SAPA review')
                                             : !nativeTournamentOnly && form.sanction_requested ? 'Submit for approval'
                                             : isEditing && !(organisationBound && activeEvent.is_visible === false && (!form.is_weekly || form.is_visible)) ? 'Update event' : 'Publish event'}
                                     </button>

@@ -112,11 +112,13 @@ test('the Calendar buttons use the host builders and Help never opens the operat
     stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
       import { createRoot } from 'react-dom/client';
       import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
+      import './src/pages/AdminPreview.css';
       import Calendar from './src/pages/admin-preview/CalendarWorkspace.jsx';
       import Help from './src/pages/admin-preview/HelpRequestsWorkspace.jsx';
       const props = { session: { user: window.actor }, scope: window.scope, scopeId: window.scope.id,
         permissions: window.permissions, checkPlayerAccess: async () => {} };
       createRoot(document.getElementById('app')).render(<MemoryRouter initialEntries={['/calendar?day=2027-03-24']}>
+        <Link to="/calendar?calendarEvent=21" id="invitation">Review host agreement</Link>
         <Link to="/calendar?calView=month&month=2027-03" id="month">Month</Link>
         <Link to="/help" id="help">Queue</Link><Link to="/help?event=23" id="outside">Other event</Link>
         <Routes><Route path="/calendar" element={<Calendar {...props} />} /><Route path="/help" element={<Help {...props} />} /></Routes>
@@ -138,7 +140,8 @@ test('the Calendar buttons use the host builders and Help never opens the operat
     window.actor = { id: 'operator', email: 'operator@example.test' };
     window.calls = [];
     window.client = {
-      ...window.database(calendar.map(row => ({ ...row, start_date: '2027-03-24', end_date: '2027-03-25' }))),
+      ...window.database(calendar.map(row => ({ ...row, start_date: '2027-03-24', end_date: '2027-03-25',
+        sapa_rules_status: 'pending', sapa_review_key: 'offer', sapa_status: 'Super Gold', sanction_status: 'draft', is_visible: false }))),
       auth: {
         getUser: async () => ({ data: { user: window.actor } }),
         getSession: async () => ({ data: { session: { user: window.actor } } }),
@@ -175,6 +178,18 @@ test('the Calendar buttons use the host builders and Help never opens the operat
   assert.match(await page.$eval('.cw-day-list', el => el.innerText), /North Open/);
   await page.keyboard.press('Escape');
   await page.waitForSelector('.cw-day-list', { hidden: true });
+  await page.click('#invitation');
+  const checkbox = '.cw-record-body details[open] .ap-sapa-confirm input';
+  await page.waitForSelector(checkbox);
+  await page.click(checkbox);
+  assert.equal(await page.$eval('.cw-record-body .ap-sapa-review .ap-primary', button => button.disabled), false);
+  assert.equal(await page.$eval(checkbox, input => {
+    const body = input.closest('.cw-record-body');
+    const rect = input.getBoundingClientRect();
+    return body.scrollTop > 0 && rect.top >= body.getBoundingClientRect().top && rect.bottom <= body.getBoundingClientRect().bottom;
+  }), true);
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(checkbox, { hidden: true });
   await page.click('#help');
   await page.waitForSelector('.ap-comms-row-button');
   assert.deepEqual(await page.$$eval('.ap-comms-row-button', nodes => nodes.map(n => n.innerText)), ['LOCAL-1']);

@@ -1,4 +1,7 @@
+import { emailPattern, verifiedSender as resultSender } from "../_shared/email-jobs.ts";
 import { emailDetails, emailStyles, escapeEmailHtml as escape, renderEmail } from "../_shared/email-layout.ts";
+
+export { resultSender };
 
 type Row = { place: number; name: string; group?: string; won?: number; played?: number };
 type Rotation = {
@@ -20,16 +23,6 @@ export type ResultDetails = {
     divisions: Division[];
   };
 };
-
-const emailPattern = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
-export function resultSender(value: string) {
-  const sender = value.trim();
-  const address = sender.includes("@") ? sender : "noreply@" + sender;
-  if (!emailPattern.test(address) || /@(?:[^@]+\.)?resend\.dev$/i.test(address)) {
-    throw new Error("A verified sender is required");
-  }
-  return `"4M Padel" <${address}>`;
-}
 
 // Match the public Americano table. For fixed partners count each pair once.
 // Equal points, difference and wins share the same place.

@@ -41,11 +41,16 @@ export function prepareSapaSubmission(payload, policy, previous, mode) {
     if (policy.licence == null) return;
     payload.license_required_default = policy.licence;
     if (!policy.sendRules) return;
-    const unchanged = previous?.sapa_rules_status === 'accepted'
-        && ['rules_regs','start_date','end_date','organisation_id','sapa_status'].every(key =>
-            (previous[key] ?? '') === (payload[key] ?? ''));
-    if (unchanged) return;
-    payload.sapa_rules_status = mode === 'draft' ? 'draft' : 'pending';
+    const unchanged = previous && ['rules_regs','start_date','end_date','organisation_id','sapa_status'].every(key =>
+        (previous[key] ?? '') === (payload[key] ?? ''));
+    if (unchanged && previous.sapa_rules_status === 'accepted') return;
+    // The database preserves a pending review on an unrelated draft save.
+    // Omit the submission field so it cannot queue a legacy invitation.
+    if (unchanged && previous.sapa_rules_status === 'pending' && mode === 'draft') {
+        delete payload.sapa_rules_status;
+    } else {
+        payload.sapa_rules_status = mode === 'draft' ? 'draft' : 'pending';
+    }
     payload.sanction_status = 'draft';
     payload.is_visible = false;
 }
