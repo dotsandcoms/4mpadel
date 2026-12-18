@@ -552,7 +552,7 @@
 .ap-root :is(.em-workspace,.pp-workspace) > .ap-page-heading :is(.ap-eyebrow,.ap-kicker) { display:inline; margin-right:8px; }
 .ap-root :is(.em-workspace,.pp-workspace) > .ap-page-heading h1 + p { margin-top:4px; font-size:14px; }
 
-.ap-nav-total { color: var(--ap-muted); font-size: 12px; margin-left: 3px; font-variant-numeric: tabular-nums; }
+.ap-nav-total { color: var(--ap-nav-total); font-size: 12px; margin-left: 3px; font-variant-numeric: tabular-nums; }
 .ap-root .pp-workspace .pp-heading { margin-bottom: 12px; align-items: center; }
 .ap-root .pp-workspace .pp-heading h1 { font-size: 26px; margin: 0; }
 .ap-root .ap-collapse-title {
