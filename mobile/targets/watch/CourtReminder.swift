@@ -1,5 +1,22 @@
 import Foundation
 
+struct DepartureReminder {
+  static let buffer: TimeInterval = 15 * 60
+  let fireAt: Date
+  let minutes: Int
+
+  static func eligible(_ item: ScheduleItem, at now: Date = Date()) -> Bool {
+    guard !item.allDay, let start = item.start, start > now, !item.venue.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+    return item.personal || (item.kind == "event" && item.status != "Saved event")
+  }
+
+  static func make(start: Date, seconds: TimeInterval) -> DepartureReminder? {
+    guard seconds.isFinite, seconds > 0, seconds <= 7 * 86400 else { return nil }
+    let minutes = Int(ceil(seconds / 60))
+    return DepartureReminder(fireAt: start.addingTimeInterval(-buffer - Double(minutes * 60)), minutes: minutes)
+  }
+}
+
 struct CourtReminder {
   let item: ScheduleItem
   let fireAt: Date

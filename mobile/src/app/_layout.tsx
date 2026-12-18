@@ -30,6 +30,7 @@ import { recordAppDevice } from '@/lib/signup-source';
 import { supabase } from '@/lib/supabase';
 import { lightBrand } from '@/theme/tokens';
 import { setCompanionAccount } from '@/lib/companion';
+import { watchWidgetRefresh } from '@/lib/widget-tasks';
 import { watchAuthRefresh } from '@/lib/foreground-task';
 import { migrateLegacyDrafts } from '@/lib/profile-draft-storage';
 import { withStartupDeadline } from '@/lib/startup';
@@ -89,6 +90,7 @@ function RootLayout() {
 
   useEffect(() => watchWelcomeEmailRetries(), []);
   useEffect(watchLiveScorePins, []);
+  useEffect(watchWidgetRefresh, []);
   useEffect(() => Platform.OS === 'web' ? undefined : watchAuthRefresh(supabase.auth), []);
   useEffect(() => {
     // Draft upgrades are independent of sign-in. A failed upgrade retains the old draft.

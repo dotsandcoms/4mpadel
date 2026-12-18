@@ -5,6 +5,7 @@ import WidgetKit
 struct FourMPhoneWidgets: WidgetBundle {
   var body: some Widget {
     NextUpWidget()
+    CourtCallActivity()
     ProLiveScoreWidget()
   }
 }

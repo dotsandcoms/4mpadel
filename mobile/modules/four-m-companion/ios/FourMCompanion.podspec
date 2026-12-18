@@ -11,6 +11,6 @@ Pod::Spec.new do |s|
   s.static_framework = true
   s.dependency 'ExpoModulesCore'
   s.source_files = '**/*.swift'
-  s.frameworks = 'WatchConnectivity', 'WidgetKit'
+  s.frameworks = 'WatchConnectivity', 'WidgetKit', 'ActivityKit'
   s.swift_version = '5.9'
 end

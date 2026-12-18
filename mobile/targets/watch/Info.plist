@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
   <dict>
+    <key>NSHealthShareUsageDescription</key>
+    <string>Show your heart rate and active calories during a padel workout you start.</string>
+    <key>NSHealthUpdateUsageDescription</key>
+    <string>Save the padel workout and active energy you track with 4M to Apple Health.</string>
+    <key>WKBackgroundModes</key>
+    <array><string>workout-processing</string></array>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Estimate the drive to your selected padel venue and remind you when to leave.</string>
     <key>CFBundleURLTypes</key>
     <array>
       <dict>

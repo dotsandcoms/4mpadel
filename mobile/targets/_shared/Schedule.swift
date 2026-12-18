@@ -4,6 +4,27 @@ import ImageIO
 import CoreGraphics
 #endif
 
+struct WidgetPlayer: Codable {
+  let name: String
+  var flag: String?
+  var photo: String?
+  var me: Bool?
+  var initials: String { name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased() }
+}
+
+struct WidgetScore: Codable {
+  let sets: [[Int]]
+  let status: String
+  let observed: Double
+  let freshUntil: Double
+  var points: [String]?
+  var serving: String?
+  var winner: Int?
+  var final: Bool { status == "final" }
+  func delayed(_ date: Date) -> Bool { !final && date.timeIntervalSince1970 * 1000 >= freshUntil }
+  var summary: String { sets.filter { $0.count == 2 }.map { "\($0[0])–\($0[1])" }.joined(separator: "  ") }
+}
+
 struct ScheduleItem: Codable, Identifiable {
   let id: String
   let kind: String
@@ -19,6 +40,30 @@ struct ScheduleItem: Codable, Identifiable {
   let registrationOpensAt: Double?
   let registrationClosesAt: Double?
   let path: String
+  var teams: [[WidgetPlayer]]?
+  var score: WidgetScore?
+  var round: String?
+  var oldCourt: String?
+  var changedAt: Double?
+  var pin: String?
+  var personal: Bool { kind == "match" && !id.hasPrefix("pro-") }
+  func moved(at date: Date) -> Bool {
+    guard let changedAt, let oldCourt, !oldCourt.isEmpty, !court.isEmpty, oldCourt != court, score == nil else { return false }
+    let now = date.timeIntervalSince1970 * 1000
+    return now < changedAt + 3600000 && now < (startAt ?? .infinity)
+  }
+  var result: String {
+    guard let score, score.final else { return "" }
+    if let winner = score.winner, let me = teams?.firstIndex(where: { $0.contains { $0.me == true } }) {
+      return me == winner ? "You won" : "Final score"
+    }
+    return "Final"
+  }
+  var boundaries: [Double] {
+    [startAt, expiresAt, allDay ? nil : startAt.map { $0 - 6 * 3600000 },
+     changedAt.map { $0 + (kind == "ranking" ? 86400000 : 3600000) }, registrationOpensAt,
+     registrationClosesAt.map { $0 - 86400000 }, registrationClosesAt, score?.freshUntil].compactMap { $0 }
+  }
   var start: Date? { startAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
   func isLive(at date: Date) -> Bool {
     guard kind == "event", let startAt, let expiresAt else { return false }
@@ -28,10 +73,10 @@ struct ScheduleItem: Codable, Identifiable {
   func countdown(at date: Date) -> (label: String, end: Date)? {
     guard !isLive(at: date) else { return nil }
     let now = date.timeIntervalSince1970 * 1000
-    if let opens = registrationOpensAt, opens > now {
+    if status == "Saved event", let opens = registrationOpensAt, opens > now {
       return ("Entries open", Date(timeIntervalSince1970: opens / 1000))
     }
-    if let closes = registrationClosesAt, closes > now {
+    if status == "Saved event", let closes = registrationClosesAt, closes > now {
       return ("Entries close", Date(timeIntervalSince1970: closes / 1000))
     }
     if !allDay, let start, start > date { return ("Starts in", start) }
@@ -62,11 +107,66 @@ struct ScheduleItem: Codable, Identifiable {
   }
 }
 
+struct WatchProfile: Codable {
+  struct Career: Codable {
+    let wins: Int
+    let losses: Int
+    let form: String
+    let at: Double
+    var played: Int { wins + losses }
+    var winRate: Double? { played > 0 ? Double(wins) / Double(played) : nil }
+    var milestones: [String] {
+      let goals = [1, 5, 10, 25, 50, 100, 150, 200, 250, 500, 1000]
+      return [goals.last(where: { $0 <= wins }).map { $0 == 1 ? "First win" : "\($0) wins" },
+              goals.last(where: { $0 <= played }).map { $0 == 1 ? "First match" : "\($0) matches" },
+              form == "WWWWW" ? "Five straight wins" : nil].compactMap { $0 }
+    }
+  }
+  struct Result: Codable {
+    let title: String
+    var round: String?
+    let won: Bool
+    var at: Double?
+    let opponents: String
+    let retired: Bool
+    let summary: Bool
+    let score: String
+  }
+  struct Award: Codable {
+    let title: String
+    let points: Double
+    var date: String?
+  }
+  let name: String
+  var photo: String?
+  var flag: String?
+  var club: String?
+  var region: String?
+  var hand: String?
+  var side: String?
+  var racket: String?
+  var rating: Double?
+  var rank: Int?
+  var points: Double?
+  var division: String?
+  var movement: String?
+  var movedAt: Double?
+  var career: Career?
+  let results: [Result]
+  let awards: [Award]
+  func change(at date: Date) -> String? {
+    guard let movedAt, date.timeIntervalSince1970 * 1000 < movedAt + 86400000 else { return nil }
+    return movement
+  }
+}
+
 struct ScheduleSnapshot: Codable {
   let version: Int
   let updatedAt: Double
   let signedIn: Bool
   let items: [ScheduleItem]
+  var watchScope: String? = nil
+  var profile: WatchProfile? = nil
   static let empty = ScheduleSnapshot(version: 1, updatedAt: 0, signedIn: false, items: [])
   var updated: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
   func upcoming(at now: Date = Date()) -> [ScheduleItem] {
@@ -80,6 +180,36 @@ struct ScheduleSnapshot: Codable {
 
 /// Widgets lead with a player's own commitments; saved events remain browsable.
 enum WidgetSchedule {
+  static func smartItems(_ snapshot: ScheduleSnapshot, kind: String?, at date: Date) -> [ScheduleItem] {
+    func priority(_ item: ScheduleItem) -> Int {
+      if item.moved(at: date) { return 0 }
+      if item.personal, item.score == nil, let start = item.start, start > date, start.timeIntervalSince(date) <= 21600 { return 1 }
+      if let score = item.score {
+        if score.delayed(date) { return 6 }
+        if item.personal { return score.final ? 3 : 1 }
+        return score.final ? 7 : 2
+      }
+      if item.status == "Payment pending" { return 4 }
+      if item.status == "Saved event", let close = item.registrationClosesAt {
+        let remaining = close - date.timeIntervalSince1970 * 1000
+        if remaining > 0 && remaining <= 86400000 { return 5 }
+      }
+      if item.personal, let start = item.start, start <= date { return 8 }
+      if item.personal { return 5 }
+      if item.kind == "ranking" {
+        if let changed = item.changedAt, date.timeIntervalSince1970 * 1000 < changed + 86400000 { return 8 }
+        return 11
+      }
+      return item.status == "Saved event" ? 10 : 9
+    }
+    return snapshot.upcoming(at: date).filter { kind == nil || $0.kind == kind }.sorted {
+      if priority($0) != priority($1) { return priority($0) < priority($1) }
+      if let a = $0.score, let b = $1.score, a.observed != b.observed { return a.observed > b.observed }
+      if $0.startAt != $1.startAt { return ($0.startAt ?? .infinity) < ($1.startAt ?? .infinity) }
+      return $0.id < $1.id
+    }
+  }
+
   static func items(_ snapshot: ScheduleSnapshot, kind: String?, at date: Date) -> [ScheduleItem] {
     func priority(_ item: ScheduleItem) -> Int {
       item.kind == "match" || ["Registered", "Entry paid", "Payment pending"].contains(item.status) ? 0 : 1

@@ -15,7 +15,7 @@ import { PremierNewsRail } from '@/components/home-premier-news';
 import { TourTarget, ContextualTip, useGuidedTour } from '@/components/guided-tour';
 import { NativeSegmentedControl } from '@/components/native-segmented-control';
 import { SwipeCards } from '@/components/swipe-cards';
-import { companionDrawMatch } from '@/lib/home-draw-fixtures';
+import { companionFixture } from '@/lib/home-draw-fixtures';
 import { HomeActivityCards, HomeMatchCard } from '@/components/home-activity';
 import { FeedSection, HomeIdentity, LocalNowRail, LocalResults, MediaRail, OfficialFipRail, SectionState, SpotlightRail, TourLiveRail, TourResults, TourSpotlight, UpcomingEntries } from '@/components/home-feed';
 import { ObserveReady } from '@/components/observe-ready';
@@ -124,14 +124,16 @@ export default function HomeScreen() {
     })();
     return () => { cancelled = true; };
   }, [feed.active, feed.signedIn, profileChecked, showProfilePrompt, tour?.allowSystemPrompts]);
-  // Keep the Watch/widget schedule without loading career results or the player directory.
+  // Reuse the current account's fixtures and tour. Never publish a disabled feed as empty.
   useEffect(() => {
-    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error || feed.fixturesOwn.loading || feed.fixturesOwn.error) return;
+    if (!feed.active || !feed.owner?.id || !feed.schedule.data || !feed.payments.data || feed.schedule.error || feed.payments.error
+      || !feed.fixturesOwn.data || feed.fixturesOwn.loading || feed.fixturesOwn.error || feed.profile.loading || feed.profile.error) return;
     void publishCompanionSchedule(feed.owner.id, makeCompanionSchedule({ ...EMPTY_HOME,
       player: feed.profile.data ?? null, upcomingSchedule: upcoming, pending,
-      upcomingMatches: (feed.fixturesOwn.data ?? []).flatMap(f => f.startsAt && f.draw ? [companionDrawMatch(f.draw)] : []),
-    }));
-  }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.fixturesOwn.data, feed.fixturesOwn.loading, feed.fixturesOwn.error]);
+      upcomingMatches: feed.fixturesOwn.data.map(companionFixture),
+    }), feed.fixturesOwn.data, feed.profile.data ?? null, feed.tour.data).catch(() => {});
+  }, [feed.active, feed.owner?.id, feed.schedule.data, feed.payments.data, feed.profile.data, feed.profile.loading,
+    feed.profile.error, feed.fixturesOwn.data, feed.fixturesOwn.loading, feed.fixturesOwn.error, feed.tour.data]);
 
   const open = (path: string) => {
     const [pathname, search = ''] = path.split('?');

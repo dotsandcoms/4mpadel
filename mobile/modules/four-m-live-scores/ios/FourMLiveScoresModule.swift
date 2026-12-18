@@ -51,6 +51,9 @@ public final class FourMLiveScoresModule: Module {
     Name("FourMLiveScores")
     Events("onPinChange")
     OnCreate { self.observeRemoteChanges() }
+    AsyncFunction("setWidgetPins") { (owners: [String: String]) async in
+      if #available(iOS 17.0, *) { await ProLiveScoreActivityMonitor.shared.setWidgetPins(owners) }
+    }
     OnDestroy {
       self.startTokens?.cancel()
       if let observer = self.remoteUpdates { NotificationCenter.default.removeObserver(observer) }
