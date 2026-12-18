@@ -88,11 +88,53 @@ test('participated event pagination follows TotalCount even when RankedIn return
  assert.deepEqual(h.calls.filter(url=>url.includes('ParticipatedEvents')).map(url=>new URL(url).searchParams.get('skip')),['0','1']);
 });
 
-test('profile career totals use published records and exclude upcoming fixtures', async () => {
- const code=ts.transpileModule(fs.readFileSync('src/lib/profile.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- const module={exports:{}};
- const query={select(){return this},ilike(){return this},eq(){return this},order(){return this},limit:async()=>({data:[]}),maybeSingle:async()=>({data:{id:1,rankedin_id:'R1'}})};
- vm.runInNewContext(code,{module,exports:module.exports,Date,require:name=>name.includes('sapa-main-ranking')?(()=>{const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/sapa-main-ranking.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{module:m,exports:m.exports});return m.exports;})():name.includes('matches')?{fetchPlayerMatches:async()=>({upcoming:[old],past:[old],career:{played:56,wins:35,losses:21}}),isMatchWinner:()=>false}:name.includes('supabase')?{supabase:{from:()=>query}}:{}});
- const {stats}=await module.exports.fetchProfileBundle('player@example.com');
- assert.equal(stats.matchCount,56);assert.equal(stats.played,56);assert.equal(stats.wins,35);assert.equal(stats.losses,21);assert.equal(stats.winRatio,62.5);
+function profileReader(reply) {
+  const code = ts.transpileModule(fs.readFileSync('src/lib/profile.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const module = { exports: {} };
+  const calls = [];
+  const supabase = { rpc(name, args) {
+    assert.equal(name, 'get_own_profile_career');
+    calls.push(args.p_include_matches);
+    return { data: reply };
+  } };
+  vm.runInNewContext(code, { module, exports: module.exports, Date,
+    require: name => name.includes('supabase') ? { supabase }
+      : name.includes('matches') ? { parseMatchDate: value => new Date(value) } : {},
+  });
+  return { ...module.exports, calls };
+}
+const owner = { id: 1, rankedin_id: 'R123456789', match_form: 'W L W W L' };
+const summary = { playerId: '1', rankedinId: owner.rankedin_id, savedAt: '2026-12-12T08:00:00Z', wins: 35, losses: 21 };
+test('Profile loads only the database summary and keeps partial results separate from career totals', async () => {
+  const reader = profileReader({ ...summary, matches: [
+    { ...old, Info: { ...old.Info, Date: '2026-01-10', IsWinner: true } },
+    { ...old, Info: { ...old.Info, Date: '2099-12-12', IsWinner: true } },
+    { ...old, Info: { ...old.Info, Date: '2026-01-09' } },
+  ] });
+  const stats = await reader.fetchProfileStats(owner);
+  assert.deepEqual(reader.calls, [false]);
+  assert.equal(stats.matchCount, 56);
+  assert.equal(stats.played, 56);
+  assert.equal(stats.wins, 35);
+  assert.equal(stats.losses, 21);
+  assert.equal(stats.winRatio, 62.5);
+  assert.equal(stats.lastFive.join(''), 'WLWWL');
+  assert.equal((await reader.fetchProfileMatches(owner)).length, 1);
+  assert.deepEqual(reader.calls, [false, true]);
+});
+test('Profile distinguishes unavailable and zero records and rejects mismatched or corrupt totals', async () => {
+  const reader = profileReader(null);
+  assert.equal(await reader.fetchProfileStats({ ...owner, rankedin_id: null }), null);
+  assert.deepEqual(reader.calls, []);
+  assert.equal(await reader.fetchProfileStats(owner), null);
+  assert.equal((await profileReader(summary).fetchProfileStats({ ...owner, match_form: 'WLWWL' })).lastFive.join(''), 'WLWWL');
+  assert.equal((await profileReader({ ...summary, wins: 0, losses: 0 }).fetchProfileStats(owner)).played, 0);
+  for (const invalid of [{ playerId: '2' }, { rankedinId: 'R987654321' }, { wins: -2 }, { losses: null }, { savedAt: '' }]) {
+    await assert.rejects(profileReader({ ...summary, ...invalid }).fetchProfileStats(owner), /Invalid saved/);
+  }
+  const screen = fs.readFileSync('src/app/(tabs)/profile.tsx', 'utf8');
+  assert.doesNotMatch(fs.readFileSync('src/lib/home.ts', 'utf8'), /fetchPlayerMatches|fetchHomeRankingChange|api\.rankedin\.com/);
+  assert.doesNotMatch(screen, /fetchHomeBundle|fetchPlayerMatches|fetchHomePlayerExtras|rankedin\.com/);
 });

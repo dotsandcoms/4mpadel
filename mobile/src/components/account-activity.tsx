@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { EventRow } from '@/components/home-event-card';
 import { SettingsPage, SETTINGS_BLUE } from '@/components/settings-ui';
-import { fetchHomeBundle, type CalendarEvent } from '@/lib/home';
+import { fetchAccountSchedule, type CalendarEvent } from '@/lib/home';
 import { fetchProfileTransactions, type ProfileTransaction } from '@/lib/profile';
 import { supabase } from '@/lib/supabase';
 import { paymentStatus } from '@/lib/payment-status';
@@ -29,7 +29,7 @@ export function AccountActivity({ kind }: { kind: 'entries' | 'payments' }) {
       setSignedIn(!!session?.user.email);
       if (!session?.user.email) { setEvents({ upcoming: [], past: [] }); setTransactions([]); return; }
       if (kind === 'entries') {
-        const home = await fetchHomeBundle(session.user.email, { strictSchedule: true });
+        const home = await fetchAccountSchedule(session.user.email);
         if (active) setEvents({ upcoming: home.upcomingSchedule.filter(e => e.isRegistered), past: home.pastSchedule.filter(e => e.isRegistered) });
       } else {
         const rows = await fetchProfileTransactions(session.user.email);

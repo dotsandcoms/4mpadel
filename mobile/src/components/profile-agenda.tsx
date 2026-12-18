@@ -652,6 +652,7 @@ export function ProfileSectionPager({
   pendingEventIds,
   upcomingMatches,
   completedMatches,
+  historyStatus,
   rankings,
   selectedRanking,
   onSelectRanking,
@@ -680,6 +681,7 @@ export function ProfileSectionPager({
   pendingEventIds: Set<number>;
   upcomingMatches: PlayerMatch[];
   completedMatches: PlayerMatch[];
+  historyStatus?: string;
   playerId: string;
   rankings: RankingRow[];
   selectedRanking: RankingRow | null;
@@ -868,9 +870,10 @@ export function ProfileSectionPager({
                   completedCount={completedMatches.length}
                   active={brand.accent}
                 />
+                {matchView === 'completed' && historyStatus ? <Text className="mt-2 text-xs text-court-muted">{historyStatus}</Text> : null}
               </View>
             }
-            empty={
+            empty={matchView === 'completed' && historyStatus ? <View /> :
               <EmptyBlock
                 title={matchView === 'upcoming' ? 'No upcoming matches' : 'No completed matches'}
                 body={

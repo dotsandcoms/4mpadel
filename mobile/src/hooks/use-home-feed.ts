@@ -1,6 +1,7 @@
 import { eventPromotionCutoff, subscribeToEventPromotionCutoff } from '@/lib/event-publication';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { supabase } from '@/lib/supabase';
+import { fetchProfileStats } from '@/lib/profile';
 import { fetchProfileDetails } from '@/lib/profile-details';
 import { homeFeedCache } from '@/lib/home-feed-cache';
 import { fetchFeatured, fetchHappeningNow, fetchPendingPayments, fetchPlayer, fetchRecentResults, fetchSchedule } from '@/lib/home';
@@ -21,9 +22,9 @@ import { useScreenActive } from './use-screen-active';
 
 export type HomeSource = '4m' | 'international';
 export type HomeResource<T> = { data: T | undefined; loading: boolean; error: boolean; refresh: (force?: boolean) => Promise<void> };
-type Owner = { key: string; id: string | null; email: string };
+export type Owner = { key: string; id: string | null; email: string };
 
-function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: string, ttl: number, fetcher: () => Promise<T>, enabled = true): HomeResource<T> {
+export function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: string, ttl: number, fetcher: () => Promise<T>, enabled = true): HomeResource<T> {
   const [state, setState] = useState<{ owner?: string; key?: string; data?: T; loading: boolean; error: boolean }>({ loading: true, error: false });
   const generation = useRef(0), fetchRef = useRef(fetcher);
   fetchRef.current = fetcher;
@@ -45,12 +46,11 @@ function useHomeResource<T>(owner: Owner | undefined, active: boolean, key: stri
   }, [refresh]);
   // Never paint an old account's data, including the render before the effect runs.
   const current = owner && state.owner === owner.key && state.key === key;
-  return { data: current ? state.data : undefined, loading: enabled && (!current || state.loading), error: current ? state.error : false, refresh };
+  const data = current ? state.data : owner && enabled ? homeFeedCache.read<T>(owner.key, key) : undefined;
+  return { data, loading: enabled && data === undefined && (!current || state.loading), error: current ? state.error : false, refresh };
 }
 
-export function useHomeFeed(source: HomeSource, enabled = true, unified = false) {
-  const screenActive = useScreenActive();
-  const active = screenActive && enabled;
+export function useHomeOwner() {
   const [owner, setOwner] = useState<Owner>();
   useEffect(() => {
     let mounted = true, received = false;
@@ -67,6 +67,10 @@ export function useHomeFeed(source: HomeSource, enabled = true, unified = false)
       .catch(() => { if (!received) receive(null); });
     return () => { mounted = false; data.subscription.unsubscribe(); };
   }, []);
+  return owner;
+}
+
+export function usePlayerOverview(owner: Owner | undefined, screenActive: boolean) {
   const email = owner?.email ?? '';
   const userId = owner?.id;
   const signedIn = userId != null && email !== '';
@@ -74,6 +78,17 @@ export function useHomeFeed(source: HomeSource, enabled = true, unified = false)
     const player = await fetchPlayer(email, true);
     return player ? { ...player, winLoss: null } : null;
   }, signedIn);
+  const player = profile.data;
+  const career = useHomeResource(owner, screenActive, `profile:career:${player?.id}:${player?.rankedin_id}`, 60000,
+    () => player ? fetchProfileStats(player) : Promise.resolve(null), !!player?.rankedin_id);
+  return { email, userId, signedIn, profile, career };
+}
+
+export function useHomeFeed(source: HomeSource, enabled = true, unified = false) {
+  const screenActive = useScreenActive();
+  const active = screenActive && enabled;
+  const owner = useHomeOwner();
+  const { email, userId, signedIn, profile, career } = usePlayerOverview(owner, screenActive);
   const clubId = String(profile.data?.club_id ?? ''), clubName = profile.data?.home_club?.trim() ?? '';
   const clubArea = useHomeResource(owner, screenActive, `home-club-area:${JSON.stringify([clubId, clubName])}`, 300000,
     () => fetchPublicClubArea(clubId, clubName), signedIn && !!(clubId || clubName));
@@ -136,7 +151,7 @@ export function useHomeFeed(source: HomeSource, enabled = true, unified = false)
     return () => clearInterval(timer);
   }, [active, local, unified, owner?.key, live.refresh, following.refresh, tournamentUpdates.refresh, notices.refresh, fixturesOwn.refresh, clubs.refresh, tour.refresh, spotlight.refresh]);
   const refresh = async () => {
-    await Promise.allSettled([profile, clubArea, completion, schedule, payments, following,
+    await Promise.allSettled([profile, career, clubArea, completion, schedule, payments, following,
       ...(unified ? [notices, fixturesOwn, clubs, tournamentUpdates, spotlight, happening, results, media, tour, fixtures, live, fip, news]
         : local ? [spotlight, happening, results, media] : [tour, fixtures, live, fip, news])].map(resource => resource.refresh(true)));
   };

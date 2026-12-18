@@ -78,12 +78,18 @@ async function player(task, source) {
     }
     const args = { player_id: owner, internal_id: id };
     const jobs = ['participation', 'player_matches', 'player_rankings'].map(kind => job(kind, owner + ':' + id, args));
-    const stats = response.Statistics;
+    const doubles = label(response.Statistics?.CareerWinLossDoubles);
+    const singles = label(response.Statistics?.CareerWinLossSingles);
+    // A partial JSON merge would date stale totals as fresh or mix two captures.
+    const score = /^[0-9]{1,7}\s*-\s*[0-9]{1,7}$/;
+    if (!score.test(doubles ?? '') || !score.test(singles ?? '')) {
+        return done([], jobs, 1, 'incomplete_career_record');
+    }
     return done([record('player', owner, {
         player_ids: [owner],
         internal_id: id,
-        doubles_record: label(stats?.CareerWinLossDoubles),
-        singles_record: label(stats?.CareerWinLossSingles),
+        doubles_record: doubles,
+        singles_record: singles,
     })], jobs, 7);
 }
 

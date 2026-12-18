@@ -23,7 +23,7 @@ export function CoachProfileTab({ coach }: { coach: OwnCoachProfile }) {
       <View className="h-[52px] flex-row items-center justify-between px-4">
         <Text accessibilityRole="header" className="text-xl font-extrabold text-court-ink">Coach profile</Text>
         <View className="flex-row items-center">
-          <NotificationBell label="Notifications" ringing={false} onPress={() => router.push('/notifications')} />
+          <NotificationBell onPress={() => router.push('/notifications')} />
           <MenuButton />
         </View>
       </View>

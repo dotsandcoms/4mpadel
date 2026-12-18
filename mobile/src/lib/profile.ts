@@ -4,7 +4,7 @@ import { parseSponsors } from '@/lib/sponsors';
 import { clearDraftText, loadDraftText, saveDraftText } from './profile-draft-storage';
 import type { Session, User } from '@supabase/supabase-js';
 
-import { fetchPlayerMatches, isMatchWinner, type PlayerMatch } from './matches';
+import { parseMatchDate, type PlayerMatch } from './matches';
 import { collectSignupDevice, resolveSignupSource } from './signup-source';
 import { supabase } from './supabase';
 import { birthDateError, type PlaytomicExtraction } from './profile-details';
@@ -235,6 +235,7 @@ export type PlayerRow = {
 };
 
 export type ProfileStats = {
+  savedAt: string;
   matchCount: number;
   played: number;
   wins: number;
@@ -264,12 +265,6 @@ export type TempLicense = {
   event_date: string | null;
 };
 
-export type ProfileBundle = {
-  player: PlayerRow | null;
-  stats: ProfileStats;
-  tempLicense: TempLicense | null;
-};
-
 export type PlayerDetailsUpdate = {
   name?: string; gender?: string | null; nationality?: string | null; sponsors?: string | null;
   contact_number: string | null;
@@ -283,37 +278,6 @@ export type PlayerDetailsUpdate = {
   court_side: string | null;
   playing_hand: string | null;
 };
-
-const EMPTY_STATS: ProfileStats = {
-  matchCount: 0,
-  played: 0,
-  wins: 0,
-  losses: 0,
-  lastFive: [],
-  winRatio: 0,
-};
-
-/** Load the signed-in player, RankedIn form, and any still-valid temp license. */
-export async function fetchProfileBundle(email?: string | null, onPlayer?: (player: PlayerRow | null) => void): Promise<ProfileBundle> {
-  const normalised = email?.trim().toLowerCase() ?? '';
-  if (!normalised) {
-    onPlayer?.(null);
-    return { player: null, stats: EMPTY_STATS, tempLicense: null };
-  }
-
-  const player = await fetchPlayerRow(normalised);
-  onPlayer?.(player);
-  if (!player) {
-    return { player: null, stats: EMPTY_STATS, tempLicense: null };
-  }
-
-  const [stats, tempLicense] = await Promise.all([
-    fetchProfileStats(player),
-    fetchTempLicense(player.id),
-  ]);
-
-  return { player, stats, tempLicense };
-}
 
 export async function updatePlayerDetails(id: number, updates: PlayerDetailsUpdate) {
   const { data, error } = await supabase.from('players').update(updates).eq('id', id).select('id').maybeSingle();
@@ -380,71 +344,57 @@ export function clubIdOf(player: PlayerRow | null, clubs: ClubRow[]) {
   return match ? match.id : 'Other';
 }
 
-async function fetchPlayerRow(email: string): Promise<PlayerRow | null> {
-  try {
-    const { data, error } = await supabase
-      .from('players')
-      .select('*')
-      .ilike('email', email)
-      .maybeSingle();
-    if (error || !data) return null;
-    return withSapaMainRanking(data) as PlayerRow;
-  } catch {
-    return null;
-  }
+export async function fetchProfilePlayer(email?: string | null): Promise<PlayerRow | null> {
+  const address = email?.trim().toLowerCase();
+  if (!address) return null;
+  const { data, error } = await supabase.from('players').select('*')
+    .ilike('email', address.replace(/[\\%_]/g, '\\$&')).maybeSingle();
+  if (error) throw error;
+  return data ? withSapaMainRanking(data) as PlayerRow : null;
 }
 
-async function fetchProfileStats(player: PlayerRow): Promise<ProfileStats> {
-  const rankedinId = player.rankedin_id ? String(player.rankedin_id) : null;
-  const matches = await fetchPlayerMatches(rankedinId);
-  const past = matches.past ?? [];
-  const wins = matches.career?.wins ?? past.filter((match) => isMatchWinner(match)).length;
-  const played = matches.career?.played ?? past.length;
+type CareerOwner = Pick<PlayerRow, 'id' | 'rankedin_id' | 'match_form'>;
 
+/** The archive summary and the available match list have different coverage. */
+async function readCareer(player: CareerOwner, includeMatches: boolean) {
+  const linkedId = String(player.rankedin_id ?? '').trim().toUpperCase();
+  if (!linkedId) return null;
+  const { data, error } = await supabase.rpc('get_own_profile_career', { p_include_matches: includeMatches });
+  if (error) throw error;
+  if (data == null) return null;
+  if (data.playerId !== String(player.id) || data.rankedinId !== linkedId ||
+      ![data.wins, data.losses, data.wins + data.losses].every(n => Number.isSafeInteger(n) && n >= 0) ||
+      typeof data.savedAt !== 'string' || !Number.isFinite(Date.parse(data.savedAt))) {
+    throw new Error('Invalid saved player record.');
+  }
+  return data;
+}
+
+export async function fetchProfileStats(player: CareerOwner): Promise<ProfileStats | null> {
+  const record = await readCareer(player, false);
+  if (!record) return null;
+  const { wins, losses, savedAt } = record;
+  const played = wins + losses;
   return {
-    matchCount: played,
-    played,
-    wins,
-    losses: matches.career?.losses ?? Math.max(0, played - wins),
-    lastFive: lastFiveOf(player.match_form, past),
+    savedAt, matchCount: played, played, wins, losses,
+    lastFive: (player.match_form ?? '').toUpperCase().split(/[\s/,]+/).flatMap(token => /^[WL]+$/.test(token) ? [...token] : [])
+      .filter((mark): mark is 'W' | 'L' => mark === 'W' || mark === 'L').slice(0, 5),
     winRatio: played > 0 ? Math.round((wins / played) * 1000) / 10 : 0,
   };
 }
 
-async function fetchTempLicense(playerId: number): Promise<TempLicense | null> {
-  try {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const { data, error } = await supabase
-      .from('temporary_licenses')
-      .select('event_name, event_date')
-      .is('revoked_at', null)
-      .eq('player_id', playerId)
-      .order('event_date', { ascending: false })
-      .limit(8);
-    if (error || !data?.length) return null;
-    const valid = data.find((row) => {
-      if (!row.event_date) return false;
-      const eventDate = new Date(row.event_date);
-      return !Number.isNaN(eventDate.getTime()) && eventDate >= today;
-    });
-    return valid ?? null;
-  } catch {
-    return null;
-  }
+export async function fetchProfileMatches(player: CareerOwner): Promise<PlayerMatch[]> {
+  const record = await readCareer(player, true);
+  if (!record) return [];
+  if (!Array.isArray(record.matches)) throw new Error('Invalid saved match history.');
+  const playedAt = (m: PlayerMatch) => parseMatchDate(m.Info?.Date || m.Info?.EventStartDate).getTime();
+  const matches: PlayerMatch[] = record.matches;
+  return matches.filter(m => m?.Info?.EventName && m.Info.EventName !== 'EventName'
+    && typeof m.Info.IsWinner === 'boolean' && m.Score?.Score?.length && playedAt(m) <= Date.now())
+    .sort((a, b) => playedAt(b) - playedAt(a));
 }
 
-function lastFiveOf(matchForm: string | null, past: PlayerMatch[]) {
-  if (matchForm) {
-    return matchForm
-      .split(/[\s/]+/)
-      .filter((mark): mark is 'W' | 'L' => mark === 'W' || mark === 'L')
-      .slice(0, 5);
-  }
-  return past.slice(0, 5).reverse().map((match) => (isMatchWinner(match) ? 'W' : 'L'));
-}
-
-export function rankingsOf(player: PlayerRow | null): RankingRow[] {
+export function rankingsOf(player: Pick<PlayerRow, 'rankings'> | null): RankingRow[] {
   if (!player?.rankings) return [];
   if (Array.isArray(player.rankings)) return player.rankings;
   try {
@@ -534,9 +484,9 @@ function formatRefundStatus(status?: string | null) {
 }
 
 /** Same ledger as the website profile Payments tab. */
-export async function fetchProfileTransactions(email: string): Promise<ProfileTransaction[]> {
+export async function fetchProfileTransactions(email: string, playerId?: number): Promise<ProfileTransaction[]> {
   const normalised = email.trim().toLowerCase();
-  const { data: pData } = await supabase.from('players').select('id').ilike('email', normalised).maybeSingle();
+  const pData = playerId != null ? { id: playerId } : (await supabase.from('players').select('id').ilike('email', normalised).maybeSingle()).data;
   if (!pData) return [];
 
   const { data: paymentsData, error } = await supabase

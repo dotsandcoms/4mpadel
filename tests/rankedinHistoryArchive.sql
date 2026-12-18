@@ -32,6 +32,22 @@ begin
     raise exception 'Link coverage or eligibility is incorrect: %', report;
   end if;
 
+  -- A weekly refresh should compete by due date with first-time league pages.
+  update private.rankedin_history_jobs set next_attempt_at=now()+interval '1 day';
+  update private.rankedin_history_jobs set completed_at=now()-interval '10 days',next_attempt_at=now()-interval '3 days'
+    where job_key='player:R999999991';
+  insert into private.rankedin_history_jobs(job_key,kind,args,next_attempt_at)
+    values ('teamleague_matches:new','teamleague_matches','{}',now()-interval '1 day');
+  update private.rankedin_history_jobs set issue='rate_limited' where job_key='catalogue:sapa:finished';
+  if public.rankedin_history_claim() is not null then raise exception 'Ignored provider cooldown'; end if;
+  update private.rankedin_history_jobs set issue=null where job_key='catalogue:sapa:finished';
+  if (public.rankedin_history_claim()->>'key') is distinct from 'player:R999999991' then
+    raise exception 'Overdue player refresh blocked by newer archive jobs';
+  end if;
+  if (public.rankedin_history_claim()->>'key') is distinct from 'teamleague_matches:new' then
+    raise exception 'Leased refresh reclaimed ahead of initial archive work';
+  end if;
+
   -- Make the test job the only claimable one.
   update private.rankedin_history_jobs set next_attempt_at=now()+interval '1 day';
   perform public.rankedin_history_seed(false, '[{"key":"tournament_matches:test","kind":"tournament_matches","args":{}}]');

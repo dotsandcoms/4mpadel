@@ -8,7 +8,7 @@ import { FieldColors, profileColors } from '@/components/field-colors';
 import { SupportRelatedField } from '@/components/support-related-picker';
 import { entrySupportOptions, type SupportRelatedOption } from '@/lib/support-related';
 import { SettingsPage, SettingsGroup, SettingsRow } from '@/components/settings-ui';
-import { fetchHomeBundle } from '@/lib/home';
+import { fetchAccountSchedule } from '@/lib/home';
 import { fetchProfileTransactions } from '@/lib/profile';
 import { supabase } from '@/lib/supabase';
 import { HELP_TOPICS, SUPPORT_EMAIL, supportEmailUrl } from '@/lib/support';
@@ -71,7 +71,7 @@ export default function HelpScreen() {
           const option = supportEntryOption(route);
           if (active) { setOptions([option]); setContext(option.value); }
         } else {
-          const home = await fetchHomeBundle(user.email, { strictSchedule: true });
+          const home = await fetchAccountSchedule(user.email);
           if (active) setOptions(entrySupportOptions([...home.upcomingSchedule, ...home.pastSchedule]));
         }
       }
