@@ -19,6 +19,9 @@ class ErrorBoundary extends Component {
 
     render() {
         if (this.state.hasError) {
+            const fallback = this.props.renderFallback?.(this.state.error);
+            if (fallback) return fallback;
+
             return (
                 <div className="min-h-screen flex items-center justify-center bg-gray-900 text-white p-8">
                     <div className="max-w-2xl w-full bg-gray-800 rounded-lg p-8 border border-red-500/50 shadow-2xl">
