@@ -73,7 +73,8 @@
   .ap-root .ap-record-table .ap-icon-button { width: 44px; height: 44px; background: var(--ap-surface-2); }
   .ap-root .ap-record-table .em-licences { justify-content: start; flex-wrap: wrap; }
   .ap-root .ap-record-table .em-settlement { min-width: 0; }
-  .ap-root .em-directory .ap-record-table .em-settlement > button {
+  .ap-root .em-workspace .em-directory .ap-record-table .em-settlement > button {
+    max-width: 100%;
     min-height: 44px;
     white-space: normal;
     overflow-wrap: anywhere;

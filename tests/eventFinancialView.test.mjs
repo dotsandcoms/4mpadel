@@ -230,6 +230,10 @@ test('only the platform view can review, sign off and open the correct payment w
   await page.evaluate(() => window.show(true, false));
   await page.waitForSelector('.em-table tbody td[data-column-label="Event tier"]', { visible: true });
   assert.equal(await page.$eval('.em-directory .pp-table-wrap', el => el.scrollWidth <= el.clientWidth), true);
+  const outstanding = '.em-table .em-settlement > button[aria-label*="Nabob Grand Slam"]';
+  await page.waitForSelector(outstanding, { visible: true });
+  assert.equal(await page.$eval(outstanding, button =>
+    button.scrollWidth <= button.clientWidth && button.offsetWidth <= button.parentElement.clientWidth), true);
   await page.click('.em-columns summary');
   assert.equal(await page.$eval('.em-columns > div', el => el.scrollWidth <= el.clientWidth), true);
   await page.click('[aria-label="Move Event tier up"]');
