@@ -6,6 +6,26 @@ import { createRankedinSource, job, SourceIssue } from '../scripts/lib/rankedin-
 const player = 'R000000123';
 const event = { event_key: 'tournament:825', event_id: '825' };
 
+test('only complete, identity-checked career snapshots advance the saved date', async () => {
+    const task = job('player', player, { player_id: player });
+    const read = (doubles, singles, id = player) => fetchArchivePage(task, {
+        get: async () => ({
+            Id: 123, Header: { RankedinId: id },
+            Statistics: { CareerWinLossDoubles: doubles, CareerWinLossSingles: singles },
+        }),
+    });
+    const saved = await read('51-25', '0-0');
+    assert.equal(saved.records[0].data.doubles_record, '51-25');
+    assert.equal(saved.records[0].data.singles_record, '0-0');
+    assert.equal((await read('0-0', '0-0')).records.length, 1);
+    for (const partial of [await read('51-25'), await read('N/A', '0-0')]) {
+        assert.equal(partial.issue, 'incomplete_career_record');
+        assert.equal(partial.records.length, 0);
+        assert.equal(partial.jobs.length, 3);
+    }
+    assert.equal((await read('51-25', '0-0', 'R000000124')).issue, 'profile_identity_unverified');
+});
+
 test('SAPA catalogue and player history continue using the provider totals', async () => {
     const source = { get: async (_, query) => {
         const row = { Id: query.skip + 825, Name: 'Open', Link: '/en/tournament/' + (query.skip + 825) + '/open' };
