@@ -607,6 +607,16 @@ test('both event editors tour the chosen step and leave the draft open on Escape
     await page.waitForSelector('.ap-tour', { hidden: true });
     assert.equal(await page.$eval(launch, el => document.activeElement === el), true);
     assert.equal(await page.$eval('.ap-live-event-editor [aria-current="step"]', el => el.dataset.tourTab), tab);
+    if (kind === 'full') {
+      await page.click('.ap-live-event-editor [data-tour-tab="Federation"]');
+      await page.locator(launch).click();
+      const licence = await page.$$eval('.ap-tour-jump option', items =>
+        items.find(item => item.textContent === 'Licence defaults')?.value);
+      assert.ok(licence);
+      await page.select('.ap-tour-jump', licence);
+      assert.equal(await page.$eval('.ap-tour-caption', el => el.textContent), 'Competition setup');
+      await page.keyboard.press('Escape');
+    }
   }
   assert.deepEqual(errors, []);
 });

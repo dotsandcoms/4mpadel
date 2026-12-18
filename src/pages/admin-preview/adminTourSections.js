@@ -721,7 +721,7 @@ export const recordGuide = {
     'Full event steps': tabs('Full event steps', {
       Basics: 'Set the event name, organiser, dates and venue. Select a section heading to expand its fields.',
       Registration: 'Set when entries open and close, how players pay and whether they can enter without a partner.',
-      Federation: 'Check sanctioning, ranking dates, prizes and policies for this event.',
+      Federation: 'Check licence requirements, sanctioning, ranking dates, prizes and policies for this event.',
       Divisions: 'Add each competition, then check its fee, format and entry limit before opening registration.',
       'Media & Branding': 'Choose the event artwork, organiser branding and sponsor logos shown to players.',
       'Review & Publish': 'Resolve blocking issues, check the event preview and choose whether to keep a draft or submit the event.',
@@ -764,7 +764,6 @@ export const recordGuide = {
       ['label:has(input[name="payment_method"])', 'Payment method', 'Check where entry payments will go. Verify any bank details or payment links before accepting entries.'],
       ['[data-tour-panel="partnerCapacity"]', 'Partners and capacity', 'Choose whether players need a partner to enter. Check how capacity is counted before setting a limit.'],
       ['[name="max_teams_capacity"]', 'Team limit', 'Check how many teams the event can accommodate across the available courts and playing days.'],
-      ['[data-tour-panel="licenseDefaults"]', 'Licence defaults', 'Choose the default licence requirement, then check each division for any exceptions.'],
       ['[data-tour-panel="playerGifts"]', 'Player gifts', 'Check the items offered to entrants and any options players need to select at registration.'],
       ['#quick-event-max-players', 'Player limit', 'Enter the number of individual players the venue can accommodate. A doubles pair takes two places.'],
       ['#quick-event-division', 'Division name', 'Give the competition a name that tells players which group they are entering.'],
@@ -778,6 +777,7 @@ export const recordGuide = {
     ],
     'Competition setup': [
       ['[data-tour-panel="federation"]', 'Sanctioning', 'Check the governing body and level of approval needed. Review the final submission action before sending a request.'],
+      ['[data-tour-panel="licenseDefaults"]', 'Licence defaults', 'Choose the default licence requirement, then check each division for any exceptions.'],
       ['[data-tour-panel="integrations"]', 'Event classification', 'Check the event tag and any linked series so results are grouped correctly.'],
       ['[data-tour-panel="operations"]', 'Draw and ranking dates', 'Check when rankings are taken and when draws will be prepared. Allow time after registration closes.'],
       ['[data-tour-panel="points"]', 'Points and prizes', 'Review ranking points and prize money. Check any division breakdown against the total.'],

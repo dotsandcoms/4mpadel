@@ -125,9 +125,9 @@ async function openHostBuilder(t, league = false) {
       const root = createRoot(document.getElementById('app'));
       window.quick = () => root.render(<Quick {...props} editingEvent={event} />);
       window.edit = () => root.render(<Full {...props} editingEvent={{...event, id: 16, allow_payments_after_close: true}} initialSection="Registration" />);
-      window.editMedia = (legacy, id, media) => {
+      window.openEvent = (legacy, id, fields) => {
         const Builder = legacy ? Legacy : Full;
-        root.render(<Builder key={id} {...props} editingEvent={{ ...event, id, sapa_status: 'Silver', ...media }} />);
+        root.render(<Builder key={id} {...props} editingEvent={id ? { ...event, id, ...fields } : null} />);
       };
       window.showBuilder = showForm => root.render(<Full {...props} initialTeamLeague={${league}}
         renderEditor={showForm ? undefined : editor => { window.full = editor; return null; }} />);
@@ -170,6 +170,35 @@ async function openHostBuilder(t, league = false) {
   return { page, errors, step };
 }
 
+test('both event builders keep license defaults under Federation when creating and editing', { timeout: 35000 }, async t => {
+  const { page, errors, step } = await openHostBuilder(t);
+  const required = 'input[name="license_required_default"]';
+  const temporary = 'input[name="allow_temporary_license"]';
+  for (const legacy of [false, true]) {
+    for (const id of [null, 16]) {
+      await page.evaluate((legacy, id) => window.openEvent(legacy, id), legacy, id);
+      await page.waitForFunction(name => document.querySelector('input[name="event_name"]')?.value === name, {}, id ? 'Fixture Open' : '');
+      await step('Registration');
+      await page.waitForFunction(() => document.body.innerText.includes('Player Gifts'));
+      assert.doesNotMatch(await page.$eval('body', el => el.innerText), /License Defaults/);
+      await step('Federation');
+      await step('License Defaults');
+      await page.click(required);
+      await page.click(temporary);
+      await step('Apply license requirement to all divisions');
+      await step('Review & Publish');
+      if (id) {
+        assert.deepEqual(await page.$$eval('table tbody tr', rows => rows.map(row => row.cells[5].innerText)),
+          ['Required', 'Required', 'Required']);
+      }
+      await step('Federation');
+      assert.equal(await page.$eval(required, el => el.checked), true);
+      assert.equal(await page.$eval(temporary, el => el.checked), false);
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('both event builders recognise poster uploads and preview the cover or poster image', { timeout: 35000 }, async t => {
   const { page, errors, step } = await openHostBuilder(t);
   const poster = '/sa-grand-tour-2027.jpg';
@@ -183,7 +212,7 @@ test('both event builders recognise poster uploads and preview the cover or post
   ];
   for (const legacy of [false, true]) {
     for (const [id, [media, image]] of cases.entries()) {
-      await page.evaluate((...args) => window.editMedia(...args), legacy, id + 1, media);
+      await page.evaluate((...args) => window.openEvent(...args), legacy, id + 1, { sapa_status: 'Silver', ...media });
       await page.waitForFunction(() => document.querySelector('input[name="event_name"]')?.value === 'Fixture Open');
       await step('Review & Publish');
       await page.waitForFunction(() => document.body.innerText.includes('Event Summary'));
