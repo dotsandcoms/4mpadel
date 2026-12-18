@@ -252,6 +252,15 @@ test('platform ranking queue uses the existing exact award review', async t => {
         ])), [['1st', 'Example Player', '48'], ['5th–8th', 'Sam Jacobs\nCleo Smith', '0']]);
         assert.equal(await page.$$eval(proposed + ' tbody tr', rows => rows[1].innerText.match(/Sam Jacobs/g).length), 1);
         assert.ok(await page.$eval('dialog', dialog => [dialog, dialog.querySelector('section')].every(el => el.scrollWidth <= el.clientWidth)));
+        await page.setViewport({ width: 320, height: 400 });
+        assert.ok(await page.$eval('dialog', dialog => {
+            const list = dialog.querySelector('section');
+            const footer = dialog.querySelector('footer');
+            const footerTop = footer.getBoundingClientRect().top;
+            list.scrollTop = 80;
+            return list.scrollTop === 80 && Math.abs(list.querySelector('th').getBoundingClientRect().top - list.getBoundingClientRect().top) < 1
+                && footer.getBoundingClientRect().top === footerTop && footer.getBoundingClientRect().bottom <= window.innerHeight;
+        }));
         await activate(page, 'Review points to award', 'dialog');
         await contains(page, 'dialog', '3 players will receive points.');
         assert.deepEqual(await page.$$eval(proposed + ' tbody strong', nodes => nodes.map(el => el.innerText)),

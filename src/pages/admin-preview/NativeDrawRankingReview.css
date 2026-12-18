@@ -53,9 +53,11 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   min-height: 90px;
-  padding: 18px var(--award-inset) 10px;
+  padding: 0 var(--award-inset) 10px;
   scroll-padding-block: 50px 12px;
 }
+/* Keep the sticky column headings flush with the top of the scrolling area. */
+.ap-ranking-dialog .ap-awards > :first-child { margin-top: 16px; }
 .ap-ranking-dialog .ap-awards:focus-visible { outline-offset: -3px; }
 .ap-awards .ap-draw-announcements h4 { margin: 0; }
 .ap-award-summary {
@@ -137,7 +139,7 @@ table.ap-award-table {
   .ap-ranking-dialog footer button { font-size: 13px; padding-inline: 10px; min-height: 44px; }
   .ap-ranking-dialog footer button[type=submit] { flex: 1 0 100%; }
   .ap-ranking-dialog footer button.ap-secondary { flex-grow: 1; }
-  .ap-ranking-dialog .ap-awards { padding-block: 14px 6px; }
+  .ap-ranking-dialog .ap-awards { padding-bottom: 6px; }
   .ap-award-table thead th, .ap-award-table tbody td { padding-inline: 4px; }
   .ap-award-table thead th:first-child { width: 54px; }
   .ap-award-table thead th:last-child { width: 78px; }
