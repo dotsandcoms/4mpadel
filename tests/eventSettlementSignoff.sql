@@ -149,4 +149,73 @@ select pg_temp.check_true(public.event_settlement_status('{2}')->0->>'hold'='sig
 select public.sign_off_event_settlement(2,public.event_settlement_status('{2}')->0->>'review_key');
 update public.event_management_completion set completed_at=null where event_id=2;
 select pg_temp.denied($q$update banking_private.payout_requests set status='paid' where event_id=2$q$,'on hold');
+-- Apply the follow-up migration over an already reviewed event.
+alter table public.calendar add cancellation_refund_status text;
+alter table public.draws add draw_kind text default 'main';
+alter table public.tournament_divisions add event_id bigint default 1, add is_active boolean default true,
+    add cancelled_at timestamptz, add name text default 'Open';
+alter table public.player_ranking_points add player_id bigint default 7, add division_id int default 1,
+    add reversal_of int, add round_code text default 'win',
+    add config_snapshot jsonb default '{"source":"native_draw","draw_id":"1","final_placement":"Winner"}';
+create view private.native_sapa_main_public_players as select 7::bigint id;
+alter table public.payments add id uuid default gen_random_uuid(), add status text default 'success',
+    add payment_method text,add amount numeric;
+create table public.event_registrations(id uuid primary key default gen_random_uuid(),event_id bigint,division_id int,division text,
+    payment_status text default 'paid',status text default 'withdrawn',withdrawn_at timestamptz default now(),refunded_at timestamptz,refund_amount numeric);
+create table public.payment_refunds(id uuid primary key default gen_random_uuid(),payment_id uuid,event_registration_id uuid,
+    reason text default 'event_cancelled',status text,metadata jsonb,amount numeric,currency text default 'ZAR',
+    processed_at timestamptz,paystack_refund_id text);
+
+\ir ../supabase/migrations/20261218052431_sapa_event_finalisation.sql
+update public.tournament_divisions set ranking_category=null;
+select pg_temp.check_true(public.event_settlement_status('{1}')->0 @> '{"hold":"rankings","missing_setup":1,"review_key":null}','missing ranking category');
+select pg_temp.denied('insert into banking_private.payout_requests(event_id) values(1)','on hold');
+update public.tournament_divisions set ranking_category='A';
+set local role anon;
+select pg_temp.check_true(public.sapa_profile_event_points(7)='[]','unapproved points hidden');
+select pg_temp.check_true(not has_function_privilege('anon','public.confirm_manual_cancellation_refund(bigint,uuid,numeric,text)','execute'),'no public repayment');
+reset role;
+set local role authenticated;
+select pg_temp.check_true(public.event_settlement_status('{1}')->0 @> '{"profile_awards":1,"hold":"signoff"}','review shows count');
+select public.sign_off_event_settlement(1,public.event_settlement_status('{1}')->0->>'review_key');
+reset role;
+set local role anon;
+select pg_temp.check_true(public.sapa_profile_event_points(7) @> '[{"eventId":"1","division":"Open","points":60,"position":"Winner"}]','signed event visible');
+select pg_temp.check_true(public.sapa_profile_event_points(2)='[]','no other player points');
+reset role;
+insert into banking_private.payout_requests(event_id) values(1);
+update public.draw_matches set result_summary='{1,2}' where id=1;
+select pg_temp.check_true(public.sapa_profile_event_points(7)='[]','result correction hides old awards');
+select pg_temp.denied('insert into banking_private.payout_requests(event_id) values(1)','on hold');
+
+update public.calendar set event_status='cancelled',cancelled_at=now() where id in (3,4,5);
+insert into public.payments(event_id,payment_method,amount) values (3,'eft',100),(3,'paystack',120);
+insert into public.event_registrations(event_id,division) values (3,'eft'),(3,'paystack'),(4,'unmatched');
+insert into public.payment_refunds(payment_id,event_registration_id,status,metadata,amount)
+    select p.id,r.id,case p.payment_method when 'eft' then 'needs_attention' else 'processing' end,
+        jsonb_build_object('manual_cancellation',p.payment_method='eft','method',p.payment_method,'cover_type','entry'),p.amount
+    from public.payments p join public.event_registrations r on p.payment_method=r.division;
+update public.payment_refunds set status='processed' where amount=120;
+select pg_temp.check_true((select cancellation_refund_status is null from public.calendar where id=3),'early callback cannot close a batch');
+update public.calendar set cancellation_refund_status='complete' where id in (3,4,5);
+select pg_temp.check_true((select cancellation_refund_status='needs_attention' from public.calendar where id=3),'manual refund blocks archive');
+select pg_temp.check_true((select cancellation_refund_status='needs_attention' from public.calendar where id=4),'unmatched paid registration blocks archive');
+select pg_temp.check_true((select cancellation_refund_status='complete' from public.calendar where id=5),'no charges');
+update public.payment_refunds set status='failed' where amount=120;
+select id as refund from public.payment_refunds where amount=100 \gset
+set local role authenticated;
+set local test.actor='host';
+select pg_temp.denied(format('select public.confirm_manual_cancellation_refund(3,%L,100,''ref'')',:'refund'),'Only an active');
+set local test.actor='admin';
+select pg_temp.denied(format('select public.confirm_manual_cancellation_refund(4,%L,100,''ref'')',:'refund'),'details changed');
+select pg_temp.denied(format('select public.confirm_manual_cancellation_refund(3,%L,99,''ref'')',:'refund'),'details changed');
+select public.confirm_manual_cancellation_refund(3,:'refund',100,'EFT 123');
+select pg_temp.denied(format('select public.confirm_manual_cancellation_refund(3,%L,100,''ref'')',:'refund'),'details changed');
+reset role;
+select pg_temp.check_true((select cancellation_refund_status='needs_attention' from public.calendar where id=3),'failed online leg still blocks archive');
+select pg_temp.check_true((select payment_status='refunded' and refund_amount=100 from public.event_registrations where division='eft'),'EFT repayment confirmed');
+update public.payment_refunds set status='processing' where amount=120;
+select pg_temp.check_true((select cancellation_refund_status='processing' from public.calendar where id=3),'retry underway');
+update public.payment_refunds set status='processed' where amount=120;
+select pg_temp.check_true((select event_status='cancelled' and cancellation_refund_status='complete' from public.calendar where id=3),'all cleared, can archive');
 rollback;

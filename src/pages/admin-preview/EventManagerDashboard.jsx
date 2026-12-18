@@ -25,7 +25,7 @@ const OPEN_EVENTS = 'Open events';
 const OPEN_STAGE_ORDER = { Live: 0, Upcoming: 1, Complete: 2, 'Check dates': 3, Cancelled: 4 };
 
 function matchesPhase(event, phase) {
-  return phase === OPEN_EVENTS ? !event.management_completed_at : event.managerStage === phase;
+  return phase === OPEN_EVENTS ? event.managerStage !== 'Archive' && !event.management_completed_at : event.managerStage === phase;
 }
 
 function compareOpenEvents(left, right) {
@@ -159,7 +159,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
         if (error || !userId || data?.user?.id !== userId) throw new Error('Sign in again to load event summaries.');
       }
       await Promise.all([
-        platform && loadSettlementStates(client, eventIds, controller.signal)
+        (platform || scopeId.startsWith('org:')) && loadSettlementStates(client, eventIds, controller.signal)
           .then(result => { checks = result; })
           .catch(error => { checkError = error.message; }),
         loadFinanceOverviewSummaries(client, eventIds, rows => {
@@ -220,7 +220,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
     {progress}
     <div ref={list} className="pp-table-wrap" tabIndex={0} role="region" aria-label="Event totals"><table className="pp-table em-table"><thead><tr>{table.headers}</tr></thead><tbody>{table.orderPage(pageEvents).map(event => {
       const status = completionKnown ? event.managerStage : checkingCompletion ? 'Checking status…' : 'Status unavailable';
-      const row = platform ? rowFor(event) : null;
+      const row = rowFor(event);
       const deadline = registrationCloseState(event.registration_closes_at);
       const snapshot = canReadSnapshots ? snapshotFor(Number(event.id)) : null;
       const pending = !canReadSnapshots ? 'Sign in to view' : currentSnapshot?.error ? 'Unavailable' : 'Loading…';
@@ -235,7 +235,8 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
           : canReadSnapshots ? <small>{pending}</small> : <strong className="em-entries-total">{entries.get(String(event.id)) || 0}</strong>}</td>
         <td>{snapshot ? <><b className="em-money">{money(snapshot.collected)} / {money(snapshot.billed)}</b><small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>{money(snapshot.outstanding)} outstanding</small></> : <small>{pending}</small>}</td>
         <td>{snapshot ? snapshot.uniquePlayersCount ? <div className="em-licences"><span className="em-full"><b>{snapshot.licenses.full}</b><small>Full</small></span><span className="em-temp"><b>{snapshot.licenses.temp}</b><small>Temp</small></span><span className="em-none"><b>{snapshot.licenses.none}</b><small>None</small></span></div> : <small>No players</small> : <small>{pending}</small>}</td>
-        <td><EventStage stage={row?.state?.stage || status} days={row?.state?.days} /></td>
+        <td><EventStage stage={row.stage || status} days={row.state?.days} />
+          {row.stage === 'Cancelled' && <small>{event.cancellation_refund_status === 'needs_attention' ? 'Refunds need attention' : 'Check refund progress'}</small>}</td>
         {platform && <td>{currentSnapshot?.checks && currentSnapshot.data.has(Number(event.id))
           ? <EventSettlementAction row={row} {...{ client, session, go, refresh }} />
           : <small>{currentSnapshot?.checkError || currentSnapshot?.error ? 'Unavailable' : 'Checking…'}</small>}</td>}

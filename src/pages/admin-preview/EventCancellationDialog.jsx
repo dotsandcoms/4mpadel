@@ -28,6 +28,7 @@ export default function EventCancellationDialog({ event, divisions, scope, sessi
       {result ? <div role="status">
         <h3>{wholeEvent ? 'Event cancelled' : 'Division cancelled'}</h3>
         <p>{result.registrations_processed} {result.registrations_processed === 1 ? 'entry' : 'entries'} processed. Refund status: {String(result.refund_status).replaceAll('_', ' ')}.</p>
+        {wholeEvent && <p>{result.refund_status === 'complete' ? 'You can find this event in Archive.' : 'The event will move to Archive when all refunds clear.'}</p>}
         {result.refund_status === 'needs_attention'
           ? <p>Some refunds need follow-up. {canReadRefundLedger ? 'Review the refund ledger.' : 'Contact a 4M administrator about these refunds.'}</p>
           : <p>Paystack refunds may take time to reach the payer.{canReadRefundLedger && ' Review the refund ledger for individual results.'}</p>}
@@ -37,7 +38,7 @@ export default function EventCancellationDialog({ event, divisions, scope, sessi
           setConfirmed(false);
         }}><option value="">Select a division</option>{availableDivisions.map(division => <option key={division.id} value={division.id}>{division.name}{division.is_active === false ? ' · closed' : ''}</option>)}</SearchableDropdown></label>}
         <p id={description} className="ap-payment-live-note">{wholeEvent ? 'This withdraws every active entry, requests eligible refunds, removes the event from player schedules and marks the event cancelled publicly. Registered players receive a cancellation notification.' : 'This closes the selected division, withdraws its active players and requests eligible Paystack refunds. Registered players in this division receive a cancellation notification.'}</p>
-        <p className="ap-payment-live-note">Cash and EFT payments require manual refund handling. {canReadRefundLedger ? 'Review the refund ledger before retrying a refund.' : 'Contact a 4M administrator if a refund needs follow-up.'}</p>
+        <p className="ap-payment-live-note">A Super Admin records cash and EFT repayments in the income statement after the money is returned. {canReadRefundLedger ? 'Review the refund ledger before retrying a refund.' : 'Contact a 4M administrator if a refund needs follow-up.'}</p>
         <label>Reason for cancellation (optional)<textarea value={reason} disabled={busy || Boolean(error)} onChange={e => { setReason(e.target.value); setConfirmed(false); }} placeholder="Explain the cancellation to registered players" rows={3}/></label>
         <label className="ap-cancellation-confirm"><input type="checkbox" checked={confirmed} disabled={busy || Boolean(error)} onChange={e => setConfirmed(e.target.checked)}/><span>I understand this changes live entries and can refund money to payers.</span></label>
         {error && <p role="alert">{error}</p>}

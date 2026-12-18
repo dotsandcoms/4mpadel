@@ -4,6 +4,7 @@ import { MAX_PLAYER_GALLERY_PHOTOS } from '../utils/playerGallery';
 // eslint-disable-next-line no-unused-vars
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
+import SapaEventPoints from '../components/SapaEventPoints.jsx';
 import Navbar from '../components/Navbar';
 import LicensePaymentModal from '../components/LicensePaymentModal';
 import PlayerLicenseCard from '../components/PlayerLicenseCard';
@@ -2468,6 +2469,7 @@ const PlayerProfile = () => {
                             {/* Rankings Tab Content */}
                             {activeTab === 'rankings' && (
                                 <div className="space-y-4">
+                                    <SapaEventPoints playerId={player.id} />
                                     <div className="flex justify-between items-center">
                                         <h4 className="text-[10px] font-black uppercase tracking-[0.2em] text-gray-300">Rankings Points Breakdown</h4>
                                                         {rankingRefreshError && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results.</p>}
@@ -4378,6 +4380,7 @@ const PlayerProfile = () => {
                                             </div>
                                         </div>
 
+                                        <SapaEventPoints playerId={player.id} />
                                         <AnimatePresence mode="wait">
                                             {(isMobileAccordionOpen || window.innerWidth >= 1024) && (
                                                 <motion.div

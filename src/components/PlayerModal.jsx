@@ -1,3 +1,4 @@
+import SapaEventPoints from './SapaEventPoints.jsx';
 import React, { useRef, useState, useEffect } from 'react';
 import { useRankedin } from '../hooks/useRankedin';
 import useLivePlayerRankings from '../hooks/useLivePlayerRankings';
@@ -421,6 +422,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
                                 </div>
 
                                 <div className={`${activeTab === 'rankings' ? 'block animate-in fade-in duration-300' : 'hidden'} space-y-6 md:space-y-8`}>
+                                        {!hideSapaRankings && activeTab === 'rankings' && <SapaEventPoints playerId={player.id} />}
                                         {rankingRefreshError && <p role="alert" className="text-xs text-amber-300">Some rankings could not refresh. Showing saved results. Reopen Rankings to retry.</p>}
                                         {/* Organizational Rankings (Interactive Accordions) */}
                                         {safeRankings && safeRankings.length > 0 ? (

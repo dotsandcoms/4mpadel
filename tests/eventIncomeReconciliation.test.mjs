@@ -180,11 +180,15 @@ test('Admin reconciles entry sales and records completed organiser transfers aga
     await waitBalance('R3799,00');
     assert.deepEqual(await page.evaluate(() => window.record.organiser_interim_payments), [first]);
 
+    // Both scopes have the same balance. Wait for React to replace the platform
+    // statement before checking the organiser's read-only controls.
+    const platformStatement = await page.$(balance);
     await page.evaluate(() => {
         window.platform = false;
         window.record.organiser_interim_payments[0].request_id = 'processed';
         window.show('org:club');
     });
+    await page.waitForFunction(node => !node.isConnected, {}, platformStatement);
     await waitBalance('R3799,00');
     assert.equal(await page.$(form), null);
     assert.equal(await page.$('.ap-organiser-payments button'), null);
