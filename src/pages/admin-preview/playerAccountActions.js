@@ -3,6 +3,7 @@ import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { PROFILE_FIELDS, profilePatch } from './playerProfileEdit.js';
 import { readAll } from './playersData.js';
 import { verifyPlayerAccountAccess } from './playerProfileAccess.js';
+import { playerPasswordError } from '../../../supabase/functions/_shared/player-password.mjs';
 
 export { verifyPlayerAccountAccess } from './playerProfileAccess.js';
 
@@ -83,13 +84,42 @@ export async function readPlayerAccountPreview(client, player, context, signal) 
   };
 }
 
-export async function sendPlayerRecoveryEmail(client, player, context) {
+export function playerLoginError(player) {
+  if (player?.account_type && player.account_type !== 'player') return 'Only player logins can be reset here.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(player?.email?.trim() || '')) return 'Add a valid email to this player’s profile first.';
+  return '';
+}
+
+export async function setPlayerPassword(client, player, newPassword, context) {
+  const issue = playerLoginError(player) || playerPasswordError(newPassword);
+  if (issue) throw new Error(issue);
   const verified = await verifySelectedPlayer(client, player, context);
-  const email = String(verified.email || '').trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('A valid player email is required.');
-  const result = await client.auth.resetPasswordForEmail(email, { redirectTo: `${FOURM_PUBLIC_ORIGIN}/reset-password` });
-  if (result.error) throw new Error('The recovery request could not be confirmed. Check before sending it again.');
-  return { accepted: true };
+  if (!context.isCurrent()) throw new Error('The account context changed. Reopen this action.');
+  const uncertain = 'Could not confirm the password change. Check with the player before trying again.';
+  let result;
+  try {
+    result = await client.functions.invoke('admin-set-password', {
+      body: { playerId: verified.id, email: verified.email.trim(), newPassword, createIfMissing: false },
+    });
+  } catch { throw new Error(uncertain); }
+  // Never display raw Auth or transport errors containing request details.
+  const { data, error } = result || {};
+  if (error?.context?.status === 401 || error?.context?.status === 403) throw new Error('Sign in again as an authorised super admin.');
+  if (error || !context.isCurrent()) throw new Error(uncertain);
+  if (data?.code === 'NO_LOGIN' || /^User not found in the Auth system/.test(data?.error)) {
+    throw new Error('This player has no login yet. Use Send login invite first.');
+  }
+  if (data?.code === 'PLAYER_CHANGED') throw new Error('This player record changed. Close and reopen the profile.');
+  if (data?.code === 'PROTECTED_ACCOUNT') throw new Error('This account cannot be reset from Players.');
+  if (data?.code === 'PASSWORD_REJECTED') {
+    const rejected = new Error('Choose a different password that meets the requirements.');
+    rejected.code = data.code;
+    throw rejected;
+  }
+  if (data?.error || data?.created !== false || typeof data.userId !== 'string' || !data.userId
+    || (data.playerId != null && String(data.playerId) !== String(verified.id))) {
+    throw new Error(uncertain);
+  }
 }
 
 export async function deletePlayerProfile(client, player, context) {

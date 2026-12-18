@@ -24,3 +24,13 @@
 .pp-account-dialog .pp-action-form ul { padding:0; }
 .pp-account-dialog .pp-action-form li { padding:10px 0; border-bottom:1px solid var(--ap-line); list-style:none; }
 .pp-account-dialog .pp-actions { border-top:1px solid var(--ap-line); padding:16px var(--pp-pad); margin-inline:calc(-1 * var(--pp-pad)); }
+
+.pp-account-dialog .pp-password-form h3 { margin-bottom:2px; }
+.pp-password-email { margin-bottom:16px; color:var(--ap-muted); }
+.pp-password-form label[for] { margin:18px 0 6px; color:var(--ap-ink); font-weight:700; text-transform:none; font-size:13px; }
+.pp-password-field { position:relative; }
+#pp-new-password { font-size:16px; min-height:46px; padding-right:48px; }
+#pp-new-password[aria-invalid="true"] { border-color:var(--ap-danger); }
+.pp-password-field .ap-icon-button { position:absolute; inset:0 2px 0 auto; margin-block:auto; width:42px; height:42px; }
+.pp-password-rules { margin-top:6px; color:var(--ap-muted); font-size:12px; }
+.pp-password-form .pp-danger { margin-top:6px; }
