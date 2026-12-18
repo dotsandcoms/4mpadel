@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "FourM Padel",
+    "description": "bug fixes and improvements",
     "slug": "4m-padel",
     "version": "1.0.8",
     "runtimeVersion": {
