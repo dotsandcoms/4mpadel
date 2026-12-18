@@ -102,7 +102,7 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
   const definitions = [
     ['Event / organiser', row => [row.event_name, row.organisations?.name || row.organiser_name]],
     ['Dates / host club', row => Date.parse(row.start_date)], ['Event tier', row => row.sapa_status || 'Untiered'],
-    ['Registration closes in', row => Date.parse(row.registration_closes_at)],
+    ['Registration closes in', row => Date.parse(row.registration_closes_at), { shortLabel: 'Reg closes in', className: 'em-deadline-heading' }],
     ['Entries', row => canReadSnapshots ? snapshotFor(Number(row.id))?.entries : entries.get(String(row.id)) || 0, { pageOnly: canReadSnapshots }],
     ['Collected / billed', row => {
       const stats = canReadSnapshots ? snapshotFor(Number(row.id)) : null;
@@ -209,10 +209,10 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       {canOpenCalendar && <button className="ap-primary" onClick={() => go('calendar')}><CalendarDays size={16} /> Calendar & setup <ArrowRight size={16} /></button>}
     </div></header>
     {(platform || canOpenPlayers || canOpenLicences) && <div className="ap-record-tabs" role="group" aria-label="Event Manager views">
-      <button type="button" aria-pressed={!financial} onClick={() => go('events')}>Dashboard</button>
-      {canOpenPlayers && <button type="button" onClick={() => go('players', { view: 'directory' })}>Player directory</button>}
-      {canOpenLicences && <button type="button" onClick={() => go('licenses')}>Licences &amp; membership</button>}
-      {platform && <button type="button" aria-pressed={financial} onClick={() => go('events', { view: 'financial' })}>Financial view</button>}
+      <button type="button" aria-pressed={!financial} data-tour-tab="Dashboard" onClick={() => go('events')}>Dashboard</button>
+      {canOpenPlayers && <button type="button" data-tour="players" onClick={() => go('players', { view: 'directory' })}>Player directory</button>}
+      {canOpenLicences && <button type="button" data-tour="licences" onClick={() => go('licenses')}>Licences &amp; membership</button>}
+      {platform && <button type="button" aria-pressed={financial} data-tour-tab="Financial view" onClick={() => go('events', { view: 'financial' })}>Financial view</button>}
     </div>}
     {financial ? <EventFinancialView events={financeEvents} snapshots={currentSnapshot?.data} checks={currentSnapshot?.checks}
       failed={Boolean(currentSnapshot?.error || currentSnapshot?.checkError)}
@@ -249,14 +249,19 @@ export default function EventManagerDashboard({ events, registrations, go, canOp
       return <tr key={event.id} className="pp-player-row" onClick={e => { if (!e.target.closest('button,a,dialog') && !globalThis.getSelection()?.toString()) go('event', { event }); }}>
         {columns.arrange([
           <td key="event" data-field="event"><button className="ap-text-button" onClick={() => go('event', { event })}>{event.event_name || 'Unnamed event'}</button><small>{event.organisations?.name || event.organiser_name || 'Organiser not recorded'}</small></td>,
-          <td key="date" data-field="date">{dateLabel(event.start_date)}<small>{event.clubs?.short_name || event.clubs?.name || event.venue || event.city || 'Venue not recorded'}</small></td>,
+          <td key="date" data-field="date"><span>{dateLabel(event.start_date)}</span><small>{event.clubs?.short_name || event.clubs?.name || event.venue || event.city || 'Venue not recorded'}</small></td>,
           <td key="tier" data-field="tier"><Badge tone={tierTone(event.sapa_status)}>{event.sapa_status || 'Untiered'}</Badge></td>,
           <td key="close" data-field="close">{deadline.tone === 'positive' ? <><strong className="em-deadline-days">{deadline.value}</strong><small>{deadline.label}</small></>
           : <Badge tone={deadline.tone}>{deadline.value}{deadline.label && ` ${deadline.label}`}</Badge>}</td>,
           <td key="entries" data-field="entries">{snapshot ? <><strong className="em-entries-total">{snapshot.entries}</strong><small className="em-paid">{snapshot.paidCount} paid</small>
           {snapshot.compedCount > 0 && <small className="em-comped">{snapshot.compedCount} comped</small>}</>
           : canReadSnapshots ? <small>{pending}</small> : <strong className="em-entries-total">{entries.get(String(event.id)) || 0}</strong>}</td>,
-          <td key="money" data-field="money">{snapshot ? <><b className="em-money">{money(snapshot.collected)} / {money(snapshot.billed)}</b><small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>{money(snapshot.outstanding)} outstanding</small></> : <small>{pending}</small>}</td>,
+          <td key="money" data-field="money">{snapshot ? <>
+            <b className="em-money"><span>{money(snapshot.collected)}</span> / <span>{money(snapshot.billed)}</span></b>
+            <small className={snapshot.outstanding > 0 ? 'em-outstanding' : ''}>
+              {money(snapshot.outstanding)} <span title="Outstanding" aria-hidden="true">o/s</span><span className="ap-visually-hidden">outstanding</span>
+            </small>
+          </> : <small>{pending}</small>}</td>,
           <td key="licence" data-field="licence">{snapshot ? snapshot.uniquePlayersCount ? <div className="em-licences"><span className="em-full"><b>{snapshot.licenses.full}</b><small>Full</small></span><span className="em-temp"><b>{snapshot.licenses.temp}</b><small>Temp</small></span><span className="em-none"><b>{snapshot.licenses.none}</b><small>None</small></span></div> : <small>No players</small> : <small>{pending}</small>}</td>,
           <td key="stage" data-field="stage"><EventStage stage={row.stage || status} days={row.state?.days} />
             {row.stage === 'Cancelled' && <small>{event.cancellation_refund_status === 'needs_attention' ? 'Refunds need attention' : 'Check refund progress'}</small>}</td>,

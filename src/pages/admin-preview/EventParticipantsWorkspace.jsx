@@ -150,8 +150,8 @@ function EventParticipantsContent({ event, go, client, session, scopeId, onRefre
         <button className="ap-secondary" onClick={reload}>Try again</button>
       </section> : <>
         <div className="ap-record-tabs" role="group" aria-label="Participant views">
-          <button type="button" disabled={locked} aria-pressed={view === 'dashboard'} onClick={() => setView('dashboard')}>Dashboard cards</button>
-          <button type="button" disabled={locked} aria-pressed={view === 'table'} onClick={() => setView('table')}>Participant table</button>
+          <button type="button" disabled={locked} aria-pressed={view === 'dashboard'} data-tour-tab="Dashboard cards" onClick={() => setView('dashboard')}>Dashboard cards</button>
+          <button type="button" disabled={locked} aria-pressed={view === 'table'} data-tour-tab="Participant table" onClick={() => setView('table')}>Participant table</button>
         </div>
         <section className="ap-section"><div className="ap-health-grid">
           <div><strong>{snapshot.entries}</strong><span>Imported entries</span></div>

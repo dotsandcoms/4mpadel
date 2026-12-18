@@ -4,10 +4,27 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 import { reviewPages } from '../src/pages/admin-preview/access.js';
+import { pageGuide, recordGuide } from '../src/pages/admin-preview/adminTourSections.js';
+import { WORKSPACES } from '../src/pages/admin-preview/tournament/utils/tournament/permissions.js';
 import { workspaceGuide } from '../src/pages/admin-preview/adminTourSteps.js';
 
 test('each Admin section has guidance', () => {
   assert.deepEqual(Object.keys(workspaceGuide).sort(), [...reviewPages].sort());
+  for (const page of [...reviewPages, 'event', 'payment', 'rehearsal']) {
+    assert.ok(Object.values(pageGuide[page]).flat().length >= 2, page);
+  }
+  for (const [name, groups] of Object.entries({ ...pageGuide, ...recordGuide })) {
+    const selectors = new Set();
+    for (const [selector, title, text] of Object.values(groups).flat()) {
+      assert.ok(title && text && selector, name);
+      assert.ok(!selectors.has(selector), name + ' repeats ' + selector);
+      selectors.add(selector);
+    }
+  }
+  for (const [id] of WORKSPACES) {
+    assert.ok(pageGuide.tournaments['Tournament tabs'].some(([selector]) =>
+      selector.endsWith('[data-tour-tab="' + id + '"]')), id);
+  }
 });
 
 test('Admin tour follows the real navigation, supports narrow screens and remembers each user separately', { timeout: 45000 }, async t => {
@@ -25,7 +42,7 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
         WalletCards, CreditCard, ShieldCheck, Banknote, FileSpreadsheet, GalleryVerticalEnd, Mail, Settings2, Link2, Clock3, KeyRound,
         X, Menu, PanelLeftOpen, PanelLeftClose, ChevronDown, Check, Search, Command, RefreshCw, Plus, LockKeyhole, LogOut } from 'lucide-react';
       import { useAdminMobile } from './src/pages/admin-preview/useAdminMobile.js';
-      import AdminTour from './src/pages/admin-preview/AdminTour.jsx';
+      import AdminTour, { RecordTour } from './src/pages/admin-preview/AdminTour.jsx';
       const useVisibleRefresh = () => [0];
       ${extract('const WORKSPACES =', 'const formatMoney')}
       ${extract('function PreviewTag', 'function LoginGate')}
@@ -51,6 +68,24 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
           </div>
         </div></MemoryRouter>);
       };
+      window.actions = 0;
+      function Record() {
+        const [tab, setTab] = useState('Profile');
+        const ref = useRef(null);
+        useEffect(() => { ref.current.showModal(); }, []);
+        return <dialog ref={ref} className="test-record" style={{width:240}}>
+          <RecordTour name="Player profile" />
+          <nav aria-label="Player record sections" style={{display:'flex', overflowX:'auto', width:210}}>
+            {['Profile', 'Events & teams', 'Manage'].map(item => <button key={item} type="button" data-tour-tab={item}
+              style={{flex:'none', width:150, height:48}} aria-current={tab === item ? 'page' : undefined}
+              onClick={() => { window.actions++; setTab(item); }}>{item}</button>)}
+          </nav>
+          <div className="pp-drawer-body">{tab === 'Profile' && <div className="pp-facts">Private player name</div>}
+            {tab === 'Manage' && <div className="pp-manage-grid"><button onClick={() => window.clicked++}>Delete player</button></div>}
+          </div>
+        </dialog>;
+      }
+      window.showRecord = () => app.render(<div className="ap-root"><button className="ap-tour-launch">Admin tour</button><Record /></div>);
       window.clicked = 0;
       window.renderUser('first', true);
     ` },
@@ -145,5 +180,24 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   await jump('Replay the tour');
   await page.click('.ap-tour-next');
   await page.waitForSelector(open, { hidden: true });
+  await page.evaluate(() => window.showRecord());
+  await page.waitForSelector('.ap-tour-record', { visible: true });
+  await page.click('.ap-tour-record');
+  await wait('Profile');
+  assert.deepEqual(await labels(), ['Tour overview', 'Profile', 'Events & teams', 'Manage', 'Confirm identity']);
+  await jump('Manage');
+  await fits();
+  assert.equal(await page.evaluate(() => window.actions), 0);
+  await page.click('.ap-tour-explore');
+  await page.waitForFunction(() => document.querySelector('.ap-tour-jump').innerText.includes('Account actions'));
+  assert.deepEqual(await labels(), ['Tour overview', 'Manage', 'Account actions']);
+  await page.click('.ap-tour-next');
+  await wait('Account actions');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector(open, { hidden: true });
+  assert.deepEqual(await page.evaluate(() => [
+    document.querySelector('.test-record').open, document.activeElement.classList.contains('ap-tour-record'),
+    document.querySelector('.test-record nav').scrollLeft, window.actions, window.clicked,
+  ]), [true, true, 0, 1, 0]);
   assert.deepEqual(errors, []);
 });

@@ -154,6 +154,22 @@ test('only the platform view can review, sign off and open the correct payment w
   assert.equal(await page.$('.em-finance'), null);
   await page.evaluate(() => window.show(true, false));
   await page.waitForSelector('.em-table .em-settlement button');
+  const deadline = '.em-table button[aria-label^="Registration closes in"]';
+  assert.equal(await page.$eval(deadline, button => button.textContent), 'Reg closes in');
+  assert.equal(await page.$eval('.em-table [data-field=money] [title="Outstanding"]', el => el.textContent), 'o/s');
+  assert.equal(await page.$eval('.em-table [data-field=money] .ap-visually-hidden', el => el.textContent), 'outstanding');
+  await page.setViewport({ width: 1200, height: 820 });
+  assert.equal(await page.$$eval('.em-table thead button', buttons => buttons.every(button => {
+    const text = button.firstChild;
+    const range = document.createRange();
+    return [...text.data.matchAll(/[a-z]+/ig)].every(match => {
+      const start = match.index;
+      range.setStart(text, start);
+      range.setEnd(text, start + match[0].length);
+      return range.getClientRects().length === 1;
+    });
+  })), true, 'headings wrap between words');
+  await page.setViewport({ width: 1550, height: 880 });
   await page.click('.em-tiers summary');
   await page.click('.em-tiers input[value="Silver"]');
   await page.click('.em-tiers input[value="None"]');

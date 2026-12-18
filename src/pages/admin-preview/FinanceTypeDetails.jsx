@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
@@ -82,7 +83,7 @@ export default function FinanceTypeDetails({type,data,linkCache,period,client,se
     const rect=e.currentTarget.getBoundingClientRect();
     if(e.clientX<rect.left || e.clientX>rect.right || e.clientY<rect.top || e.clientY>rect.bottom)onClose();
   }}>
-    <header className="fo-heading fo-drawer-header"><div><h2 id={titleId} ref={heading} tabIndex={-1}>{groupedSummary ? selectedGroup ? `${selectedGroup.name} — ledger` : summaryKind==='event' ? 'Event payments' : 'Player payments' : `${typeLabel} — ledger details`}</h2><p>{period.label} · Net {money(scopedEntries.filter(e=>matchesFinanceStatus(e,groupedSummary && !selectedGroup ? summaryStatus : statusFilter)).reduce((sum,e)=>sum+e.amount,0))}</p></div><button type="button" className="ap-icon-button" aria-label="Close ledger details" onClick={onClose}><X size={22} aria-hidden="true"/></button></header>
+    <header className="fo-heading fo-drawer-header"><div><h2 id={titleId} ref={heading} tabIndex={-1}>{groupedSummary ? selectedGroup ? `${selectedGroup.name} — ledger` : summaryKind==='event' ? 'Event payments' : 'Player payments' : `${typeLabel} — ledger details`}</h2><p>{period.label} · Net {money(scopedEntries.filter(e=>matchesFinanceStatus(e,groupedSummary && !selectedGroup ? summaryStatus : statusFilter)).reduce((sum,e)=>sum+e.amount,0))}</p></div><RecordTour name="Payment ledger" /><button type="button" className="ap-icon-button" aria-label="Close ledger details" onClick={onClose}><X size={22} aria-hidden="true"/></button></header>
     <div className="fo-drawer-body">
     <p className="fo-note">Receipts and non-failed refunds are separate rows. Refunds link back to the original payment, which may be outside this period. Profile details are shown only where the payment has a linked player.</p>
     {state.loading ? <div role="status" aria-live="polite"><p>Loading payment details… {state.progress ? `${state.progress.completed.toLocaleString()} of ${state.progress.total.toLocaleString()} payments checked` : 'Preparing records'}</p><progress aria-label="Payment details loading progress" value={state.progress?.completed || 0} max={state.progress?.total || 1} style={{width:'100%',height:8,accentColor:'#56732b'}}/><p className="fo-note">Large date ranges take longer. You can close this panel to cancel; totals appear once all records are checked.</p></div> : state.error ? <div role="alert"><p>Linked details could not be loaded: {state.error}</p><button className="ap-secondary" onClick={()=>setRetry(n=>n+1)}>Try again</button></div> : <>

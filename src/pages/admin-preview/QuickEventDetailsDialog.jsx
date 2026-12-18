@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import QuickEventBuilder from '../../components/admin/QuickEventBuilder.admin.jsx';
 import { supabase } from '../../supabaseClient';
@@ -27,7 +28,7 @@ export default function QuickEventDetailsDialog({ event, onClose, client = supab
   const editingEvent = useMemo(() => snapshot && ({ ...snapshot.event, _quickDivision: snapshot.divisions[0] }), [snapshot]);
   const close = () => onClose({ refresh: attempted.current });
   if (!snapshot) return <EditorFrame event={event} onClose={close}>{error ? <p role="alert">{error}</p> : <RecordLoading label="Loading quick event…" detail="Reading the event and its existing division."/>}</EditorFrame>;
-  return <Builder isOpen theme="preview" editingEvent={editingEvent}
+  return <Builder isOpen theme="preview" tour={<RecordTour name="Event setup" />} editingEvent={editingEvent}
     beforeSave={async context => {
       if (client !== supabase && Builder === QuickEventBuilder) throw new Error('This editor cannot write through a different database connection.');
       const assertCurrent = () => {

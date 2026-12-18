@@ -136,8 +136,8 @@ function HelpWorkspace({ eventId, pendingCount, request, picker, embedded }) {
       {picker || (!embedded && eventId && <div className="ap-comms-inline-row ap-comms-notice"><span>Event #{eventId}</span><button className="ap-secondary" type="button" onClick={showAllEvents}>All events</button></div>)}
       {signedIn && !eventId && !thread && pendingCount != null && (
         <nav className="ap-review-tabs" aria-label="Help request views">
-          <button type="button" aria-pressed={!controller.status} onClick={() => controller.changeStatus('')}>All requests</button>
-          <button type="button" aria-pressed={controller.status === 'open'} onClick={() => {
+          <button data-tour-tab="All requests" type="button" aria-pressed={!controller.status} onClick={() => controller.changeStatus('')}>All requests</button>
+          <button data-tour-tab="Open requests" type="button" aria-pressed={controller.status === 'open'} onClick={() => {
             controller.changeQuery(''); controller.changeTeam(''); controller.changeStatus('open');
           }}>Open requests<PendingTabCount count={pendingCount} description="open" /></button>
         </nav>

@@ -136,7 +136,7 @@ export default function FinanceOverview(props) {
 
   return <div className="fo-root">
     {views.length > 1 && <nav className="fo-view-tabs" aria-label="Finance report views">
-      {views.map(([id, label]) => <button key={id} type="button" aria-pressed={view === id}
+      {views.map(([id, label]) => <button data-tour-tab={label} key={id} type="button" aria-pressed={view === id}
         onClick={() => setSelection(id)}>{label}</button>)}
     </nav>}
     {report}

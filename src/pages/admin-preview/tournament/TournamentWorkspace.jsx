@@ -220,8 +220,8 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
         return <div className="ap-tournament tm">
             <header className="tm-header"><h1>Ranking points review</h1></header>
             {canOpenRankingSetup && <nav className="tm-tabs" aria-label="Ranking points workspaces">
-                <Link aria-current={rankingQueueOpen ? 'page' : undefined} to={href('ranking-points', null, null)}>Finished tournaments</Link>
-                <Link aria-current={rankingSetupOpen ? 'page' : undefined} to={href('ranking-setup', null, null)}>Upcoming setup</Link>
+                <Link aria-current={rankingQueueOpen ? 'page' : undefined} data-tour-tab="Finished tournaments" to={href('ranking-points', null, null)}>Finished tournaments</Link>
+                <Link aria-current={rankingSetupOpen ? 'page' : undefined} data-tour-tab="Upcoming setup" to={href('ranking-setup', null, null)}>Upcoming setup</Link>
             </nav>}
             <main className="tm-body tm-stack">
                 {rankingSetupOpen
@@ -280,7 +280,7 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
                     aria-current={phaseStep === phase ? 'step' : undefined}><span aria-hidden="true">{i + 1}</span>{phase}</li>)}</ol>
             </header>
             <nav ref={workspaceNav} className="tm-tabs" aria-label="Tournament workspaces">{tabs.map(([id, label]) => (
-                <Link key={id} to={href(id, selectedDivision)} aria-current={workspace === id ? 'page' : undefined}>
+                <Link key={id} to={href(id, selectedDivision)} data-tour-tab={id} aria-current={workspace === id ? 'page' : undefined}>
                     {hostEvent ? ({ details: 'Playing days & courts', access: 'Scoring staff' }[id] || label) : label}
                     {['messaging', 'help'].includes(id) && <EventTabCount kind={id} />}
                 </Link>

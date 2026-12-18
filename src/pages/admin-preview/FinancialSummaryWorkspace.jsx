@@ -93,7 +93,7 @@ function Summary({ client, expectedUserId, scopeKey, eventHref }) {
     {current?.error && <section className="ap-section ap-live-loading" role="alert"><h2>The report could not be loaded</h2><p>{current.error}</p><button className="ap-secondary" onClick={() => setRevision(value => value + 1)}>Try again</button></section>}
     {data && <>
       <div className="fo-report-actions" role="group" aria-label="Summary report view">
-        {['events', 'players'].map(mode => <button key={mode} type="button" className={`ap-${view === mode ? 'primary' : 'secondary'}`} aria-pressed={view === mode} disabled={!!exporting}
+        {['events', 'players'].map(mode => <button key={mode} type="button" className={`ap-${view === mode ? 'primary' : 'secondary'}`} aria-pressed={view === mode} data-tour-tab={mode} disabled={!!exporting}
           onClick={() => { setView(mode); setPage(1); setFeedback(null); }}>{mode === 'events' ? 'Events' : 'Players'}</button>)}
       </div>
       <div className="fo-ledger-filters">

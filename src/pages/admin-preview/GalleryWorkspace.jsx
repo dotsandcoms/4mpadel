@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -23,6 +24,7 @@ function Thumbnail({
 }
 function GalleryDialog({
   title,
+  tour,
   onClose,
   children
 }) {
@@ -39,7 +41,7 @@ function GalleryDialog({
   return <dialog className="gw-dialog" ref={ref} aria-label={title} onCancel={e => {
     e.preventDefault();
     onClose();
-  }}><header><h2>{title}</h2><button type="button" className="ap-secondary" onClick={onClose} aria-label="Close dialog">×</button></header>{children}</dialog>;
+  }}><header><h2>{title}</h2>{tour && <RecordTour name={tour} />}<button type="button" className="ap-secondary" onClick={onClose} aria-label="Close dialog">×</button></header>{children}</dialog>;
 }
 function AlbumEditor({
   album,
@@ -59,15 +61,15 @@ function AlbumEditor({
     [discard, setDiscard] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(galleryAlbumDraft(album));
   const close = () => { if(!busy) dirty ? setDiscard(true) : onClose(); };
-  const field = (key, label, type = 'text') => <label>{label}<input type={type} value={draft[key]} onChange={e => setDraft(d => ({
+  const field = (key, label, type = 'text') => <label data-tour-field={key}>{label}<input type={type} value={draft[key]} onChange={e => setDraft(d => ({
       ...d,
       [key]: e.target.value
     }))} /></label>;
-  const select = (key, label, rows, name) => <label>{label}<SearchableDropdown value={draft[key]} onChange={e => setDraft(d => ({
+  const select = (key, label, rows, name) => <label data-tour-field={key}>{label}<SearchableDropdown value={draft[key]} onChange={e => setDraft(d => ({
       ...d,
       [key]: e.target.value
     }))}><option value="">None</option>{draft[key] && !rows.some(r => String(r.id) === String(draft[key])) && <option value={draft[key]}>Current linked record ({draft[key]})</option>}{rows.map(r => <option key={r.id} value={r.id}>{r[name]}</option>)}</SearchableDropdown></label>;
-  return <GalleryDialog title={album ? 'Edit album' : 'Create album'} onClose={close}>{discard ? <section className="gw-body"><h3>Discard album changes?</h3><p>Nothing has been saved to the database.</p><div className="gw-actions"><button className="ap-secondary" onClick={() => setDiscard(false)}>Keep editing</button><button className="ap-danger" onClick={onClose}>Discard changes</button></div></section> : <form onSubmit={e => {
+  return <GalleryDialog tour={!discard && 'Album editor'} title={album ? 'Edit album' : 'Create album'} onClose={close}>{discard ? <section className="gw-body"><h3>Discard album changes?</h3><p>Nothing has been saved to the database.</p><div className="gw-actions"><button className="ap-secondary" onClick={() => setDiscard(false)}>Keep editing</button><button className="ap-danger" onClick={onClose}>Discard changes</button></div></section> : <form onSubmit={e => {
       e.preventDefault();
       try {
         setReview(galleryAlbumPayload(draft));
@@ -81,7 +83,7 @@ function AlbumEditor({
           }))}>Generate slug from title</button><label className="gw-wide">Description<textarea value={draft.description} onChange={e => setDraft(d => ({
               ...d,
               description: e.target.value
-            }))} /></label>{select('parent_album_id', 'Parent album', albums.filter(a => a.id !== album?.id), 'title')}{select('event_id', 'Linked event', events, 'event_name')}{select('organisation_id', 'Linked organisation', organisations, 'name')}{field('youtube_playlist_url', 'YouTube playlist URL', 'url')}{field('photographer_name', 'Photographer name')}{field('photographer_instagram', 'Instagram handle')}{field('cover_image_url', 'Cover image URL', 'url')}<div className="gw-cover-preview"><Thumbnail src={draft.cover_image_url} /></div>{['is_active', 'is_featured'].map(key => <label className="gw-check" key={key}><input type="checkbox" checked={!!draft[key]} onChange={e => setDraft(d => ({
+            }))} /></label>{select('parent_album_id', 'Parent album', albums.filter(a => a.id !== album?.id), 'title')}{select('event_id', 'Linked event', events, 'event_name')}{select('organisation_id', 'Linked organisation', organisations, 'name')}{field('youtube_playlist_url', 'YouTube playlist URL', 'url')}{field('photographer_name', 'Photographer name')}{field('photographer_instagram', 'Instagram handle')}{field('cover_image_url', 'Cover image URL', 'url')}<div className="gw-cover-preview"><Thumbnail src={draft.cover_image_url} /></div>{['is_active', 'is_featured'].map(key => <label className="gw-check" key={key} data-tour-field={key}><input type="checkbox" checked={!!draft[key]} onChange={e => setDraft(d => ({
               ...d,
               [key]: e.target.checked
             }))} />{key === 'is_active' ? 'Active / publicly visible' : 'Featured album'}</label>)}</div>}{(error || saveError) && <p role="alert">{error || saveError}</p>}</section><footer className="gw-actions">{review ? <><button type="button" className="ap-secondary" disabled={busy} onClick={() => setReview(null)}>Back to editing</button><button type="button" className="ap-primary" disabled={busy||blocked} onClick={() => onApply(review)}>{busy ? 'Saving…' : persistent ? 'Save album' : 'Apply local album draft'}</button></> : <><button type="button" className="ap-secondary" onClick={close}>Cancel</button><button className="ap-primary">Review album</button></>}</footer></form>}</GalleryDialog>;
@@ -410,10 +412,10 @@ export default function GalleryWorkspace({
     photoRows = photos.id === selected?.id ? photos.rows : [],
     photoPages = Math.max(1, Math.ceil(photoRows.length / 24)),
     currentPhoto = Math.min(photoPage, photoPages);
-  return <section className="gw-root"><header className="gw-heading"><div><p className="ap-kicker">Publishing / Gallery</p><h1>{selected ? selected.title : 'Gallery albums'}</h1><p>{selected ? `${photoRows.length} photos · ${selected.calendar?.event_name || 'No event linked'}` : 'Albums, event photography and linked collections.'}</p></div><div className="gw-actions">{selected ? <><button className="ap-secondary" onClick={() => setSelected(null)}>Back to albums</button>{!restricted && <button className="ap-secondary" onClick={() => setEditor({
+  return <section className="gw-root"><header className="gw-heading"><div><p className="ap-kicker">Publishing / Gallery</p><h1>{selected ? selected.title : 'Gallery albums'}</h1><p>{selected ? `${photoRows.length} photos · ${selected.calendar?.event_name || 'No event linked'}` : 'Albums, event photography and linked collections.'}</p></div><div className="gw-actions">{selected ? <><button className="ap-secondary" data-tour="albums" onClick={() => setSelected(null)}>Back to albums</button>{!restricted && <button className="ap-secondary" data-tour="edit-album" onClick={() => setEditor({
             album: selected
           })}>Edit album</button>}
-          {!restricted && <button type="button" className="ap-secondary" disabled={busy || blocked} onClick={() => setAction({ kind: 'visibility', visible: !selected.is_active })}>
+          {!restricted && <button type="button" className="ap-secondary" disabled={busy || blocked} data-tour="album-visibility" onClick={() => setAction({ kind: 'visibility', visible: !selected.is_active })}>
             {selected.is_active ? 'Hide album' : 'Publish album'}
           </button>}
           {!restricted && <button className="ap-danger" onClick={() => setAction({
@@ -455,7 +457,7 @@ export default function GalleryWorkspace({
           })}>{persistent ? 'Remove selected' : 'Remove selected locally'} ({checked.length})</button></div><div className="gw-grid gw-photos">{photoRows.slice((currentPhoto - 1) * 24, currentPhoto * 24).map((photo, index) => <article key={photo.id} className="gw-photo"><button className="gw-photo-open" aria-label={`Open photo ${(currentPhoto - 1) * 24 + index + 1}`} onClick={() => setViewer(photo)}><Thumbnail src={photo.thumbnail_url || photo.image_url} local={photo.local} /></button><label className="gw-check"><input type="checkbox" checked={checked.includes(photo.id)} onChange={() => setChecked(ids => ids.includes(photo.id) ? ids.filter(id => id !== photo.id) : [...ids, photo.id])} />Photo {(currentPhoto - 1) * 24 + index + 1}{selected.cover_image_url === photo.image_url ? ' · Cover' : ''}{photo.local ? ' · Local' : ''}</label></article>)}</div>{!photoRows.length && <p className="ap-section">This album has no photos yet.</p>}<div className="gw-pagination"><button className="ap-secondary" disabled={currentPhoto === 1} onClick={() => setPhotoPage(currentPhoto - 1)}>Previous photos</button><span>Page {currentPhoto} of {photoPages}</span><button className="ap-secondary" disabled={currentPhoto === photoPages} onClick={() => setPhotoPage(currentPhoto + 1)}>Next photos</button></div></>}
     </>}
     {editor && <AlbumEditor album={editor.album} albums={state.albums} events={state.events} organisations={state.organisations} onClose={() => {if(!busyRef.current)setEditor(null);}} onApply={applyAlbum} persistent={persistent} busy={busy} blocked={blocked} saveError={saveError} />}
-    {viewer && !action && <GalleryDialog title="Photo details" onClose={() => setViewer(null)}><section className="gw-body gw-viewer"><Thumbnail src={viewer.image_url} local={viewer.local} /><div className="gw-actions"><button className="ap-primary" onClick={() => setAction({
+    {viewer && !action && <GalleryDialog tour="Photo details" title="Photo details" onClose={() => setViewer(null)}><section className="gw-body gw-viewer"><Thumbnail src={viewer.image_url} local={viewer.local} /><div className="gw-actions"><button className="ap-primary" onClick={() => setAction({
             kind: 'cover',
             photo: viewer
           })}>{persistent ? 'Use as cover' : 'Use as cover locally'}</button><button className="ap-danger" onClick={() => setAction({

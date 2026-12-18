@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import { playingLevel } from '../../utils/playingLevel.js';
 import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
@@ -38,7 +39,7 @@ export function Avatar({ player, large = false }) {
   </span>;
 }
 
-export function Dialog({ title, children, onClose, closeLabel, headerBrand, headerActions, drawer = false, kicker = '4M Padel · Player records', busy = false, className = '' }) {
+export function Dialog({ title, children, onClose, closeLabel, headerBrand, headerActions, tour, drawer = false, kicker = '4M Padel · Player records', busy = false, className = '' }) {
   const ref = useRef(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -52,6 +53,7 @@ export function Dialog({ title, children, onClose, closeLabel, headerBrand, head
         {headerBrand}
         <div><p className="ap-kicker">{kicker}</p><h2>{title}</h2></div>
         {headerActions}
+        {tour && <RecordTour name={tour} />}
         <button type="button" className={closeLabel ? "ap-secondary" : "ap-icon-button"} autoFocus disabled={busy}
           aria-label={closeLabel || `Close ${title}`} onClick={onClose}><X size={20} aria-hidden="true" />{closeLabel}</button>
       </header>
@@ -121,9 +123,9 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
   const selectedPayments = connections ? [...new Map([...connections.ownPayments, ...connections.registrations.map(r => findPaymentForRegistration(connections.payments, r)).filter(Boolean)].map(p => [p.id, p])).values()].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))) : [];
   const ledgerPayments = selectedPayments.map(p => ({ ...p, metadata: normalizePaymentMetadata(p.metadata) }));
   const eventName = id => connections?.events.find(e => String(e.id) === String(id))?.event_name || `Event ${id}`;
-  return <Dialog title="Player profile" kicker={`Network / Players / #${player.id}`} className="pp-player-drawer" drawer onClose={onClose}>
+  return <Dialog tour="Player profile" title="Player profile" kicker={`Network / Players / #${player.id}`} className="pp-player-drawer" drawer onClose={onClose}>
     <div className="pp-profile-heading"><Avatar player={player} large /><div><h3>{player.name || 'Unnamed player'}</h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Points not recorded' : `${Number(player.points).toLocaleString()} points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></div></div>
-    <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), ...(quick ? [] : ['Payments', 'Manage'])].map(item => <button key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
+    <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), ...(quick ? [] : ['Payments', 'Manage'])].map(item => <button data-tour-tab={item} key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
       setTab(item);
       if (usesPlayerConnections(item)) setLoadConnections(true);
     }}>{item}</button>)}</nav>
@@ -150,7 +152,7 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
       {tab === 'Manage' && <>
         {canManageLicences && <Link className="ap-secondary" to={`/admin/licenses?license_player=${encodeURIComponent(player.id)}`}>Open player licences</Link>}
         {accountActions.length ? <div className="pp-manage-grid">{accountActions.map(action =>
-          <button key={action} className={`ap-secondary ${action === 'Delete player' ? 'pp-danger' : ''}`} onClick={() => onAction(action, player)}>{action}{action === 'Impersonate' ? <ShieldAlert size={17} aria-hidden="true" /> : <ChevronRight size={16}/>}</button>
+          <button key={action} data-tour-action={action} className={`ap-secondary ${action === 'Delete player' ? 'pp-danger' : ''}`} onClick={() => onAction(action, player)}>{action}{action === 'Impersonate' ? <ShieldAlert size={17} aria-hidden="true" /> : <ChevronRight size={16}/>}</button>
         )}</div> : <p>Platform admin access is required for account actions.</p>}
       </>}
     </div><footer className="pp-drawer-footer">{quick ? <button type="button" className="ap-secondary" onClick={onClose}>Close</button> : <a href={`${FOURM_PUBLIC_ORIGIN}/players?id=${encodeURIComponent(player.id)}`} className="ap-secondary" target="_blank" rel="noreferrer">Public profile <ExternalLink size={15} /></a>}{canEditProfile && <button className="ap-primary" onClick={() => onAction('Edit profile', player)}><SquarePen size={16} aria-hidden="true" />Edit profile</button>}</footer>
@@ -271,7 +273,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
 
     <nav className="pp-tabs pp-workspace-tabs" aria-label="Players module sections">
       {[['dashboard', 'Dashboard'], ['directory', 'Player directory']].map(([id, label]) => (
-        <button type="button" key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ view: id, p: '' })}>{label}</button>
+        <button data-tour-tab={label} type="button" key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ view: id, p: '' })}>{label}</button>
       ))}
       {canManageLicences && <Link to="/admin/licenses">Licences & membership</Link>}
     </nav>

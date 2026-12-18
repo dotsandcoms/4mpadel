@@ -1,3 +1,4 @@
+import { RecordTour } from './AdminTour.jsx';
 import { useLayoutEffect, useRef, useState } from 'react';
 import EventBuilder from '../../components/admin/EventBuilder.admin.jsx';
 import QuickEventBuilder from '../../components/admin/QuickEventBuilder.admin.jsx';
@@ -76,7 +77,7 @@ export default function OrganisationHostEventEditor({
     return next.event;
   };
 
-  return <Builder isOpen theme="preview" initialDate={initialDate} organisation={capability.organisation} organisationClubs={capability.clubs}
+  return <Builder isOpen theme="preview" tour={<RecordTour name="Event setup" />} initialDate={initialDate} organisation={capability.organisation} organisationClubs={capability.clubs}
     editingEvent={editingEvent} reviewedWeeklySeries={snapshot?.siblings} beforeSave={beforeSave}
     {...(!useQuick && { reloadSavedEvent, allowWeeklyDrafts: true, weeklyDraft, initialTeamLeague, initialSection, nativeTournamentOnly: fromEventManager })}
     onSaved={result => {

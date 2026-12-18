@@ -616,7 +616,7 @@ export default function NativeClubLeagueWorkspace({ client, session, scopeId, ev
     <nav className="ap-league-nav" aria-label="Club League stages">
       {Object.entries(titles).filter(([step]) => step !== 'registration' || showRegistration).map(([step, label]) =>
         <button className={step === activePanel ? 'ap-primary' : 'ap-secondary'} key={step}
-          type="button" aria-pressed={step === activePanel} onClick={() => setPanel(step)}>{label}</button>)}
+          type="button" data-tour-tab={label} aria-pressed={step === activePanel} onClick={() => setPanel(step)}>{label}</button>)}
     </nav>
     {activePanel === 'setup' && <ClubSetup season={season} round={round} pools={editable ? pools : round.pools}
       setPools={setPools} context={context} size={entrySize} setSize={setSize} promote={promote} setPromote={setPromote}
