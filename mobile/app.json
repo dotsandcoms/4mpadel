@@ -3,7 +3,7 @@
     "name": "FourM Padel",
     "description": "bug fixes and improvements",
     "slug": "4m-padel",
-    "version": "1.0.8",
+    "version": "1.0.9",
     "runtimeVersion": {
       "policy": "fingerprint"
     },
