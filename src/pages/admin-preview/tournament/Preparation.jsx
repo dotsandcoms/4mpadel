@@ -1,3 +1,4 @@
+import { useAdminMobile } from '../useAdminMobile';
 import RecordTable from '../RecordTable.jsx';
 import { useTableSort } from '../useTableSort.jsx';
 import SearchableDropdown from '../../../components/SearchableDropdown';
@@ -55,6 +56,7 @@ function clearNativeSeeding(review) {
 }
 
 export default function Preparation({ data, workspace, selectedDivision, client, act, busy, saving, error, go, hostEvent }) {
+    const mobile = useAdminMobile();
     const divisionId = selectedDivision || data.divisions[0]?.id || '';
     const selectDivision = id => { if (selectedDivision !== id) go(workspace, id); };
     const division = data.divisions.find(d => d.id === divisionId);
@@ -67,7 +69,7 @@ export default function Preparation({ data, workspace, selectedDivision, client,
     const panel = division && <DivisionPanel key={panelKey} {...{ data, workspace, division, confirmation, draw, client, act, busy, saving, error, go, hostEvent }}
         reopenedDrawId={reopenedDrawId} onDrawReopened={setReopenedDrawId} />;
     return <div className="tm-stack">
-        <div className="tm-between"><div><h2>{({ players: 'Players', divisions: 'Classes / Divisions', draws: 'Draws' })[workspace]}</h2><p className="muted">{({ players: (data.hostDrawPreparation ? 'Review entries and eligibility for this draw.' : 'Manage entries, payments and eligibility. Confirm your player lists.'), divisions: 'Set up divisions, match rules and seed order.', draws: data.privateSchedulePlanning ? 'Save a private draw for each division, then plan courts in Schedule.' : 'Create, preview and publish the draw for each division.' })[workspace]}</p></div>{workspace === 'players' && <label className="tm-field">Division<SearchableDropdown className="tm-input" value={divisionId} onChange={e => selectDivision(data.divisions.find(d => String(d.id) === e.target.value).id)}>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>}</div>
+        <div className="tm-between"><div><h2>{({ players: 'Players', divisions: 'Classes / Divisions', draws: 'Draws' })[workspace]}</h2><p className="muted">{({ players: (data.hostDrawPreparation ? 'Review entries and eligibility for this draw.' : 'Manage entries, payments and eligibility. Confirm your player lists.'), divisions: 'Set up divisions, match rules and seed order.', draws: data.privateSchedulePlanning ? 'Save a private draw for each division, then plan courts in Schedule.' : 'Create, preview and publish the draw for each division.' })[workspace]}</p></div>{(workspace === 'players' || (workspace === 'draws' && mobile)) && <label className="tm-field">Division<SearchableDropdown className="tm-input" value={divisionId} onChange={e => selectDivision(data.divisions.find(d => String(d.id) === e.target.value).id)}>{data.divisions.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</SearchableDropdown></label>}</div>
         {!division ? <div className="tm-empty">{data.hostDrawPreparation ? 'This event has no active divisions to prepare.' : 'Add divisions in Event Details to begin.'}</div> : workspace === 'divisions' ? <>
             <div className="tm-division-cards">{data.divisions.map(d => {
                 const saved = data.confirmations.find(c => c.division_id === d.id)?.configuration;
@@ -84,7 +86,7 @@ export default function Preparation({ data, workspace, selectedDivision, client,
                     <button className="tm-button quiet" aria-expanded={editingDivision && divisionId === d.id} onClick={() => { if (selectedDivision === d.id) setEditingDivision(open => !open); else selectDivision(d.id); }}>{editingDivision && divisionId === d.id ? 'Close' : 'Edit'}<ChevronRight size={13} /></button>
                 </article>;
             })}</div>{editingDivision && panel}<div className="tm-notice info">{data.hostDrawPreparation ? 'Confirm the format and seeds for each division.' : 'Each division has its own format and seeds. The schedule combines all active divisions.'}</div>
-        </> : workspace === 'draws' ? <div className="tm-draw-layout"><aside className="tm-division-rail" aria-label="Select draw division"><p className="eyebrow">Select division</p>{data.divisions.map(d => <button key={d.id} className={'tm-division-choice ' + (divisionId === d.id ? 'selected' : '')} style={{ '--division-color': colours.get(d.id)?.color }} aria-pressed={divisionId === d.id} onClick={() => selectDivision(d.id)}><strong>{d.name}</strong><small>{data.registrations.filter(r => r.division_id === d.id && r.status !== 'withdrawn').length} entries</small></button>)}</aside>{panel}</div> : panel}
+        </> : workspace === 'draws' ? <div className="tm-draw-layout">{!mobile && <aside className="tm-division-rail" aria-label="Select draw division"><p className="eyebrow">Select division</p>{data.divisions.map(d => <button key={d.id} className={'tm-division-choice ' + (divisionId === d.id ? 'selected' : '')} style={{ '--division-color': colours.get(d.id)?.color }} aria-pressed={divisionId === d.id} onClick={() => selectDivision(d.id)}><strong>{d.name}</strong><small>{data.registrations.filter(r => r.division_id === d.id && r.status !== 'withdrawn').length} entries</small></button>)}</aside>}{panel}</div> : panel}
     </div>;
 }
 
@@ -225,6 +227,7 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
     if (groups.length && !preview) matchRows.sort((a, b) => groupOrder.get(a.group_id) - groupOrder.get(b.group_id)
         || a.round_number - b.round_number || a.bracket_position - b.bracket_position);
     const previewMatches = (rotationFormat ? [] : matchRows).map(m => ({ ...m, key: m.key || m.id, entry_one: ownEntries.find(e => e.id === m.entry_one_id), entry_two: ownEntries.find(e => e.id === m.entry_two_id) }));
+    const tableMatches = previewMatches.filter(match => match.stage !== 'knockout');
     const generate = () => { try { setPreview(generateDivisionDraw(data, division.id, config, review)); setLocalError(''); setReviewed(false); } catch (e) { setLocalError(e.message); } };
     const updatePreview = revised => { setPreview(revised); setReviewed(false); };
     const formatConfirmed = Boolean(confirmation?.format_confirmed_at);
@@ -470,7 +473,16 @@ function DivisionPanel({ data, workspace, division, confirmation, draw, client, 
                 {canSwapSaved && <EditSavedOpeningPositions matches={previewMatches} busy={busy} hasCourtPlan={Boolean(data.schedule)}
                     loadReview={() => client.reviewOpeningPairing(data, draw)}
                     onSave={(review, first, second) => act(() => client.swapOpeningPairing(data, draw, review, first, second), 'Opening positions saved in the private draw.')} />}
-                {previewMatches.length > 0 && <><DrawBracketPreview matches={previewMatches} title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} /><div className="tm-table-wrap"><RecordTable sort={drawTable}>{drawTable.order(previewMatches.filter(m => m.stage !== 'knockout')).map(m => <tr key={m.id}><td>{groupOrder.has(m.group_id) && <strong>{groups[groupOrder.get(m.group_id)].name} · </strong>}{m.round_label}{numberedCourts && <> · {m.court_name || numberedCourts[m.bracket_position - 1]}</>}</td><td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td><td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td></tr>)}</RecordTable></div></>}
+                {previewMatches.length > 0 && <DrawBracketPreview matches={previewMatches}
+                    title={division.name + (preview ? ' · Draw preview' : locked ? ' · Published draw' : ' · Private draw')} />}
+                {tableMatches.length > 0 && <div className="tm-table-wrap"><RecordTable sort={drawTable}>
+                    {drawTable.order(tableMatches).map(m => <tr key={m.id}>
+                        <td>{groupOrder.has(m.group_id) && <strong>{groups[groupOrder.get(m.group_id)].name} · </strong>}{m.round_label}
+                            {numberedCourts && <> · {m.court_name || numberedCourts[m.bracket_position - 1]}</>}</td>
+                        <td>{m.entry_one?.team_name || 'Awaiting qualifier'}</td>
+                        <td>{m.entry_two?.team_name || 'Awaiting qualifier'}</td>
+                    </tr>)}
+                </RecordTable></div>}
                 {!hostRotation && (preview?.rotation || draw?.scoring_rules?.americano) && <RotationPreview state={preview?.rotation || draw.scoring_rules.americano} />}
                 {draw?.status === 'draft' && !preview && ready && !needsFreshDraft && <>
                     {playersWithoutProfiles.length > 0 && <details className="tm-notice">

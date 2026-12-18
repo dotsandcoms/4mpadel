@@ -22,11 +22,11 @@ import { supabase } from '../../supabaseClient';
 import { adminPublicEventUrl } from '../../utils/adminPublicLinks.js';
 import { reviewedWeeklyMembers, scopeWeeklyOccurrence } from '../../utils/calendarWeeklySeries.js';
 import { weeklyEventDraftRequest } from '../../utils/weeklyEventDrafts.js';
-import { uploadToGallery, uploadEventAsset } from '../../utils/eventMedia';
+import { getEventMediaWarning, uploadToGallery, uploadEventAsset } from '../../utils/eventMedia';
 import { uploadOrganisationEventAttachment } from '../../utils/organisationEventAttachments.js';
 import { useClubs } from '../../hooks/useClubs';
 import { useAdminPermissions } from '../../hooks/useAdminPermissions';
-import { getDefaultBackgroundForStatus } from '../../utils/imageUtils.admin.js';
+import { getDefaultBackgroundForStatus, getEventImage } from '../../utils/imageUtils.admin.js';
 import { buildRankedinTournamentUrl, downloadRankedinSkipReport, extractRankedinId } from '../../utils/rankedinLink.admin.js';
 import { loadGoogleMaps } from '../../utils/googleMaps';
 import RichTextEditor from './EventRichTextEditor';
@@ -2079,11 +2079,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                 }
             });
         }
-        if (!form.custom_image_url) {
-            warnings.push(form.is_weekly || form.sapa_status === 'None'
-                ? 'No custom poster uploaded — a default hero will be used'
-                : 'No custom poster uploaded — SAPA tier default hero will be used on the site');
-        }
+        const mediaWarning = getEventMediaWarning(form);
+        if (mediaWarning) warnings.push(mediaWarning);
         if (!form.is_weekly && !form.organiser_badge_text?.trim() && form.sapa_status && form.sapa_status !== 'None') {
             warnings.push('No event subtitle / badge text set');
         }
@@ -5246,8 +5243,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                                     <p className="text-gray-400 text-xs font-bold uppercase tracking-wide">Event Summary</p>
                                     <div className="flex gap-4">
                                         <img
-                                            src={form.custom_image_url || getDefaultBackgroundForStatus(form.sapa_status)}
-                                            alt="Poster"
+                                            src={getEventImage(form)}
+                                            alt="Event image"
                                             className="w-24 h-32 object-cover rounded-lg border border-white/10 shrink-0"
                                         />
                                         <div className="min-w-0 flex-1 space-y-2 text-sm">
@@ -5513,8 +5510,8 @@ const EventBuilder = ({ isOpen, onClose, onSaved, editingEvent = null, initialDa
                             onClick={(e) => e.stopPropagation()}
                         >
                             <img
-                                src={form.custom_image_url || getDefaultBackgroundForStatus(form.sapa_status)}
-                                alt="Poster"
+                                src={getEventImage(form)}
+                                alt="Event image"
                                 className="w-full h-48 object-cover"
                             />
                             <div className="p-4 space-y-2">

@@ -116,6 +116,7 @@ async function openHostBuilder(t, league = false) {
     stdin: { resolveDir: process.cwd(), loader: 'jsx', contents: `
       import { createRoot } from 'react-dom/client';
       import Full from './src/components/admin/EventBuilder.admin.jsx';
+      import Legacy from './src/components/admin/EventBuilder.jsx';
       import Quick from './src/components/admin/QuickEventBuilder.admin.jsx';
       const props = { organisation: { id: 'host', name: 'Host' }, theme: 'preview', isOpen: true, beforeSave: async () => true };
       const event = { event_name: 'Fixture Open', start_date: '2027-03-22', end_date: '2027-03-22',
@@ -124,6 +125,10 @@ async function openHostBuilder(t, league = false) {
       const root = createRoot(document.getElementById('app'));
       window.quick = () => root.render(<Quick {...props} editingEvent={event} />);
       window.edit = () => root.render(<Full {...props} editingEvent={{...event, id: 16, allow_payments_after_close: true}} initialSection="Registration" />);
+      window.editMedia = (legacy, id, media) => {
+        const Builder = legacy ? Legacy : Full;
+        root.render(<Builder key={id} {...props} editingEvent={{ ...event, id, sapa_status: 'Silver', ...media }} />);
+      };
       window.showBuilder = showForm => root.render(<Full {...props} initialTeamLeague={${league}}
         renderEditor={showForm ? undefined : editor => { window.full = editor; return null; }} />);
       window.showBuilder(false);
@@ -164,6 +169,39 @@ async function openHostBuilder(t, league = false) {
   const step = label => page.evaluate(label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label).click(), label);
   return { page, errors, step };
 }
+
+test('both event builders recognise poster uploads and preview the cover or poster image', { timeout: 35000 }, async t => {
+  const { page, errors, step } = await openHostBuilder(t);
+  const poster = '/sa-grand-tour-2027.jpg';
+  const cover = '/cover.jpg';
+  const cases = [
+    [{ poster_image_url: poster }, poster],
+    [{ poster_image_url: poster, custom_image_url: cover }, cover],
+    [{ custom_image_url: cover }, cover],
+    [{ poster_document_url: '/poster.pdf' }, null],
+    [{}, null],
+  ];
+  for (const legacy of [false, true]) {
+    for (const [id, [media, image]] of cases.entries()) {
+      await page.evaluate((...args) => window.editMedia(...args), legacy, id + 1, media);
+      await page.waitForFunction(() => document.querySelector('input[name="event_name"]')?.value === 'Fixture Open');
+      await step('Review & Publish');
+      await page.waitForFunction(() => document.body.innerText.includes('Event Summary'));
+      const warnings = await page.$$eval('li', items => items.map(item => item.textContent).join(' '));
+      if (Object.keys(media).length) assert.doesNotMatch(warnings, /poster|cover photo|default hero/i);
+      else assert.match(warnings, /no cover photo or poster/i);
+      await step('Preview Event Card');
+      await page.waitForFunction(() => document.body.innerText.includes('Close Preview'));
+      const sources = await page.$$eval('img[alt="Event image"]', images => images.map(img => img.getAttribute('src')));
+      assert.equal(sources.length, 2);
+      for (const source of sources) {
+        if (image) assert.equal(source, image);
+        else assert.match(source, /silver_bg\.jpg/);
+      }
+    }
+  }
+  assert.deepEqual(errors, []);
+});
 
 test('a league can request SAPA approval with no ranking tier or winner points', { timeout: 35000 }, async t => {
   const { page, errors, step } = await openHostBuilder(t, true);

@@ -1,3 +1,4 @@
+import RecordTable from '../RecordTable.jsx';
 import { useTableSort } from '../useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 
@@ -97,11 +98,10 @@ export default function HostRotationSchedule({ data, draw, client, act, busy }) 
         {error && <p role="alert" className="tm-notice">{error}</p>}
         {preview && preview.bookings.length === 0 && <p role="status">Every rotation match already has a court time.</p>}
         {preview?.bookings.length > 0 && <>
-            <div className="tm-table-wrap"><table aria-label="Reviewed rotation court times">
-                <thead><tr>{table.headers}</tr></thead>
-                <tbody>{table.order(preview.bookings).map(row => <tr key={row.matchId}><td>{row.round}</td><td>{row.wave}</td><td>{row.court}</td>
-                    <td>{SAST.format(new Date(row.starts))}</td><td>{SAST.format(new Date(row.finishes))}</td></tr>)}</tbody>
-            </table></div>
+            <div className="tm-table-wrap"><RecordTable sort={table} aria-label="Reviewed rotation court times">
+                {table.order(preview.bookings).map(row => <tr key={row.matchId}><td>{row.round}</td><td>{row.wave}</td><td>{row.court}</td>
+                    <td>{SAST.format(new Date(row.starts))}</td><td>{SAST.format(new Date(row.finishes))}</td></tr>)}
+            </RecordTable></div>
             <div className="tm-actions">
                 <button className="tm-button primary" disabled={busy} onClick={async () => {
                     await act(() => client.applyRotationSchedule(data, draw, Number(minutes), Number(rest), preview.review),
