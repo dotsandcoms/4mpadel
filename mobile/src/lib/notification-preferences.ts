@@ -10,6 +10,7 @@ export const NOTIFICATION_GROUPS: { title: string; items: { key: NotificationTog
     { key: 'admin_broadcast', label: '4M Padel announcements', detail: 'News and updates sent by the 4M Padel team.' },
   ] },
   { title: 'Your account and entries', items: [
+    { key: 'new_follower', label: 'New followers', detail: 'When someone follows your player profile.' },
     { key: 'registration_complete', label: 'Account registration', detail: 'Confirmation when your player profile is created.' },
     { key: 'event_registration', label: 'Tournament entries', detail: 'Confirmation when you enter a tournament.' },
     { key: 'division_changed', label: 'Division changes', detail: 'Updates to the division you’re playing in.' },

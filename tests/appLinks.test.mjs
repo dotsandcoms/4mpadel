@@ -30,6 +30,7 @@ test('published share URLs route to their native screens on warm open and surviv
     ['/rankings', '/rankings?view=Rankings'],
     ['/calendar/rockets-cup', '/events/rockets-cup'],
     ['/clubs/rocket-ballito', '/clubs/rocket-ballito'],
+    ['/americano/00000000-0000-4000-8000-000000000001', '/americano/00000000-0000-4000-8000-000000000001'],
     ['/pro/results?event=123', '/pro/tournament/123?tab=matches'],
   ]) {
     assert.equal(links.sharedLinkDestination(`https://4mpadel.co.za${path}`), destination);
@@ -51,7 +52,10 @@ test('the web association files match the native app identifiers and verified UR
   assert.match(android.target.sha256_cert_fingerprints[0], /^(?:[0-9A-F]{2}:){31}[0-9A-F]{2}$/);
   assert.deepEqual(android.relation, ['delegate_permission/common.handle_all_urls']);
   assert.equal(filter.autoVerify, true);
-  assert.deepEqual(filter.data.map(({ path, pathPrefix }) => path ?? `${pathPrefix}*`), components.map((entry) => entry['/']));
+  const androidPaths = filter.data.map(({ path, pathPrefix }) => path ?? `${pathPrefix}*`);
+  const iosPaths = components.map(entry => entry['/']);
+  assert.deepEqual(iosPaths.filter(path => path !== '/americano/*'), androidPaths);
+  assert.ok(iosPaths.includes('/americano/*'));
   for (const { host, scheme } of filter.data) {
     assert.equal(scheme, 'https');
     assert.ok(expo.ios.associatedDomains.includes(`applinks:${host}`));

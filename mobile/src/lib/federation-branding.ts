@@ -3,6 +3,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 export type FederationBranding = {
   name: string;
   shortName: string;
+  slug: string;
   logoUrl: string;
 };
 
@@ -17,13 +18,13 @@ const sapaTiers = new Set(['bronze', 'silver', 'gold', 's gold', 'super gold', '
 
 export async function fetchPublishedFederationBranding(client: SupabaseClient, federationId?: string | null): Promise<FederationBranding | null> {
   const query = client.from('federations')
-    .select('name, short_name, logo_url')
+    .select('name, short_name, slug, logo_url')
     .eq('status', 'published');
   const { data, error } = await (federationId ? query.eq('id', federationId) : query.eq('slug', 'sapa')).maybeSingle();
   if (error || !data) return null;
   const logoUrl = data.logo_url?.trim();
   if (!logoUrl) return null;
-  return { name: data.name, shortName: data.short_name || data.name, logoUrl };
+  return { name: data.name, shortName: data.short_name || data.name, slug: data.slug, logoUrl };
 }
 
 export async function fetchEventFederationBranding(client: SupabaseClient, event: EventFederationFields) {

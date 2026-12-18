@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
-function load(file) {
+function load(file, dependencies = {}) {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
-    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, require: () => ({}) });
+    { module: mod, exports: mod.exports, Date, Map, Promise, Intl, URL, URLSearchParams, require: name => dependencies[name] || {} });
   return mod.exports;
 }
 
@@ -40,6 +40,29 @@ const { resultHighlight, resultHighlights, resultPortraits, resultHighlightKey }
 const { createHomePortraitCache } = load('src/lib/home-pro-portraits.ts');
 const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no; }); return { promise, resolve, reject }; };
 
+test('On now excludes cancelled and Bronze events and keeps events without a tier', async () => {
+  const { createClient } = require('@supabase/supabase-js');
+  const mod = { exports: {} }, requests = [];
+  const rows = [null, 'Gold', 'Bronze', ' bRoNzE '].map((sapa_status, index) => ({
+    id: index + 1, sapa_status, start_date: '2000-01-01', end_date: '2099-12-31',
+  }));
+  const supabase = createClient('https://example.test', 'test-key', {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: async url => { requests.push(new URL(url)); return Response.json(rows); } },
+  });
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/home.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { module: mod, exports: mod.exports, require: id => id === '@/lib/supabase' ? { supabase } : {} });
+
+  const events = await mod.exports.fetchHappeningNow(true);
+
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].pathname, '/rest/v1/calendar');
+  const filters = requests[0].searchParams.getAll('or');
+  assert.ok(filters.includes('(event_status.is.null,event_status.not.in.(cancelled,canceled))'));
+  assert.ok(filters.includes('(sapa_status.is.null,sapa_status.not.ilike.bronze)'));
+  assert.deepEqual(Array.from(events, event => event.id), [1, 2]);
+});
+
 test('Premier Padel news uses official photos and renders published story blocks as native text', () => {
   const mod = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/premier-news.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
@@ -71,33 +94,82 @@ test('Premier Padel news uses official photos and renders published story blocks
   for (const value of [['tour-final'], '../other', 'https://example.com/story', 'tour?other']) assert.equal(isPremierNewsSlug(value), false);
 });
 
-test('Home card controls follow arrow presses and swipes and hide when all cards fit', () => {
-  const mod = { exports: {} }, offsets = [];
+test('Home carousels show a little of the next card and track swipes without a footer', () => {
+  const mod = { exports: {} };
   let page = 0;
   const modules = {
     react: {
-      useState: initial => initial === 0 ? [page, next => { page = next; }] : [initial, () => {}],
-      useRef: () => ({ current: { scrollToOffset: ({ offset }) => offsets.push(offset) } }),
+      useState: initial => initial === 0 ? [page, next => { page = next; }] : [typeof initial === 'function' ? initial() : initial, () => {}],
+      useEffect: () => {},
+    },
+    'react/jsx-runtime': { jsx: (type, props) => ({ type, props }) },
+    'react-native': { Animated: { Value: class {} }, FlatList: 'FlatList', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
+  };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/swipe-cards.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { module: mod, exports: mod.exports, require: name => modules[name] });
+  const rail = (items = [1, 2], compact = false) => mod.exports.SwipeCards({ items, compact, itemKey: String, renderCard: () => null }).props.children;
+  const list = rail();
+  assert.equal(list.type, 'FlatList');
+  assert.equal(list.props.horizontal, true);
+  assert.equal(list.props.scrollEnabled, true);
+  assert.equal(360 - list.props.snapToInterval, 27);
+  assert.equal(list.props.renderItem({ item: 1, index: 0 }).props.style.width, 321);
+  list.props.onScrollEndDrag({ nativeEvent: { contentOffset: { x: 320 }, targetContentOffset: { x: 333 } } });
+  assert.equal(rail().props.extraData, 1);
+  assert.equal(rail([1]).props.scrollEnabled, false);
+  assert.equal(rail([1, 2], true).props.scrollEnabled, false);
+});
+
+test('Spotlight exposes the next card and nudges once without advancing the page', () => {
+  const mod = { exports: {} };
+  let page = 0, dismissed = false, effect, steps, finishHint;
+  const modules = {
+    react: {
+      useState: initial => {
+        if (initial === 0) return [page, next => { page = next; }];
+        if (initial === false) return [dismissed, next => { dismissed = next; }];
+        return [typeof initial === 'function' ? initial() : initial, () => {}];
+      },
+      useEffect: next => { effect = next; },
     },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': { FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }) },
+    'react-native': {
+      Animated: {
+        View: 'AnimatedView', Value: class { setValue() {} }, delay: duration => duration,
+        timing: (_offset, config) => config.toValue,
+        sequence: values => ({ start(callback) { steps = values; finishHint = callback; }, stop() {} }),
+      },
+      Easing: { inOut: () => {} }, I18nManager: { isRTL: false }, Platform: { OS: 'ios' },
+      FlatList: 'FlatList', Text: 'Text', View: 'View', useWindowDimensions: () => ({ width: 400, fontScale: 1 }),
+    },
     './home-action': { HomeAction: 'HomeAction' },
     '@/theme/tokens': { lightBrand: {} },
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/swipe-cards.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name] });
-  const rail = (items = [1, 2], compact = false) => mod.exports.SwipeCards({ items, compact, itemKey: String, renderCard: () => null }).props.children;
-  const [list, controls] = rail();
-  const [previous, counter, next] = controls.props.children;
-  assert.equal(previous.props.disabled, true);
-  assert.equal(counter.props.accessibilityLabel, 'Card 1 of 2');
-  next.props.onPress();
-  assert.deepEqual(offsets, [356]);
-  assert.equal(rail()[1].props.children[2].props.disabled, true);
-  list.props.onScrollEndDrag({ nativeEvent: { contentOffset: { x: 320 }, targetContentOffset: { x: 0 } } });
-  assert.equal(rail()[1].props.children[1].props.accessibilityLabel, 'Card 1 of 2');
-  assert.equal(rail([1])[1], false);
-  assert.equal(rail([1, 2], true)[1], false);
+  const rail = (items, animate) => mod.exports.SwipeCards({ items, peek: { animate }, itemKey: String, renderCard: () => null }).props.children;
+
+  assert.equal(rail([1], true).props.renderItem({ item: 1, index: 0 }).props.style.width, 360);
+  assert.equal(effect(), undefined);
+  const list = rail([1, 2, 3], true);
+  assert.equal(list.type, 'FlatList');
+  assert.equal(list.props.scrollEnabled, true);
+  assert.equal(list.props.snapToInterval, 333);
+  assert.equal(360 - list.props.snapToInterval, 27);
+  const cleanup = effect();
+  assert.deepEqual(Array.from(steps), [600, -10, 2, 0]);
+  assert.equal(page, 0);
+  finishHint({ finished: true });
+  cleanup();
+  rail([1, 2, 3], true);
+  assert.equal(effect(), undefined);
+  list.props.onMomentumScrollEnd({ nativeEvent: { contentOffset: { x: 333 } } });
+  assert.equal(rail([1, 2, 3], false).props.extraData, 1);
+  assert.equal(effect(), undefined);
+  page = 0;
+  dismissed = false;
+  rail([1, 2], false);
+  assert.equal(effect(), undefined);
 });
 
 test('Home offers Following in the native picker while the event calendar keeps its two circuits', () => {
@@ -116,35 +188,57 @@ test('Home offers Following in the native picker while the event calendar keeps 
   assert.equal(selected.length, 3);
 });
 
+const shortcutModules = {
+  'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, Pressable: 'Pressable', View: 'View', Text: 'Text' },
+  './home-action.types': { homeIcons: {} },
+  'expo-symbols': { SymbolView: 'SymbolView' },
+  './sapa/emblem': { SapaEmblem: 'SapaEmblem' },
+  '@/theme/tokens': { lightBrand: {} },
+};
+
 for (const [source, expected] of [
-  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/license', '/clubs']],
+  ['4m', ['/search?category=events', '/coaches', '/rankings?view=Rankings&source=4m', '/federations/sapa', '/clubs']],
   ['international', ['/calendar?circuit=pro', '/pro/live', '/rankings?view=Rankings&source=pro', '/rankings?view=Discover&source=pro', '/rankings?view=Following&source=pro']],
 ]) test(`${source} Home shortcut presses open the appropriate source and screen`, () => {
   const mod = { exports: {} }, opened = [];
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { module: mod, exports: mod.exports, require: id => id === 'react/jsx-runtime' ? { jsx: (type, props) => ({ type, props }), Fragment: 'Fragment' } : { HomeAction: 'HomeAction' } });
+    { module: mod, exports: mod.exports, require: id => id === 'react/jsx-runtime' ? { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }), Fragment: 'Fragment' } : shortcutModules[id] });
   const tree = mod.exports.HomeShortcuts({ source, onOpen: path => opened.push(path) });
   assert.equal(tree.props.children.length, 5);
+  const slot = tree.props.children[0].props.style;
+  assert.equal(slot.flexBasis, 0);
+  assert.equal(slot.flexGrow, 1);
+  assert.ok(tree.props.children.every(action => action.props.style === slot));
+  if (source === '4m') {
+    const sapa = tree.props.children[3];
+    assert.equal(sapa.props.accessibilityLabel, 'SAPA');
+    assert.equal(sapa.props.children[0].props.children.props.children[0].type, 'SapaEmblem');
+  }
   for (const action of tree.props.children) action.props.onPress();
   assert.deepEqual(opened, expected);
 });
 
-function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } = {}) {
+function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, notices = [], payments = [], nextMatch = null } = {}) {
   const mod = { exports: {} }, navigated = [], pushed = [];
   const empty = { data: null, loading: false, error: false };
-  const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip'].map(name => [name, empty]));
+  const feed = Object.fromEntries(['profile', 'following', 'payments', 'schedule', 'matches', 'spotlight', 'happening', 'results', 'media', 'tour', 'fixtures', 'live', 'fip', 'notices', 'fixturesOwn', 'clubs', 'tournamentUpdates'].map(name => [name, empty]));
   const article = { slug: 'tour-final', title: 'The tour final' };
   feed.profile = { ...empty, data: player };
+  feed.fixturesOwn = { ...empty, data: nextMatch ? [nextMatch] : [] };
   feed.news = { ...empty, data: [article] };
+  feed.notices = { ...empty, data: notices };
+  feed.payments = { ...empty, data: payments };
   let stateIndex = 0;
   const modules = {
     react: { useState: value => [stateIndex++ === 0 ? tab ?? value : value, () => {}], useMemo: fn => fn(), useRef: current => ({ current }), useEffect() {} },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
-    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, View: 'View', Animated: { FlatList: 'FlatList', Value: class {}, event: () => () => {} }, RefreshControl: 'RefreshControl' },
+    'react-native': { Platform: { OS: 'ios' }, StyleSheet: { create: styles => styles }, View: 'View', FlatList: 'FlatList', RefreshControl: 'RefreshControl' },
     'expo-router': { useRouter: () => ({ push: path => pushed.push(path) }), useNavigation: () => ({ navigate: (name, params) => navigated.push({ name, params }) }) },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0 }) },
     '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
     '@/hooks/use-home-feed': { useHomeFeed: (_source, enabled) => ({ ...feed, signedIn, active: enabled, screenActive: true, completion: empty, clubArea: empty }) },
+    '@/hooks/use-home-activity': { useHomeActivity: () => ({ updates: notices, seen: new Set(), read: new Set(), ready: true, pendingCount: 0, markRead() {} }) },
+    '@/lib/home-activity': { followingHomeUpdate() {}, ownMatchUpdate: update => update, clubHomeUpdate() {}, mergeHomeUpdates: personal => personal, groupHomeUpdates: () => ({ fresh: [], recent: [] }), nextHomeFixture: () => nextMatch },
     '@/hooks/use-home-conditions': { useHomeConditions: () => ({ location: null, weather: null }) },
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
@@ -164,12 +258,28 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false } 
 
 test('Home requires missing player details across feed tabs and return visits', () => {
   const player = { id: 73, name: 'Example Player', region: null, nationality: null, gender: null, category: 'Open', home_club: 'Club', racket_brand: 'Brand', contact_number: '0123456789', court_side: 'either', playing_hand: 'right', bio: 'Player' };
-  const { screen, pushed } = homeScreenFixture(undefined, player);
+  const payment = { kind: 'payment', title: 'Complete payment', subtitle: 'Jhb North Masters' };
+  const { screen, pushed } = homeScreenFixture(undefined, player, { payments: [payment] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const header = list.props.ListHeaderComponent;
-  const picker = header.props.children.find(child => child?.props?.id === 'home.feed').props.children;
-  assert.equal(picker.props.value, '4m');
-  const reminder = header.props.children.find(child => child?.type === 'ProfileCompletionBanner');
+  const top = header.props.children.filter(Boolean);
+  const feedTarget = top.at(-1).props.children;
+  assert.equal(feedTarget.props.id, 'home.feed');
+  const picker = feedTarget.props.children;
+  assert.equal(picker.props.value, 'for-you');
+  assert.deepEqual(Array.from(picker.props.options, option => option.label), ['For You', 'Following', 'Premier Padel']);
+  assert.deepEqual(Array.from(top, child => child.type === 'View' ? child.props.children?.type : child.type), [
+    'ContextualTip', 'HomeActionBanner', 'HomeIdentity', 'ProfileCompletionBanner',
+    'HomeAction', 'TourTarget',
+  ]);
+  assert.equal(top[1].props.actions[0], payment);
+  assert.equal(list.props.data.includes('account'), false);
+  assert.deepEqual(Array.from(list.props.data.slice(0, 3)), ['first-updates', 'shortcuts', 'spotlight']);
+  assert.ok(screen.props.children.some(child => child?.type === 'HomeUpdateBanner'));
+  assert.equal(screen.props.children.some(child => child?.type === 'HomeSky'), false);
+  const americano = top.find(child => child?.props?.children?.props?.label === 'Quick Americano').props.children;
+  assert.equal(typeof americano.props.onPress, 'function');
+  const reminder = top.find(child => child?.type === 'ProfileCompletionBanner');
   assert.deepEqual(Array.from(reminder.props.missing), ['Region', 'Nationality', 'Gender']);
   const modal = screen.props.children.find(child => child?.type === 'ProfileCompletionPrompt');
   assert.equal(modal.props.onDismiss, undefined);
@@ -190,22 +300,24 @@ test('the Home prompt sends a signed-in account without a player to Your details
   assert.equal(pushed[0].params.after, 'profile');
 });
 
-test('FIP Home shortcuts and news open their destinations inside the app', () => {
-  const { screen, runtime, navigated, pushed } = homeScreenFixture('international', { id: 73 });
+test('Premier filter retains local shortcuts, results and media alongside international news', () => {
+  const { screen, runtime, navigated, pushed } = homeScreenFixture('premier', { id: 73 });
   const shortcuts = { exports: {} };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/home-shortcuts.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : { HomeAction: 'HomeAction' } });
+    { module: shortcuts, exports: shortcuts.exports, require: id => id === 'react/jsx-runtime' ? runtime : shortcutModules[id] });
   const list = screen.props.children.find(child => child?.type === 'FlatList');
   const shortcutProps = list.props.renderItem({ item: 'shortcuts' }).props.children.props;
-  assert.equal(shortcutProps.source, 'international');
+  assert.equal(shortcutProps.source, '4m');
+  assert.equal(list.props.data.at(-1), 'media');
+  assert.equal(list.props.renderItem({ item: 'results' }).props.title, 'Latest results');
+  assert.equal(list.props.renderItem({ item: 'media' }).props.title, 'Around the Court');
   const actions = shortcuts.exports.HomeShortcuts(shortcutProps).props.children;
   actions[0].props.onPress();
-  actions[3].props.onPress();
+  actions[2].props.onPress();
   assert.deepEqual(JSON.parse(JSON.stringify(navigated)), [
-    { name: '(calendar)', params: { screen: 'calendar', params: { circuit: 'pro', timing: 'upcoming' } } },
-    { name: 'rankings', params: { view: 'Discover', source: 'pro', query: '', gender: 'all' } },
+    { name: 'rankings', params: { view: 'Rankings', source: '4m', query: '', gender: 'all' } },
   ]);
-  assert.equal(pushed.length, 0);
+  assert.deepEqual(pushed, ['/search?category=events']);
   const header = screen.props.children.find(child => child?.props?.children?.type === 'HomeHeader').props.children;
   assert.equal(header.props.followers.playerId, '73');
   header.props.followers.onPress();
@@ -214,6 +326,7 @@ test('FIP Home shortcuts and news open their destinations inside the app', () =>
   news.props.children.props.onOpen('tour-final');
   news.props.onMore();
   assert.deepEqual(JSON.parse(JSON.stringify(pushed)), [
+    '/search?category=events',
     { pathname: '/followers', params: { playerId: '73' } },
     { pathname: '/pro/news', params: { slug: 'tour-final' } },
     { pathname: '/pro/news', params: {} },
@@ -590,7 +703,7 @@ function homeHarness() {
   };
   vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/hooks/use-home-feed.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
     { module: mod, exports: mod.exports, require: name => modules[name], Date, Promise,
-      setInterval(fn) { const timer = { fn }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
+      setInterval(fn, period) { const timer = { fn, period }; timers.add(timer); return timer; }, clearInterval(timer) { timers.delete(timer); } });
   const render = () => { cursor = 0; return mod.exports.useHomeFeed(source, enabled); };
   const flush = async () => { for (let i = 0; i < 16; i++) { render(); while (effects.length) effects.shift()(); await Promise.resolve(); } return render(); };
   return { calls, timers, payments, render, flush, setSource: value => { source = value; }, setActive: value => { active = value; }, setEnabled: value => { enabled = value; }, account: id => auth('SIGNED_IN', { user: { id, email: `${id}@example.com` } }) };
@@ -602,7 +715,10 @@ test('Home mounts safely before auth is ready and displays spotlight before a sl
   assert.equal(state.spotlight.data[0].id, 1);
   assert.equal(state.payments.loading, true);
   assert.equal(app.calls.some(([name]) => name === 'snapshot' || name === 'live' || name === 'news'), false);
-  assert.equal(app.timers.size, 0);
+  assert.deepEqual([...app.timers].map(timer => timer.period), [90000]);
+  const calls = app.calls.filter(([name]) => name === 'spotlight').length;
+  [...app.timers][0].fn(); await app.flush();
+  assert.equal(app.calls.filter(([name]) => name === 'spotlight').length, calls + 1);
   app.payments.resolve([]); await app.flush();
 });
 test('switching source loads international news and scores once and stops its live timer when blurred', async () => {
@@ -615,7 +731,7 @@ test('switching source loads international news and scores once and stops its li
   const count = app.calls.length;
   app.setActive(true); await app.flush();
   assert.equal(app.calls.length, count); // Fresh resources are reused on focus.
-  app.setSource('4m'); await app.flush(); assert.equal(app.timers.size, 0);
+  app.setSource('4m'); await app.flush(); assert.deepEqual([...app.timers].map(timer => timer.period), [90000]);
   app.payments.resolve([]); await app.flush();
 });
 test('the first render after an auth change masks all old-account resource state', async () => {
@@ -757,4 +873,187 @@ test('Final details opens that division and match rather than defaulting to Men�
   assert.equal(routes[0].params.match, '7038000');
   assert.equal(routes[0].params.drawSource, 'rankedin');
   assert.equal(routes[0].params.tab, 'Results');
+});
+
+const routing = load('src/lib/notification-routing.ts', {
+  './notification-events': load('src/lib/notification-events.ts'),
+});
+const activity = load('src/lib/home-activity.ts', {
+  './following-feed': load('src/lib/following-feed.ts', { './notification-routing': routing }),
+  './notification-routing': routing, './home-feed': load('src/lib/home-feed.ts'),
+  './home-draw-fixtures': load('src/lib/home-draw-fixtures.ts'),
+  './pro-padel': load('src/lib/pro-padel.ts'), './matches': load('src/lib/matches.ts'),
+});
+const opening = Date.parse('2026-12-15T06:00:00Z');
+const testMatch = '2ddd1892-4473-4c43-8f35-b207db82fe1a';
+const testDivision = '56001ecc-44c9-4197-b87f-c315ec659d35';
+const follow = (id, kind, path, payload = {}, timestamp = opening) => ({
+  id, kind, path, payload, title: 'A published update', body: '', occurredAt: new Date(timestamp).toISOString(),
+});
+
+test('Home routes draws, registrations, match results and schedule changes directly to their context', () => {
+  const draw = activity.followingHomeUpdate(follow('draw', 'tournament', `/events/8?division=${testDivision}&tab=Draws`,
+    { update_type: 'draw', event_name: 'Invitational' }));
+  assert.equal(draw.path, `/events/8?division=${testDivision}&tab=Draws`);
+  const entry = activity.followingHomeUpdate(follow('opening', 'tournament', '/events/8', { update_type: 'registration_open' }));
+  assert.equal(entry.path, '/events/register?id=8');
+  const club = activity.clubHomeUpdate({ id: 8, event_name: 'Invitational', registration_opens_at: new Date(opening).toISOString() });
+  assert.equal(activity.mergeHomeUpdates([entry], [], [club]).length, 1);
+  assert.equal(entry.version, club.version);
+  const result = activity.followingHomeUpdate(follow('result', 'result', `/events/8?division=${testDivision}&match=${testMatch}`,
+    { event_name: 'Invitational', teams: ['A / B', 'C / D'], scores: [[6, 2]], winner: 0 }));
+  assert.match(result.path, /tab=Results/);
+  assert.equal(new URLSearchParams(result.path.split('?')[1]).get('match'), testMatch);
+  const alert = { id: 'alert', type: 'schedule_changed', title: 'Match schedule changed',
+    created_at: new Date(opening).toISOString(), body: 'Final: 15 Dec 09:30 on Court 1 → 15 Dec 10:00 on Court 2.',
+    path: `/events/8?match=${testMatch}` };
+  const own = activity.ownMatchUpdate(alert);
+  assert.equal(own.detail, alert.body);
+  assert.equal(own.path, `/events/8?match=${testMatch}&tab=Draws`);
+  assert.equal(activity.ownMatchUpdate({ ...alert, read_at: alert.created_at }), null);
+  assert.equal(activity.ownMatchUpdate({ ...alert, path: '/events/8' }), null);
+});
+
+test('A sixth event result shows one new result and retains the previous five in the group', () => {
+  const updates = Array.from({ length: 6 }, (_, i) => activity.followingHomeUpdate(follow(`result-${i}`, 'result', '/events/8', {
+    event_name: 'Invitational',
+  }, opening + i)));
+  const seen = new Set(updates.slice(0, 5).map(update => update.version));
+  const groups = activity.groupHomeUpdates(updates, 'for-you', seen, opening - 1, opening + 7);
+  assert.equal(groups.fresh.length, 1);
+  assert.equal(groups.fresh[0].newCount, 1);
+  assert.deepEqual(Array.from(groups.fresh[0].updates, item => item.id), ['result-5', 'result-4', 'result-3', 'result-2', 'result-1', 'result-0']);
+  seen.add(updates[5].version);
+  assert.equal(activity.groupHomeUpdates(updates, 'for-you', seen, opening - 1, opening + 7).recent.length, 1);
+});
+
+test('For You mixes followed updates and a recent Premier final, with honest highlights on quiet visits', () => {
+  const finals = activity.premierHomeUpdate({ id: 2, tournamentId: 3, tournamentName: 'Finals', status: 'finished',
+    teams: [[{ name: 'Galán' }, { name: 'Chingotto' }], []], winner: 'team_1', score: [[6, 2]], round: 1, playedAt: new Date(opening).toISOString() });
+  const followed = Array.from({ length: 4 }, (_, i) => activity.followingHomeUpdate(follow(`draw-${i}`, 'tournament', `/events/${8 + i}`,
+    { update_type: 'draw' }, opening + i)));
+  const updates = activity.mergeHomeUpdates(followed, [finals], []);
+  const first = activity.groupHomeUpdates(updates, 'for-you', new Set(), opening - 1, opening + 10);
+  assert.equal(first.fresh[2].updates[0].path, '/pro/match/2');
+  assert.equal(activity.groupHomeUpdates(updates, 'following', new Set(), opening - 1, opening + 10).fresh.length, 4);
+  assert.equal(activity.groupHomeUpdates(updates, 'premier', new Set(), opening - 1, opening + 10).fresh.length, 1);
+  const quiet = activity.groupHomeUpdates(updates, 'for-you', new Set(), opening + 9, opening + 10);
+  assert.equal(quiet.fresh.length, 0);
+  assert.ok(quiet.recent.some(card => card.updates[0].final));
+});
+
+test('Next match skips past and live fixtures and shows the scheduled court and opponent', () => {
+  const next = { id: testMatch, eventId: '8', kind: 'tournament', eventName: 'Invitational', court: 'Court 2',
+    startsAt: '2026-12-15T07:30:00Z', status: 'scheduled', playerTeam: 2, teamOne: ['A', 'B'], teamTwo: ['C', 'D'] };
+  const card = activity.nextHomeFixture([{ ...next, status: 'live' }, next], opening);
+  assert.match(card.detail, /09:30.*Court 2.*vs A & B/);
+  assert.equal(card.path, `/events/8?tab=Draws&match=${testMatch}`);
+  assert.equal(activity.nextHomeFixture([next], Date.parse(next.startsAt) + 1), null);
+});
+
+test('New Home activity waits for the player to apply it and preserves read state per account', async () => {
+  const React = require('react');
+  const { act, create } = require('react-test-renderer');
+  global.IS_REACT_ACT_ENVIRONMENT = true;
+  const storage = new Map();
+  const { useHomeActivity } = load('src/hooks/use-home-activity.ts', {
+    react: React,
+    '@react-native-async-storage/async-storage': {
+      async getItem(key) { return storage.get(key); },
+      async setItem(key, value) { storage.set(key, value); },
+    },
+    '@/lib/home-activity': activity,
+  });
+  const at = Date.now() - 500;
+  const venue = id => activity.followingHomeUpdate(follow(id, 'result', '/events/8', { event_name: 'Invitational' }, at));
+  const first = venue('five'), sixth = venue('six');
+  let state, tree;
+  function Preview({ owner, updates }) {
+    state = useHomeActivity(owner, true, true, updates, 'for-you');
+    return null;
+  }
+  try {
+    await act(async () => { tree = create(React.createElement(Preview, { owner: 'a', updates: [first] })); });
+    assert.equal(state.updates.length, 1);
+    await act(async () => { state.markRead(first.version); });
+    await act(async () => { tree.update(React.createElement(Preview, { owner: 'a', updates: [first, sixth] })); });
+    assert.deepEqual(Array.from(state.updates, item => item.id), ['five']);
+    assert.equal(state.pendingCount, 1);
+    await act(async () => { state.applyUpdates(); });
+    assert.deepEqual(Array.from(state.updates, item => item.id), ['five', 'six']);
+    assert.equal(state.pendingCount, 0);
+    assert.equal(state.seen.has(first.version), true);
+    assert.equal(state.seen.has(sixth.version), false);
+    await act(async () => { tree.update(React.createElement(Preview, { owner: 'b', updates: [] })); });
+    assert.equal(state.updates.length, 0);
+    assert.equal(state.seen.size, 0);
+    assert.match(storage.get('home-activity:v1:a'), /five/);
+  } finally {
+    if (tree) await act(async () => tree.unmount());
+  }
+});
+
+test('A change replaces the next-match pin and opens that exact match in one tap', () => {
+  const path = `/events/8?match=${testMatch}&tab=Draws`;
+  const change = { id: 'change', kind: 'match-change', version: 'change', at: Date.now() - 100,
+    title: 'Match schedule changed', reason: 'Your match', detail: 'Court 2 → Court 4', path };
+  const nextMatch = { title: 'Invitational', detail: 'Court 4 · 09:30 · vs A & B', path };
+  const { screen, pushed } = homeScreenFixture('for-you', { id: 73 }, { notices: [change], nextMatch });
+  const header = screen.props.children.find(child => child?.type === 'FlatList').props.ListHeaderComponent;
+  const cards = header.props.children.filter(child => child?.type === 'HomeMatchCard');
+  assert.equal(cards.length, 1);
+  assert.equal(header.props.children[0], cards[0]);
+  assert.equal(cards[0].props.changed, true);
+  assert.equal(cards[0].props.title, 'Invitational');
+  assert.equal(cards[0].props.detail, 'Court 2 → Court 4');
+  cards[0].props.onOpen();
+  assert.deepEqual(pushed, [path]);
+});
+
+test('Home reads 4M fixtures from the signed-in session, with a native match route and South African time', async () => {
+  const { fetchHomeDrawFixtures, drawMatchTime, drawMatchPath, companionDrawMatch } = load('src/lib/home-draw-fixtures.ts');
+  const fixture = {
+    eventId: '7', eventName: 'Cup', division: 'Open', divisionId: '83000000-0000-4000-8000-000000000721',
+    matchId: '83000000-0000-4000-8000-000000000771', startsAt: '2026-12-19T08:00:00Z',
+    partner: 'Lee', opponents: 'Pat & Sam', court: 'Court 2', venue: 'Club', round: 'Final',
+  };
+  const calls = [];
+  const data = await fetchHomeDrawFixtures({ rpc: async (...args) => { calls.push(args); return { data: [fixture] }; } });
+  assert.deepEqual(calls, [['get_my_draw_fixtures']]);
+  assert.equal(data[0], fixture);
+  assert.match(drawMatchTime(fixture.startsAt), /10:00 SAST/);
+  assert.equal(drawMatchTime(null), 'Time to be confirmed');
+  assert.equal(drawMatchPath(fixture), '/events/7?division=' + fixture.divisionId + '&match=' + fixture.matchId + '&tab=Draws&drawSource=native');
+  assert.equal(companionDrawMatch(fixture).Info.EventUrl, drawMatchPath(fixture));
+  assert.equal(await fetchHomeDrawFixtures({ rpc: () => ({ error: { code: 'PGRST202' } }) }), null);
+  await assert.rejects(fetchHomeDrawFixtures({ rpc: () => ({ data: [{ ...fixture, matchId: 'invalid' }] }) }));
+  await assert.rejects(fetchHomeDrawFixtures({ rpc: () => ({ error: { code: '42501' } }) }));
+});
+test('4M publication identifies an unlinked partner by session and does not fall back when there are no public fixtures', async () => {
+  const draw = { matchId: testMatch, eventId: '7', divisionId: testMatch, eventName: 'The Invitational',
+    court: null, partner: 'Alex', opponents: 'Jo & Kim', round: 'Group A', venue: 'Blue Island', division: 'Open', startsAt: null };
+  const api = { rpc: async operation => {
+    assert.equal(operation, 'get_my_draw_fixtures');
+    return { data: [draw] };
+  } };
+  const { fetchHomeFixtures } = load('src/lib/home-fixtures.ts', {
+    './supabase': { supabase: api }, './home-draw-fixtures': load('src/lib/home-draw-fixtures.ts'),
+  });
+  const games = await fetchHomeFixtures(null);
+  assert.equal(games[0].draw.matchId, testMatch);
+  api.rpc = async () => ({ data: [] });
+  assert.equal((await fetchHomeFixtures(31)).length, 0);
+});
+
+test('Home pins the direct 4M fixture and opens the matching 4M draw without a linked account', () => {
+  const draw = { matchId: testMatch, eventId: '8', divisionId: testMatch, eventName: 'The Invitational',
+    court: 'Court 4', partner: 'Partner', opponents: 'One & Two', startsAt: null };
+  const nextMatch = activity.nextHomeFixture([{ draw, eventName: draw.eventName, startsAt: null, status: 'scheduled' }], opening);
+  assert.equal(nextMatch.players, 'You & Partner\nvs One & Two');
+  assert.match(nextMatch.detail, /Time to be confirmed/);
+  const { screen, pushed } = homeScreenFixture('for-you', { id: 73 }, { nextMatch });
+  const header = screen.props.children.find(child => child?.type === 'FlatList').props.ListHeaderComponent;
+  const rail = header.props.children.find(child => child?.type === 'SwipeCards');
+  rail.props.renderCard(rail.props.items[0], 0).props.onOpen();
+  assert.deepEqual(pushed, [`/events/8?division=${testMatch}&match=${testMatch}&tab=Draws&drawSource=native`]);
 });

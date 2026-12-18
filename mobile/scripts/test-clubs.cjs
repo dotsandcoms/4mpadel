@@ -37,6 +37,22 @@ test('club parsing refuses unpublished rows, unsafe media and invalid map pins',
   assert.equal(api.coordinate('', ''), null);
   assert.equal(api.coordinate(0, 0).latitude, 0);
 });
+test('event branding shows logos for listed venues without treating a name prefix as a match', () => {
+  const api = setup();
+  const gayle = api.parseClub(fixture({ id: 'gayle', name: '10by20xGaylePadel', logo_url: 'https://example.test/gayle.png' }));
+  const epic = api.parseClub(fixture({ id: 'epic', name: 'Epicentre Padel', short_name: 'Epic', club_groups: {
+    id: 'group', name: 'Epic Padel', slug: 'epic-padel', status: 'published', share_logo: true, logo_url: 'https://example.test/epic.png',
+  } }));
+  const unrelated = api.parseClub(fixture({ id: 'unrelated', name: 'Other venue', logo_url: 'https://example.test/other.png' }));
+  const noLogo = api.parseClub(fixture({ id: 'no-logo', name: 'Venue without a logo' }));
+  const clubs = [gayle, epic, unrelated, noLogo];
+
+  assert.deepEqual(Array.from(api.eventVenueClubs({ venue: ' 10BY20xGaylePadel ', venues: ['Epic, Cape Town', 'Venue without a logo'] }, clubs), club => [club.id, club.logo]), [
+    ['gayle', 'https://example.test/gayle.png'], ['epic', 'https://example.test/epic.png'],
+  ]);
+  assert.equal(api.eventVenueClubs({ venue: 'Epic Forest' }, clubs).length, 0);
+  assert.equal(api.eventVenueClubs({}, clubs).length, 0);
+});
 test('club approval tags match website status and verified rules without inferring membership', () => {
   const api = setup();
   assert.equal(api.parseClub(fixture()).approved, false);
@@ -55,6 +71,21 @@ test('a directory load shuffles every club while browsing stays stable and cache
   assert.deepEqual(Array.from(new Set(first.map(club => club.id))).sort(), [...original].sort());
   assert.deepEqual(Array.from(api.filterClubs(first, '', null, 25), row => row.club.id), Array.from(first, club => club.id));
   assert.deepEqual(Array.from(api.filterClubs(first, 'Western Cape', null, 25), row => row.club.name), ['Alpha', 'Bravo', 'Mike', 'Zulu']);
+});
+test('venue suggestions prioritise exact aliases and recognise initials, names and locations', () => {
+  const api = setup();
+  const clubs = [
+    fixture({ id: 'broad', name: 'A Padel KCC', city: 'Sandton' }),
+    fixture({ id: 'initials', name: 'Kelvin Country Club', city: 'Sandton' }),
+    fixture({ id: 'short', name: 'Z Padel Club', short_name: 'KCC', city: 'Johannesburg' }),
+    fixture({ id: 'other', name: 'Sunrise Padel Club', city: 'Pretoria' }),
+  ].map(api.parseClub);
+  const ids = term => Array.from(api.suggestVenueClubs(clubs, term), club => club.id);
+  assert.deepEqual(ids(' kCc '), ['initials', 'short', 'broad']);
+  assert.deepEqual(ids('kelvin'), ['initials']);
+  assert.deepEqual(ids('Johannesburg'), ['short']);
+  assert.deepEqual(ids('nonexistent'), []);
+  assert.deepEqual(ids(' '), []);
 });
 test('directory search matches city/province and nearby filters and orders using valid coordinates only', () => {
   const api = setup(), origin = { latitude: -33.9249, longitude: 18.4241 };
@@ -131,9 +162,12 @@ test('groups and branches retain public filtering, pagination, cancellation and 
   await cancelled.fetchClubGroups(); assert.equal(cancelled.calls.length, 2);
 });
 test('linked events use public calendar rules and match the venue or short name', async () => {
-  const api = setup([{ data: [{ id: 1, event_name: 'Club Cup', start_date: '2026-11-20', venue: 'CP - Court 1' }, { id: 2, event_name: 'Other', venue: 'Other venue' }] }, { data: [{ organisations: { id: 'public', name: 'Approved club organiser', status: 'approved', org_type: 'club' } }, { organisations: { id: 'draft', name: 'Private', status: 'draft' } }] }]);
+  const api = setup([{ data: [{ id: 1, event_name: 'Club Cup', start_date: '2026-11-20', venue: 'CP - Court 1', is_sapa_pro_tour: true }, { id: 2, event_name: 'Other', venue: 'Other venue' }] }, { data: [{ organisations: { id: 'public', name: 'Approved club organiser', status: 'approved', org_type: 'club' } }, { organisations: { id: 'draft', name: 'Private', status: 'draft' } }] }]);
   const club = api.parseClub(fixture({ short_name: 'CP' }));
-  assert.equal((await api.fetchClubEvents(club)).length, 1);
+  const events = await api.fetchClubEvents(club);
+  assert.equal(events.length, 1);
+  assert.match(api.calls[0].fields, /is_sapa_pro_tour/);
+  assert.equal(events[0].isSapaProTour, true);
   assert.equal(api.calls[0].limit, 200); assert.match(api.calls[0].or, /sanction_status/); assert.deepEqual(Array.from(api.calls[0].neq), ['is_visible', false]);
   assert.equal((await api.fetchClubOrganisations(club.id)).length, 1); assert.ok(!api.calls[1].fields.includes('*'));
 });

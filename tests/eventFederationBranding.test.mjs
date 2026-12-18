@@ -20,13 +20,13 @@ function federationClient(result) {
     return { client, filters };
 }
 
-const sapa = { name: 'South African Padel Association', short_name: 'SAPA', logo_url: 'https://example.com/sapa-new.png' };
+const sapa = { name: 'South African Padel Association', short_name: 'SAPA', slug: 'sapa', logo_url: 'https://example.com/sapa-new.png' };
 
-test('event branding uses the published linked federation logo', async () => {
+test('event branding uses the published linked federation logo and profile slug', async () => {
     const { client, filters } = federationClient({ data: sapa });
     const branding = await fetchEventFederationBranding(client, { federation_id: 'linked-id', federation_sanction_status: 'approved', sapa_status: 'Major' });
     assert.deepEqual(filters, [['status', 'published'], ['id', 'linked-id']]);
-    assert.deepEqual(branding, { name: sapa.name, shortName: 'SAPA', logoUrl: sapa.logo_url });
+    assert.deepEqual(branding, { name: sapa.name, shortName: 'SAPA', slug: sapa.slug, logoUrl: sapa.logo_url });
 });
 
 test('legacy SAPA events and standalone SAPA branding look up the published SAPA profile', async () => {

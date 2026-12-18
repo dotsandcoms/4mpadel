@@ -25,16 +25,20 @@ export function hasPublishedRankedinDraw(classes: unknown): boolean {
 }
 
 /** Both clients consume the shared cache; no per-device provider requests. */
-export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, preferNative = false): Promise<EventDrawStatus> {
-  const source = eventDrawSource(event, preferNative);
+export async function loadEventDrawStatus(client: Pick<SupabaseClient, 'from'>, event: DrawEvent, requested?: 'native' | 'rankedin'): Promise<EventDrawStatus> {
+  const source = eventDrawSource(event, requested === 'native');
   const empty = { source, hasDraw: false, hasResults: false, isFinished: false, isLive: false };
   if (source === 'none') return empty;
-  if (source === 'native') {
+  // A legacy provider link can remain on a tournament after 4M takes over.
+  if (source === 'native' || (event.is_manual && requested !== 'rankedin')) {
     const { data, error } = await client.from('draws').select('id, status').eq('event_id', event.id).in('status', ['published', 'in_progress', 'completed']);
     if (error) throw error;
-    const started = data.length ? await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', data.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']) : { count: 0, error: null };
-    if (started.error) throw started.error;
-    return { source, hasDraw: data.length > 0, hasResults: data.some(row => row.status === 'completed'), isFinished: data.length > 0 && data.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
+    if (data.length || source === 'native') {
+      if (!data.length) return empty;
+      const started = await client.from('draw_matches').select('id', { count: 'exact', head: true }).in('draw_id', data.map(row => row.id)).in('status', ['in_progress', 'completed', 'walkover', 'retired']);
+      if (started.error) throw started.error;
+      return { source: 'native', hasDraw: true, hasResults: data.some(row => row.status === 'completed'), isFinished: data.every(row => row.status === 'completed'), isLive: (started.count ?? 0) > 0 };
+    }
   }
   const id = rankedinEventId(event)!;
   const [summary, classes] = await Promise.all([

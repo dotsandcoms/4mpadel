@@ -18,6 +18,7 @@ import { quickEventSapaPoints } from '@/lib/quick-event-points';
 import { tourLevelLabel, tourSource } from '@/lib/home-feed';
 import { playerCountryFlag } from '@/lib/player-hub';
 import { useHomeResultPortraits } from '@/hooks/use-home-result-portraits';
+import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import type { MediaAlbum } from '@/lib/media';
 import { loadingBlue, lightBrand as b } from '@/theme/tokens';
 
@@ -92,7 +93,7 @@ function SourceTag({ label, live = false }: { label: string; live?: boolean }) {
   return <View style={[s.sourceTag, live && s.liveTag]}><Text style={[s.sourceText, live && { color: '#A52923' }]}>{label}</Text></View>;
 }
 
-const artwork = (event: CalendarEvent) => event.custom_image_url || event.poster_image_url || event.image_url;
+const artwork = (event: CalendarEvent) => event.poster_image_url || event.custom_image_url || event.image_url;
 
 type ScorePlayer = { name: string; photo?: string | null; country?: string | null };
 function ScoreTeam({ players, scores, winner, final = false, overlap = false }: {
@@ -115,8 +116,9 @@ function ScoreTeam({ players, scores, winner, final = false, overlap = false }: 
   </View>;
 }
 
-export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEvent[]; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void }) {
-  return <SwipeCards items={events} itemKey={event => String(event.id)} renderCard={event => {
+export function SpotlightRail({ events, onOpen, onAction, active, now }: { events: CalendarEvent[]; now?: number; onOpen: (event: CalendarEvent) => void; onAction: (event: CalendarEvent) => void; active: boolean }) {
+  const reducedMotion = useReducedMotion();
+  return <SwipeCards items={events} peek={{ animate: active && !reducedMotion }} itemKey={event => String(event.id)} renderCard={event => {
     const points = quickEventSapaPoints(event);
     const tags = eventCardTags(event);
     const pointsLabel = points == null ? null : `${points.toLocaleString('en-ZA')} points`;
@@ -145,7 +147,7 @@ export function SpotlightRail({ events, onOpen, onAction }: { events: CalendarEv
       </Pressable>
       <View style={[s.spotlightFooter, { paddingTop: 8, paddingBottom: 0, flexWrap: 'wrap' }]}>
         <SpotlightCountdown event={event} compact />
-        <HomeAction kind="primary" compact label={resolveFeaturedCta(event).label} onPress={() => onAction(event)} />
+        <HomeAction kind="primary" compact label={resolveFeaturedCta(event, now).label} onPress={() => onAction(event)} />
       </View>
     </View>;
   }} />;

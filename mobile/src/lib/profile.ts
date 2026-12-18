@@ -90,7 +90,7 @@ export function capitalizeProfileName(value: string): string {
   return value.replace(/^\s*\p{L}/u, initial => initial.toUpperCase());
 }
 
-export async function createPlayerProfile(details: SignupDetails) {
+export async function createPlayerProfile(details: SignupDetails, idNumber = '') {
   const birthIssue = birthDateError(details.dateOfBirth);
   if (birthIssue) throw new Error(birthIssue);
   const firstName = capitalizeProfileName(details.firstName.trim());
@@ -104,6 +104,7 @@ export async function createPlayerProfile(details: SignupDetails) {
       p_email: details.email.trim().toLowerCase(),
       p_name: `${firstName} ${lastName}`.replace(/\s+/g, ' '),
       p_contact: contact,
+      ...(idNumber.trim() ? { p_id_number: idNumber.trim() } : {}),
     },
     p_date_of_birth: details.dateOfBirth,
   });
@@ -210,6 +211,7 @@ export type PlayerRow = {
   bio: string | null;
   home_club: string | null;
   club_id: string | number | null;
+  player_team?: string | null;
   category: string | null;
   instagram_link: string | null;
   region: string | null;

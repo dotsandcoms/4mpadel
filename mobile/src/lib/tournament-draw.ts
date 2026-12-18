@@ -3,12 +3,12 @@ import type { RankedPlayer } from './event-teams';
 type Row = Record<string, any>;
 export type DrawPerson = { name: string; id: string | null; photo: string | null; country: string | null };
 export type DrawTeam = { players: DrawPerson[]; seed: string | null; placeholder: string | null };
-export type DrawMatch = { id: string; round: number; order: number; one: DrawTeam; two: DrawTeam; start: string | null; court: string | null;
+export type DrawMatch = { id: string; round: number; order: number; winnerToMatchId?: string | null; one: DrawTeam; two: DrawTeam; start: string | null; court: string | null;
   status: string; completed: boolean; scores: number[][]; summary: boolean; winner: 1 | 2 | null };
 export type DrawRound = { id: string; name: string; matches: DrawMatch[] };
 export type DrawStanding = { id: string; position: number | null; needsReview?: boolean; team: DrawTeam; played: number; won: number; lost: number; points: number };
 export type DrawSection = { id: string; name: string; kind: 'knockout' | 'group'; rounds: DrawRound[]; standings: DrawStanding[] };
-export type DrawChoice = { id: string; classId: string; name: string; stage: number; strength: number };
+export type DrawChoice = { id: string; classId: string; name: string; divisionName?: string; publishedAt?: string | null; stage: number; strength: number };
 
 /** Results run from the final backwards. Draw/bracket source order is untouched. */
 export function orderedResultRounds(rounds: DrawRound[]): DrawRound[] {
@@ -20,11 +20,17 @@ const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(row 
 const key = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase().replace(/\s+/g, ' ');
 const country = (value: unknown) => typeof value === 'string' && /^[a-z]{2}$/i.test(value.trim()) ? value.trim().toUpperCase() : null;
 function photo(value: unknown) { try { const url = new URL(String(value || '')); return url.protocol === 'https:' ? url.href : null; } catch { return null; } }
+const rankedinKey = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim().toLowerCase() : '';
 function person(value: Row, directory: RankedPlayer[]): DrawPerson | null {
   const name = String(value.Name || value.name || '').trim();
   if (!name || /^(pending|bye|tbd)$/i.test(name)) return null;
-  const rankedinId = value.RankedinId || value.PlayerUrl?.match(/\/player\/([^/]+)/)?.[1];
-  const matches = directory.filter(p => value.profileId ? String(p.id) === String(value.profileId) : rankedinId ? p.rankedin_id === rankedinId : key(p.name) === key(name));
+  const rankedinId = rankedinKey(value.RankedinId) || rankedinKey(typeof value.PlayerUrl === 'string'
+    ? value.PlayerUrl.match(/\/player\/([^/?#]+)/i)?.[1] : null);
+  const matches = directory.filter(profile => {
+    if (value.profileId) return String(profile.id) === String(value.profileId);
+    if (rankedinId) return rankedinKey(profile.rankedin_id) === rankedinId;
+    return key(profile.name) === key(name);
+  });
   const profile = matches.length === 1 ? matches[0] : null;
   return { name, id: profile?.id ? String(profile.id) : null, photo: photo(profile?.image_url), country: country(value.CountryShort) || (typeof profile?.nationality === 'string' ? profile.nationality.trim() || null : null) };
 }
@@ -36,7 +42,7 @@ function team(value: Row | null | undefined, directory: RankedPlayer[]): DrawTea
 }
 export function publishedDrawChoices(payload: unknown): DrawChoice[] {
   return rows(payload).filter(c => c.IsPublished || c.ShowDraws).flatMap(c => rows(c.TournamentDraws).map(d => ({
-    id: `${c.Id}:${d.Id}`, classId: String(c.Id), name: `${c.Name}${c.TournamentDraws.length > 1 ? ` · ${d.Name}` : ''}`,
+    id: `${c.Id}:${d.Id}`, classId: String(c.Id), name: `${c.Name}${c.TournamentDraws.length > 1 ? ` · ${d.Name}` : ''}`, divisionName: c.Name,
     stage: Number(d.Stage || 0), strength: Number(d.Strength || 0),
   })));
 }
@@ -80,6 +86,9 @@ function rankedinMatch(cell: Row, directory: RankedPlayer[], first?: Row, second
     status: awarded ? bye ? 'Bye' : 'Walkover' : cancelled ? 'Cancelled' : played ? 'Final score' : 'Upcoming match', completed,
     ...scoring, winner };
 }
+function placementName(first: number, last: number) {
+  return first === 3 && last === 4 ? '3rd place playoff' : `Places ${first}–${last}`;
+}
 function groupedRounds(matches: DrawMatch[], playoff: string | false = false): DrawRound[] {
   const numbers = [...new Set(matches.map(m => m.round))].sort((a, b) => a - b);
   return numbers.map((n, i) => {
@@ -111,7 +120,7 @@ export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[]
         if (cell.MatchId) unique.set(String(cell.MatchId), rankedinMatch(cell, directory));
       }
       const placement = Number(draw.PlacesStartPos || 1) > 1;
-      const name = placement ? draw.PlacesStartPos === 3 && draw.PlacesEndPos === 4 ? '3rd place playoff' : `Places ${draw.PlacesStartPos}–${draw.PlacesEndPos}` : draw.IsQualification ? 'Qualifying draw' : 'Main draw';
+      const name = placement ? placementName(Number(draw.PlacesStartPos), Number(draw.PlacesEndPos)) : draw.IsQualification ? 'Qualifying draw' : 'Main draw';
       return unique.size ? [{ id: `knockout:${index}`, name, kind: 'knockout' as const, rounds: groupedRounds([...unique.values()], placement ? name : false), standings: [] }] : [];
     }
     if (b.BaseType !== 'RoundRobin' || !b.RoundRobin) return [];
@@ -136,18 +145,37 @@ export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[]
   });
 }
 
-export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = []): DrawSection[] {
+export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = [], rotation?: Row | null): DrawSection[] {
+  const players = new Map(rows(rotation?.players).map(p => [p.id, { Name: p.name }]));
+  const fixtures = new Map(rows(rotation?.fixtures).map(f => [f.id, f]));
+  const rotationTeam = (ids: unknown) => team({ Players: Array.isArray(ids) ? ids.map(id => players.get(id)) : [] }, directory);
   const byEntry = new Map(entries.map(e => [e.id, e]));
   const entryTeam = (id: unknown) => {
     const e = byEntry.get(id);
     return team(e ? { Seed: e.seed_number, FirstPlayer: { Name: e.player_one_name || e.team_name, profileId: e.player_one_id }, SecondPlayer: { Name: e.player_two_name, profileId: e.player_two_id } } : null, directory);
   };
-  const normalized = (m: Row): DrawMatch => ({ id: m.id, round: m.round_number, order: m.bracket_position,
-    one: entryTeam(m.entry_one_id), two: entryTeam(m.entry_two_id), start: m.scheduled_start, court: m.court_name,
-    completed: ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
-    scores: sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number).map(s => [s.entry_one_games, s.entry_two_games]), summary: false,
-    winner: m.winner_entry_id && m.winner_entry_id === m.entry_one_id ? 1 : m.winner_entry_id && m.winner_entry_id === m.entry_two_id ? 2 : null,
-  });
+  const normalized = (m: Row): DrawMatch => {
+    const fixture = m.americano_fixture_key && fixtures.get(m.americano_fixture_key);
+    const points = fixture?.score;
+    const scored = Array.isArray(points) && points.length === 2 && points.every(Number.isFinite);
+    // A generated bye is persisted as a walkover with one occupied slot.
+    // An unresolved future round may also have just one team, but no award.
+    const bye = !fixture && (m.status === 'bye' || m.status === 'walkover' ||
+      (m.status === 'completed' && m.result_type === 'walkover')) &&
+      Boolean(m.entry_one_id) !== Boolean(m.entry_two_id);
+    const side = (id: unknown) => bye && !id ? team({ FirstPlayer: { Name: 'Bye' } }, directory) : entryTeam(id);
+    const winner = m.winner_entry_id ?? (bye ? m.entry_one_id || m.entry_two_id : null);
+    return { id: m.id, round: m.round_number, order: m.bracket_position,
+      winnerToMatchId: m.winner_to_match_id,
+      one: fixture ? rotationTeam(fixture.one) : side(m.entry_one_id),
+      two: fixture ? rotationTeam(fixture.two) : side(m.entry_two_id),
+      start: m.scheduled_start, court: m.court_name,
+      completed: scored || ['completed', 'walkover', 'retired', 'bye'].includes(m.status), status: bye ? 'Bye' : ({ completed: 'Final score', walkover: 'Walkover', retired: 'Retired', bye: 'Bye', in_progress: 'Live', cancelled: 'Cancelled' } as Record<string, string>)[m.status] || 'Upcoming match',
+      scores: scored ? [points] : sets.filter(s => s.match_id === m.id).sort((a, b) => a.set_number - b.set_number).map(s => [s.entry_one_games, s.entry_two_games]), summary: false,
+      winner: scored ? (points[0] === points[1] ? null : points[0] > points[1] ? 1 : 2)
+        : winner && winner === m.entry_one_id ? 1 : winner && winner === m.entry_two_id ? 2 : null,
+    };
+  };
   const sections: DrawSection[] = [];
   for (const g of groups) {
     const groupMatches = matches.filter(m => m.group_id === g.id).map(normalized);
@@ -161,20 +189,30 @@ export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], 
         .sort((a, b) => (a.seed_number ?? Infinity) - (b.seed_number ?? Infinity))
         .map(e => ({ id: e.id, team: entryTeam(e.id) })), groupMatches) });
   }
-  const knockout = matches.filter(m => !m.group_id);
-  if (knockout.length) {
-    const byMatch = new Map(knockout.map(m => [m.id, m]));
-    // A final and its third-place playoff can share a round number.
-    // Keep their published labels separate instead of assigning both the first match's label.
-    const rounds = groupedRounds(knockout.map(normalized)).flatMap(round => {
-      const labels = new Map<string, DrawMatch[]>();
-      for (const match of round.matches) {
-        const label = byMatch.get(match.id)?.round_label || round.name;
-        labels.set(label, [...(labels.get(label) || []), match]);
-      }
-      return [...labels].map(([name, matches], i) => ({ id: i ? `${round.id}:${i}` : round.id, name, matches }));
-    });
-    sections.push({ id: 'knockout', name: 'Tournament draw', kind: 'knockout', rounds, standings: [] });
+  // Use the same sections as a published elimination draw. Placement matches
+  // can share a round number with the final, but never feed the main bracket.
+  const main: Row[] = [];
+  const placements = new Map<string, Row[]>();
+  for (const m of matches) {
+    if (m.group_id) continue;
+    if (m.stage !== 'placement') { main.push(m); continue; }
+    const range = /^(?:places_)?(\d+)_(\d+)(?:_r\d+)?$/.exec(m.round_code ?? '');
+    const name = range ? placementName(Number(range[1]), Number(range[2]))
+      : m.round_label?.split(' · ')[0] || 'Placement draw';
+    const branch = placements.get(name) ?? [];
+    branch.push(m);
+    placements.set(name, branch);
+  }
+  if (main.length) {
+    const byMatch = new Map(main.map(m => [m.id, m]));
+    const rounds = groupedRounds(main.map(normalized)).map(round => ({
+      ...round, name: byMatch.get(round.matches[0].id)?.round_label || round.name,
+    }));
+    sections.push({ id: 'knockout', name: rotation ? 'Tournament draw' : 'Main draw', kind: 'knockout', rounds, standings: [] });
+  }
+  for (const [name, branch] of placements) {
+    sections.push({ id: 'placement:' + name, name, kind: 'knockout',
+      rounds: groupedRounds(branch.map(normalized), name), standings: [] });
   }
   return sections;
 }

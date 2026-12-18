@@ -33,11 +33,11 @@ export function formatMoney(value: number) {
 }
 
 export type EventFilters = { search: string; timing: 'upcoming' | 'past' | 'saved'; city: string; tier: string; status?: 'active' | 'cancelled' | 'all' };
-const silverBronzeTiers = new Set(['silver', 'bronze']);
+const sapaTiers = new Set(['major', 'super gold', 's gold', 'gold', 'silver', 'bronze']);
 
 function matchesTier(event: EventDetail, tier: string) {
   if (tier === 'sapa-pro-tour') return event.is_sapa_pro_tour === true;
-  if (tier === 'silver-bronze') return silverBronzeTiers.has(event.sapa_status?.trim().toLowerCase() ?? '');
+  if (tier === 'sapa-other') return !event.is_sapa_pro_tour && sapaTiers.has(event.sapa_status?.trim().toLowerCase() ?? '');
   return !tier || event.sapa_status === tier;
 }
 

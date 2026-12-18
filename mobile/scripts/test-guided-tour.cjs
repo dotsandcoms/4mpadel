@@ -308,6 +308,59 @@ test('native anchors measure, scroll into view with reduced motion and unregiste
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
 
+test('event details start open, collapse together and remain available during the event guide', async () => {
+  let active = null;
+  const { EventDetailsDisclosure } = load('src/components/events/event-details-disclosure.tsx', {
+    'react-native': { Pressable: 'Pressable', View: 'View', StyleSheet: { create: styles => styles } },
+    '@/components/guided-tour': { useGuidedTour: () => ({ active }) },
+    '@/theme/tokens': { lightBrand: {} },
+    './website-ui': { EventIcon: 'Icon' },
+  });
+  const rows = ['Statistics', 'Logos', 'Registration', 'Tournament progress'];
+  const renderSummary = toggle => React.createElement('LocationRow', null, 'Event venue', toggle);
+  const disclosure = () => React.createElement(EventDetailsDisclosure, { renderSummary, footer: React.createElement('Notice') }, rows.map(row => React.createElement('Row', { key: row }, row)));
+  let screen;
+  try {
+    await act(async () => { screen = create(disclosure()); });
+    const toggle = () => screen.root.findByType('LocationRow').findByType('Pressable');
+    const visibleRows = () => screen.root.findAllByType('Row').map(row => row.props.children);
+    assert.deepEqual(visibleRows(), rows);
+    assert.equal(toggle().props.accessibilityLabel, 'Event details');
+    assert.equal(toggle().props.style.width, 44);
+    assert.equal(toggle().props.accessibilityState.expanded, true);
+    assert.equal(screen.root.findByType('View').props.style.paddingBottom, 40);
+    await act(async () => toggle().props.onPress());
+    assert.deepEqual(visibleRows(), []);
+    assert.equal(toggle().props.accessibilityState.expanded, false);
+    assert.equal(screen.root.findByType('View').props.style.paddingBottom, 8);
+    assert.ok(screen.root.findByType('Notice'));
+    active = { id: 'event' };
+    await act(async () => screen.update(disclosure()));
+    assert.deepEqual(visibleRows(), rows);
+    active = null;
+    await act(async () => screen.update(disclosure()));
+    assert.deepEqual(visibleRows(), []);
+    await act(async () => toggle().props.onPress());
+    assert.deepEqual(visibleRows(), rows);
+  } finally {
+    if (screen) await act(async () => screen.unmount());
+  }
+});
+
+test('the event messages icon opens the same conversation hub for the supplied event', () => {
+  const routes = [];
+  const { EventMessagesButton } = load('src/components/messaging/entry-buttons.tsx', {
+    'expo-router': { useRouter: () => ({ push: route => routes.push(route) }) },
+    '@/components/events/website-ui': { CircleAction: 'CircleAction' },
+    '@/theme/tokens': { lightBrand: {} },
+  });
+  const button = EventMessagesButton({ eventId: 522 });
+  assert.equal(button.type, 'CircleAction');
+  assert.equal(button.props.label, 'Event messages');
+  button.props.onPress();
+  assert.deepEqual(plain(routes), [{ pathname: '/messages/events', params: { eventId: '522' } }]);
+});
+
 test('contextual invitations dismiss, respect saved progress and offer an intentional replay link', async () => {
   const { GuidedTourContext, ContextualTip } = targetComponents(); let renderer;
   const starts = [], dismissed = [], guide = { ready: true, active: null, welcomeVisible: false, progress: { ...emptyTourProgress(), welcome: 'later' }, start: id => starts.push(id), dismissTip: id => dismissed.push(id) };

@@ -14,6 +14,7 @@ import Animated, {
 import { FadeUp } from '@/components/fade-up';
 import { IdentityBadge } from '@/components/home-player-card';
 import { PlayerFollowerCount } from '@/components/players/player-follower-count';
+import { PlayerTeamBadge } from '@/components/players/player-team-badge';
 import { useReducedMotion } from '@/hooks/use-reduced-motion';
 import {
   formatPoints,
@@ -108,7 +109,7 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
 
   return (
     <View className="rounded-2xl border border-court-edge bg-court-elevated p-3.5">
-      <View className="flex-row items-center">
+      <View className="flex-row items-center gap-3">
         <View className="relative shrink-0">
           <View
             className="items-center justify-center overflow-hidden rounded-full bg-court-elevated"
@@ -134,7 +135,7 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
           </View>
         </View>
 
-        <View className="ml-3 min-w-0 flex-1">
+        <View className="min-w-0 flex-1">
           <View className="mb-1.5 flex-row flex-wrap items-center" style={{ gap: 6 }}>
             {sapaProfile ? <IdentityBadge label="SAPA" color={brand.accent} border={brand.edge} background={brand.glass} /> : null}
             <IdentityBadge label="4M" color="#8D610C" border="#EFDCAA" background="#FFF7E5" />
@@ -149,8 +150,8 @@ export function ProfileHero({ player, stats, playId = 0, fipLinked = false, stat
           </Text>
           {(side || hand) && <Text style={{ color: brand.muted, fontSize: 12, lineHeight: 17 }} numberOfLines={2}>{[side && `${side} court`, hand].filter(Boolean).join(' · ')}</Text>}
           <PlayerFollowerCount compact playerId={String(player.id)} refreshKey={followerRefreshKey} onPress={onFollowersPress} />
-
         </View>
+        <PlayerTeamBadge team={player.player_team} />
       </View>
       <View className="mt-3 rounded-xl bg-court-surface px-3 py-2.5">
         <Text className="mb-2 text-[11px] font-bold text-court-muted">SAPA Career</Text>

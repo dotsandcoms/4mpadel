@@ -26,7 +26,8 @@ export function CalendarEventCard({ event, saved, saving = false, onPress, onSav
   return <View style={s.card}>
     <TourTarget id="eventCard.details" enabled={tour} onActivate={onPress} onReveal={onTourReveal}><Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={[`${event.event_name}, ${date}`, event.is_sapa_pro_tour && 'SAPA Pro Tour', tier && `SAPA ${tier}`, pointsLabel, 'View event and entry options.'].filter(Boolean).join('. ')}
       android_ripple={{ color: b.surface }} style={s.main}>
-      <EventArtwork uri={event.image || event.custom_image_url || event.poster_image_url || event.image_url} event={event} style={s.poster} />
+      <EventArtwork posterUri={event.poster_image_url} uri={event.image || event.custom_image_url || event.image_url}
+        event={event} style={s.poster} />
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <View style={s.metadata}>
           {event.is_sapa_pro_tour && <SapaProTourBadge />}
