@@ -1,5 +1,12 @@
 import { supabase } from '../supabaseClient';
 
+export const getEventMediaWarning = (form) => {
+    if (form.custom_image_url || form.poster_image_url || form.poster_document_url) return '';
+    return form.is_weekly || !form.sapa_status || form.sapa_status === 'None'
+        ? 'No cover photo or poster uploaded. The site will use a default image.'
+        : 'No cover photo or poster uploaded. The site will use the default image for this SAPA tier.';
+};
+
 export const resizeImage = (file, maxWidth = 1200, quality = 0.8, preserveAlpha = false) =>
     new Promise((resolve, reject) => {
         const reader = new FileReader();
