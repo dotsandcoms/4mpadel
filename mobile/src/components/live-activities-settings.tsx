@@ -7,6 +7,9 @@ import {
   setAutoScorePreference, supportsFollowedScorePinning, supportsScorePinning, useAutoScoreSettings,
 } from '@/lib/pro-live-score-pin';
 import { lightBrand as brand } from '@/theme/tokens';
+import { supportsCourtCall } from '@/lib/companion';
+
+type Preference = 'followed' | 'opened' | 'court';
 
 export function LiveActivitiesSettings() {
   const settings = useAutoScoreSettings();
@@ -15,7 +18,7 @@ export function LiveActivitiesSettings() {
   const pending = useRef(false);
   if (!supportsScorePinning) return null;
 
-  const change = async (key: 'followed' | 'opened', enabled: boolean) => {
+  const change = async (key: Preference, enabled: boolean) => {
     if (pending.current) return;
     pending.current = true;
     setSaving(true);
@@ -30,7 +33,7 @@ export function LiveActivitiesSettings() {
     }
   };
 
-  const toggle = (key: 'followed' | 'opened', title: string, detail: string, icon: ComponentProps<typeof Ionicons>['name']) =>
+  const toggle = (key: Preference, title: string, detail: string, icon: ComponentProps<typeof Ionicons>['name']) =>
     <View style={{ paddingHorizontal: 14, paddingVertical: 12, minHeight: 66, gap: 12, flexDirection: 'row', alignItems: 'center', borderTopWidth: 1, borderColor: brand.edge }}>
       <View style={{ width: 36, height: 36, borderRadius: 11, backgroundColor: '#EEF2FF', alignItems: 'center', justifyContent: 'center' }}>
         <Ionicons name={icon} size={19} color={SETTINGS_BLUE} accessible={false} />
@@ -58,8 +61,9 @@ export function LiveActivitiesSettings() {
 
   return <SettingsGroup title={Platform.OS === 'ios' ? 'Live Activities' : 'Live Scores'}>
     <Text style={{ color: brand.muted, fontSize: 13, lineHeight: 18, padding: 14 }}>
-      {Platform.OS === 'ios' ? "Show live Pro Padel scorecard on this device's Lock Screen." : 'Show live Pro Padel scores in your notifications.'}
+      {Platform.OS === 'ios' ? 'Show match updates on your Lock Screen and Dynamic Island.' : 'Show live Pro Padel scores in your notifications.'}
     </Text>
+    {supportsCourtCall && toggle('court', 'My court countdown', 'Open 4M in the hour before your match to pin your court and start time.', 'timer-outline')}
     {supportsFollowedScorePinning && toggle('followed', 'Followed players', 'Pin a match when a pro you follow starts playing.', 'people-outline')}
     {toggle('opened', 'Matches I open', 'Pin a live score when you open Match Centre.', 'pin-outline')}
     {(!!error || !!status) && <Text accessibilityLiveRegion="polite" style={{ color: error ? brand.danger : brand.muted, fontSize: 12, lineHeight: 17, padding: 14 }}>{error || status}</Text>}

@@ -1,4 +1,5 @@
 import type { PlayerMatch } from './matches';
+import type { HomeFixture } from './home-fixtures';
 
 export type HomeDrawFixture = {
   eventId: string;
@@ -53,6 +54,20 @@ export function companionDrawMatch(f: HomeDrawFixture): PlayerMatch {
       NativeEventId: f.eventId, NativeFixtureId: f.matchId, NativeFixtureKind: 'tournament',
       EventName: f.eventName, Date: f.startsAt, Court: f.court, Venue: f.venue, EventUrl: drawMatchPath(f),
       Challenger: { Name: 'You & ' + f.partner }, Challenged: { Name: f.opponents || 'Opponents to be confirmed' },
+    },
+  };
+}
+
+/** A published fixture can precede a court booking or the confirmation of its time. */
+export function companionFixture(f: HomeFixture): PlayerMatch {
+  if (f.draw) return companionDrawMatch(f.draw);
+  return {
+    MatchId: f.id,
+    Info: {
+      NativeEventId: f.eventId, NativeFixtureId: f.id, NativeFixtureKind: 'tournament',
+      EventName: f.eventName, Date: f.startsAt, Court: f.court,
+      EventUrl: '/events/' + f.eventId + '?tab=Matches',
+      Challenger: { Name: f.teamOne.join(' & ') }, Challenged: { Name: f.teamTwo.join(' & ') },
     },
   };
 }

@@ -16,19 +16,38 @@ enum WatchNavigationTests {
     }
     let event = item("event-42", kind: "event")
     let match = item("match-A / B & C? #é", kind: "match")
-    func category(_ items: [ScheduleItem], preference: String = "") -> String {
-      WatchScheduleRoute.category(preference: preference, snapshot: snapshot(items), at: now)
-    }
-    assert(category([]) == "match")
-    assert(category([event]) == "event", "The first event sync must not get stuck on an empty Matches category")
-    assert(category([match]) == "match")
-    assert(category([event, match]) == "event", "Use the next item in the chronological snapshot")
-    assert(category([match, event]) == "match")
-    assert(category([event], preference: "match") == "match", "Remember an explicit choice even when it is empty")
-    assert(category([match], preference: "event") == "event")
-    assert(category([event], preference: "invalid") == "event")
-    assert(category([item("expired", kind: "event", expires: timestamp - 1)]) == "match")
-    assert(WatchScheduleRoute.category(preference: "", snapshot: snapshot([event], signedIn: false), at: now) == "match")
+    assert(WatchScheduleRoute.category(preference: "") == "all")
+    assert(WatchScheduleRoute.category(preference: "invalid") == "all")
+    assert(WatchScheduleRoute.category(preference: "match") == "match")
+    assert(WatchScheduleRoute.category(preference: "event") == "event")
+    let expired = item("expired", kind: "event", expires: timestamp - 1)
+    let more = (1...8).map { item("bookmarked-\($0)", kind: "event") }
+    let mixed = snapshot([expired, event, match] + more)
+    assert(WatchScheduleRoute.agenda(category: "all", snapshot: mixed, at: now).map(\.id) == [match.id, event.id] + more.map(\.id))
+    assert(WatchScheduleRoute.agenda(category: "event", snapshot: mixed, at: now).count == 9)
+    assert(WatchScheduleRoute.agenda(category: "match", snapshot: mixed, at: now).map(\.id) == [match.id])
+    assert(WatchScheduleRoute.agenda(category: "all", snapshot: snapshot([event], signedIn: false), at: now).isEmpty)
+    let entry = ScheduleItem(id: "entered", kind: "event", title: "Tournament", subtitle: "", venue: "Club", court: "",
+      startAt: timestamp - 3600000, expiresAt: timestamp + 86400000, allDay: true, status: "Registered",
+      imageUrl: nil, registrationOpensAt: nil, registrationClosesAt: nil, path: "/events/entered")
+    let ordered = WatchScheduleRoute.agenda(category: "all", snapshot: snapshot([event, entry, match]), at: now)
+    assert(ordered.map(\.id) == [match.id, entry.id, event.id], "Imminent court before active tournament and bookmarks")
+    let agenda = snapshot([entry, match, event])
+    assert(WatchScheduleRoute.today(in: agenda, at: now).map(\.id) == [match.id, entry.id])
+    assert(WatchScheduleRoute.today(in: agenda, at: now.addingTimeInterval(3600)).map(\.id) == [entry.id])
+    assert(WatchScheduleRoute.today(in: snapshot([entry], signedIn: false), at: now).isEmpty)
+    assert(WatchScheduleRoute.spotlight(in: agenda, at: now)?.id == match.id)
+    assert(WatchScheduleRoute.spotlight(in: agenda, at: now.addingTimeInterval(3600))?.id == entry.id)
+    assert(WatchScheduleRoute.spotlight(in: snapshot([match]), at: now.addingTimeInterval(3601)) == nil)
+    assert(WatchScheduleRoute.spotlight(in: snapshot([entry], signedIn: false), at: now) == nil)
+    assert(WatchScheduleRoute.spotlight(in: snapshot([expired]), at: now) == nil)
+    var moved = ScheduleItem(id: "moved", kind: "match", title: "Match", subtitle: "", venue: "Club", court: "Court 8",
+      startAt: timestamp + 7200000, expiresAt: timestamp + 86400000, allDay: false, status: "Scheduled match",
+      imageUrl: nil, registrationOpensAt: nil, registrationClosesAt: nil, path: "/profile")
+    moved.oldCourt = "Court 3"
+    moved.changedAt = timestamp - 60000
+    assert(WatchScheduleRoute.spotlight(in: snapshot([match, moved]), at: now)?.id == moved.id)
+    assert(WatchScheduleRoute.spotlight(in: snapshot([match, moved]), at: now.addingTimeInterval(3550))?.id == match.id)
 
     let eventRoute = WatchScheduleRoute(url: event.watchDestination)!
     assert(eventRoute.category == "event" && eventRoute.destination == .event(event.id))

@@ -42,10 +42,10 @@ struct ProMatchScoreAttributes: ActivityAttributes {
 }
 
 struct ProLiveScoreWidget: Widget {
-  private let accent = Color(red: 0.67, green: 0.86, blue: 0.50)
-  private let live = Color(red: 1, green: 0.55, blue: 0.58)
+  private let accent = MatchDayPalette.page
+  private let live = MatchDayPalette.live
   private let delayed = Color(red: 0.93, green: 0.79, blue: 0.57)
-  private let quiet = Color(red: 0.67, green: 0.73, blue: 0.67)
+  private let quiet = MatchDayPalette.panel
   typealias MatchContext = ActivityViewContext<ProMatchScoreAttributes>
 
   var body: some WidgetConfiguration {
@@ -56,7 +56,7 @@ struct ProLiveScoreWidget: Widget {
       }
       .padding(.horizontal, 12)
       .padding(.vertical, 7)
-      .activityBackgroundTint(Color(red: 0.082, green: 0.157, blue: 0.125))
+      .activityBackgroundTint(MatchDayPalette.ink)
       .activitySystemActionForegroundColor(.white)
       .widgetURL(url(context.attributes.match))
     } dynamicIsland: { context in
@@ -118,9 +118,7 @@ struct ProLiveScoreWidget: Widget {
   }
 
   private var wordmark: some View {
-    Text("4M")
-      .font(.system(size: 10, weight: .heavy))
-      .accessibilityLabel("4M Padel")
+    FourMMark(width: 20)
   }
 
   private func currentGames(_ context: MatchContext) -> [Int]? {

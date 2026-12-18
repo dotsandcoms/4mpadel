@@ -3,11 +3,11 @@ import { searchPattern } from './app-search';
 import { nameFromUser, type ClubRow, type PlayerRow } from './profile';
 import { supabase } from './supabase';
 
-export type GamePlayer = { key: string; name: string; profileId?: number; club?: string; image?: string | null };
+export type GamePlayer = { key: string; name: string; profileId?: number; club?: string; image?: string | null; nationality?: string | null };
 export type GameFixture = AmericanoFixture & { version: number };
 type HomeClubFields = Pick<PlayerRow, 'club_id' | 'home_club'>;
 export type AmericanoHost = { homeClub: HomeClubFields | null; player: GamePlayer | null };
-type QuickAmericanoPlayer = AmericanoState['players'][number] & { image_url?: string | null };
+type QuickAmericanoPlayer = AmericanoState['players'][number] & { image_url?: string | null; nationality?: string | null; profile_id?: number | null };
 export type QuickAmericano = Omit<AmericanoState, 'fixtures' | 'players'> & {
   id: string; name: string; club: string | null; players: QuickAmericanoPlayer[]; fixtures: GameFixture[];
   host: boolean; my_slot: string | null;
@@ -25,12 +25,12 @@ function gameError(error: { code?: string; message?: string }, fallback: string)
 }
 
 export async function searchAmericanoPlayers(query: string, signal: AbortSignal): Promise<GamePlayer[]> {
-  const { data, error } = await supabase.from('players_public').select('id,name,home_club,image_url')
+  const { data, error } = await supabase.from('players_public').select('id,name,home_club,image_url,nationality')
     .ilike('name', searchPattern(query)).order('name').order('id').limit(8).abortSignal(signal);
   if (error) throw error;
   return (data ?? []).map(row => ({
     key: 'player-' + row.id, name: row.name || 'Unnamed player',
-    profileId: Number(row.id), club: row.home_club || undefined, image: row.image_url,
+    profileId: Number(row.id), club: row.home_club || undefined, image: row.image_url, nationality: row.nationality,
   }));
 }
 
@@ -40,7 +40,7 @@ export async function fetchAmericanoHost(signal: AbortSignal): Promise<Americano
   if (error) throw error;
   const email = data.user?.email?.trim();
   if (!email || signal.aborted) return null;
-  const profile = await supabase.from('players').select('id,name,image_url,approved,club_id,home_club')
+  const profile = await supabase.from('players').select('id,name,image_url,approved,club_id,home_club,nationality')
     .ilike('email', email.replace(/[\\%_]/g, '\\$&')).abortSignal(signal).maybeSingle();
   if (profile.error) throw profile.error;
   const row = profile.data;
@@ -56,6 +56,7 @@ export async function fetchAmericanoHost(signal: AbortSignal): Promise<Americano
       profileId,
       club: row?.home_club || undefined,
       image: profileId == null ? undefined : row?.image_url,
+      nationality: profileId == null ? undefined : row?.nationality,
     } : null,
   };
 }

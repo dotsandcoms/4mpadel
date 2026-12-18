@@ -27,34 +27,46 @@ function endOfDay(time: number | null) {
 }
 
 export function makeCompanionSchedule(bundle: HomeBundle, now = Date.now()): CompanionSchedule {
-  const events: CompanionItem[] = bundle.upcomingSchedule.map(e => {
-    const date = companionDate(e.start_date);
-    const token = String(e.slug || e.id);
-    const pending = bundle.pending.some(p => p.kind === 'payment' && (p.eventId === e.id || p.path.split(/[/?#]/).includes(token)));
-    return { id: `event-${e.id}`, kind: 'event', title: e.event_name || 'Padel event', subtitle: e.city || '',
-      imageUrl: e.custom_image_url || e.poster_image_url || e.image_url || null,
-      registrationOpensAt: companionDate(e.registration_opens_at).time,
-      registrationClosesAt: companionDate(e.registration_closes_at).time,
-      venue: e.venue || '', court: '', startAt: date.time, allDay: date.allDay,
-      expiresAt: endOfDay(companionDate(e.end_date || e.start_date).time),
-      status: pending ? 'Payment pending' : e.isPaid ? 'Entry paid' : e.isRegistered ? 'Registered' : 'Saved event',
-      path: `/events/${encodeURIComponent(token)}` };
-  });
+  const events: CompanionItem[] = bundle.upcomingSchedule
+    .filter(e => !/^(cancelled|canceled|completed|finished)$/i.test(e.event_status?.trim() ?? ''))
+    .map(e => {
+      const clock = e.start_time?.trim();
+      const timed = e.start_date && /^\d{4}-\d{2}-\d{2}$/.test(e.start_date)
+        && clock && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?$/.test(clock);
+      const date = companionDate(timed ? e.start_date + 'T' + clock : e.start_date);
+      const token = String(e.slug || e.id);
+      const pending = bundle.pending.some(p => p.kind === 'payment' && (p.eventId === e.id || p.path.split(/[/?#]/).includes(token)));
+      return { id: `event-${e.id}`, kind: 'event', title: e.event_name || 'Padel event', subtitle: e.city || '',
+        imageUrl: e.custom_image_url || e.poster_image_url || e.image_url || null,
+        registrationOpensAt: companionDate(e.registration_opens_at).time,
+        registrationClosesAt: companionDate(e.registration_closes_at).time,
+        venue: e.venue || '', court: '', startAt: date.time, allDay: date.allDay,
+        expiresAt: endOfDay(companionDate(e.end_date || e.start_date).time),
+        status: pending ? 'Payment pending' : e.isPaid ? 'Entry paid' : e.isRegistered ? 'Registered' : 'Saved event',
+        path: `/events/${encodeURIComponent(token)}` };
+    });
   const matches: CompanionItem[] = bundle.upcomingMatches.map(m => {
     const info = m.Info || {};
     const date = companionDate(info.Date);
     const pair = [info.Challenger?.Name, info.Challenger1?.Name].filter(Boolean).join(' / ');
     const opponents = [info.Challenged?.Name, info.Challenged1?.Name].filter(Boolean).join(' / ');
-    return { id: `match-${info.EventName}-${info.Date}-${pair}-${opponents}`, kind: 'match', title: info.EventName || 'Upcoming match',
+    const identity = info.NativeFixtureId ?? [info.EventName, info.Date, pair, opponents].join('-');
+    return { id: 'match-' + identity, kind: 'match', title: info.EventName || 'Upcoming match',
       subtitle: [pair, opponents].filter(Boolean).join(' vs '), venue: info.Venue || info.Location || '', court: info.Court || '',
-      startAt: date.time, expiresAt: endOfDay(date.time), allDay: date.allDay,
+      startAt: date.time, expiresAt: endOfDay(date.time) ?? now + 86400000, allDay: date.allDay,
       status: 'Scheduled match', path: info.NativeFixtureId && info.EventUrl?.startsWith('/events/') ? info.EventUrl : '/profile' };
   });
-  const counts = { match: 0, event: 0 };
-  const items = [...new Map([...matches, ...events].map(item => [item.id, item])).values()]
+  const upcoming = [...new Map([...matches, ...events].map(item => [item.id, item])).values()]
     .filter(item => item.expiresAt === null || item.expiresAt > now)
-    .sort((a, b) => (a.startAt ?? Infinity) - (b.startAt ?? Infinity) || (a.kind === b.kind ? a.id.localeCompare(b.id) : a.kind === 'match' ? -1 : 1))
-    // Reserve room for both Watch categories, even when one has many earlier items.
-    .filter(item => ++counts[item.kind] <= 10);
+    .sort((a, b) => (a.startAt ?? Infinity) - (b.startAt ?? Infinity) || (a.kind === b.kind ? a.id.localeCompare(b.id) : a.kind === 'match' ? -1 : 1));
+  // Keep the transfer bounded and chronological. A full list of bookmarks
+  // must never push an actual entry out of the ten event slots.
+  const entered = upcoming.filter(item => item.kind === 'event' && item.status !== 'Saved event');
+  const selected = new Set([
+    ...upcoming.filter(item => item.kind === 'match').slice(0, 10),
+    ...entered.slice(0, 10),
+    ...upcoming.filter(item => item.status === 'Saved event').slice(0, Math.max(0, 10 - entered.length)),
+  ]);
+  const items = upcoming.filter(item => selected.has(item));
   return { version: 1, updatedAt: now, signedIn: true, items };
 }

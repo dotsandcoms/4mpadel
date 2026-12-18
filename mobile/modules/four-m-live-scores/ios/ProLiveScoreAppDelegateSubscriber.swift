@@ -2,6 +2,7 @@ import ActivityKit
 import ExpoModulesCore
 import Foundation
 import UIKit
+import WidgetKit
 
 extension Notification.Name {
   static let proLiveScoreRemoteChange = Self("4MProLiveScoreRemoteChange")
@@ -41,6 +42,46 @@ final class ProLiveScoreActivityMonitor {
   private let pendingKey = "4m.liveScores.nativeRevocations"
   private var activities: Task<Void, Never>?
   private var observations: [String: Task<Void, Never>] = [:]
+  private var scoreObservers: [String: Task<Void, Never>] = [:]
+  private let widget = UserDefaults(suiteName: "group.com.fourmpadel.app.schedule")
+
+  // Only a pin reconciled to the signed-in account may populate its Home Screen.
+  // Never serialize remote credentials, push tokens or revocation keys here.
+  func setWidgetPins(_ owners: [String: String]) {
+    guard let widget, let account = widget.string(forKey: "schedule-account") else { return }
+    let allowed = owners.filter { $0.value == account }.keys.sorted()
+    guard allowed != widget.stringArray(forKey: "widget-pins") else { return }
+    widget.set(allowed, forKey: "widget-pins")
+    let current = widget.dictionary(forKey: "widget-scores") ?? [:]
+    widget.set(current.filter { allowed.contains($0.key) }, forKey: "widget-scores")
+    for activity in activePins() { mirror(activity) }
+    WidgetCenter.shared.reloadTimelines(ofKind: "FourMNextUp")
+  }
+
+  private struct ScoreSnapshot: Encodable {
+    let pin: String
+    let match: Int
+    let players: [[ProMatchScoreAttributes.Player]]?
+    let matchInfo: ProMatchScoreAttributes.MatchInfo?
+    let state: ProMatchScoreAttributes.ContentState
+  }
+
+  private func mirror(_ activity: Pin) {
+    let attrs = activity.attributes
+    guard let widget, widget.stringArray(forKey: "widget-pins")?.contains(attrs.pin) == true else { return }
+    let roster = attrs.players?.map { pair in pair.map {
+      ProMatchScoreAttributes.Player(name: $0.name, label: $0.label, flag: $0.flag, photoUrl: nil)
+    } }
+    let score = ScoreSnapshot(pin: attrs.pin, match: attrs.match, players: roster, matchInfo: attrs.matchInfo, state: activity.content.state)
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = .sortedKeys
+    guard let data = try? encoder.encode(score) else { return }
+    var scores = widget.dictionary(forKey: "widget-scores") ?? [:]
+    guard scores[attrs.pin] as? Data != data else { return }
+    scores[attrs.pin] = data
+    widget.set(scores, forKey: "widget-scores")
+    WidgetCenter.shared.reloadTimelines(ofKind: "FourMNextUp")
+  }
   private var tokenUpdates: [String: Task<Void, Never>] = [:]
   private var pendingTokens: Set<String> = []
   private var registeredTokens: [String: Data] = [:]
@@ -56,6 +97,7 @@ final class ProLiveScoreActivityMonitor {
 
   func refresh() {
     for activity in Pin.activities where isActive(activity) {
+      mirror(activity)
       observe(activity)
       if let token = activity.pushToken { register(activity, token: token) }
     }
@@ -94,8 +136,14 @@ final class ProLiveScoreActivityMonitor {
       }
       return
     }
+    mirror(activity)
+    scoreObservers[activity.id] = Task {
+      for await _ in activity.contentUpdates { mirror(activity) }
+    }
     observations[activity.id] = Task {
       for await state in activity.activityStateUpdates where state == .dismissed || state == .ended {
+        scoreObservers.removeValue(forKey: activity.id)?.cancel()
+        if state == .ended { mirror(activity) }
         tokenUpdates.removeValue(forKey: activity.id)?.cancel()
         registeredTokens.removeValue(forKey: activity.id)
         observations.removeValue(forKey: activity.id)
@@ -120,6 +168,7 @@ final class ProLiveScoreActivityMonitor {
     Task {
       let presentation = LiveScorePresentation(players: activity.attributes.players, matchInfo: activity.attributes.matchInfo)
       _ = await presentation.prepare(for: activity.attributes.pin)
+      WidgetCenter.shared.reloadTimelines(ofKind: "FourMNextUp")
     }
   }
 

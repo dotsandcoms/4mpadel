@@ -598,10 +598,9 @@ export async function fetchSchedule(email: string, strict = false) {
       supabase
         .from('event_registrations')
         .select(
-          `event_id, email, partner_email, payment_status, partner_payment_status, calendar(${CALENDAR_FIELDS})`
+          `event_id, email, partner_email, payment_status, partner_payment_status, status, calendar(${CALENDAR_FIELDS})`
         )
-        .or(`email.ilike.${email},partner_email.ilike.${email}`)
-        .neq('status', 'withdrawn'),
+        .or(`email.ilike.${email},partner_email.ilike.${email}`),
       supabase
         .from('tournament_participants')
         .select('event_id')
@@ -613,10 +612,15 @@ export async function fetchSchedule(email: string, strict = false) {
       const failed = responses.find(response => response.error);
       if (failed?.error) throw failed.error;
     }
-    const [{ data: scheduled }, { data: regs }, { data: paidParts }] = responses;
+    const [{ data: scheduled }, { data: entries }, { data: participants }] = responses;
+    const regs = (entries ?? []).filter(row => !/^(withdrawn|cancelled|canceled)$/i.test(row.status?.trim() ?? ''));
+    // An old paid participant record must not restore a withdrawn entry.
+    const inactive = new Set((entries ?? []).map(row => row.event_id));
+    for (const row of regs) inactive.delete(row.event_id);
+    const paidParts = (participants ?? []).filter(row => row.event_id && !inactive.has(row.event_id));
     const registrationByEvent = responses.some(response => response.error)
       ? null
-      : registrationStates(regs ?? [], paidParts ?? [], email);
+      : registrationStates(regs, paidParts, email);
     const byId = new Map<number, CalendarEvent>();
     const scheduledIds = new Set<number>();
     const registeredIds = new Set<number>();
@@ -629,18 +633,29 @@ export async function fetchSchedule(email: string, strict = false) {
       byId.set(cal.id, cal);
     }
 
-    for (const row of regs ?? []) {
+    for (const row of regs) {
       const cal = joinedOne<CalendarEvent>(row.calendar);
       if (!cal?.id) continue;
       registeredIds.add(cal.id);
-      const isRegistrant = row.email?.toLowerCase() === email;
+      const isRegistrant = row.email?.trim().toLowerCase() === email.trim().toLowerCase();
       const status = isRegistrant ? row.payment_status : row.partner_payment_status;
       if (String(status || '').toLowerCase() === 'paid') paidIds.add(cal.id);
       byId.set(cal.id, cal);
     }
 
-    for (const row of (paidParts ?? []) as Array<{ event_id: number | null }>) {
+    for (const row of paidParts) {
       if (row.event_id) paidIds.add(row.event_id);
+    }
+
+    // Some paid players have only a participant record, without a bookmark
+    // or a registration row that embeds the event.
+    const missing = [...paidIds].filter(id => !byId.has(id));
+    for (let offset = 0; offset < missing.length; offset += 100) {
+      const result = await supabase.from('calendar').select(CALENDAR_FIELDS)
+        .in('id', missing.slice(offset, offset + 100)).neq('is_visible', false)
+        .or('sanction_status.eq.approved,sanction_status.is.null');
+      if (result.error && strict) throw result.error;
+      for (const event of result.data ?? []) byId.set(event.id, event as CalendarEvent);
     }
 
     const upcoming: CalendarEvent[] = [];
@@ -649,7 +664,7 @@ export async function fetchSchedule(email: string, strict = false) {
       const tagged: CalendarEvent = {
         ...event,
         fromSchedule: scheduledIds.has(event.id),
-        isRegistered: registeredIds.has(event.id),
+        isRegistered: registeredIds.has(event.id) || paidIds.has(event.id),
         isPaid: paidIds.has(event.id),
       };
       if (isEventFinished(tagged)) past.push(tagged);

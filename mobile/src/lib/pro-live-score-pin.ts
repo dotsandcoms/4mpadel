@@ -7,11 +7,13 @@ import { useSyncExternalStore } from 'react';
 
 import { easProjectId } from '@/lib/notifications';
 import { loadProPortraits } from '@/lib/pro-player-portraits';
+import { playerCountryFlag } from '@/lib/player-hub';
+import { setCourtCall } from '@/lib/companion';
 import { supabase } from '@/lib/supabase';
 
 type Pin = { pin: string; match: number; owner: string; installation: string; stopKey: string; token?: string; remote?: boolean };
 type Installation = { owner: string; id: string; autoRegistrationRequested?: boolean };
-type AutoPreferences = { opened: boolean; followed: boolean };
+type AutoPreferences = { opened: boolean; followed: boolean; court: boolean };
 type Registration = 'waiting' | 'ready' | 'permission' | 'error';
 type AutoSettings = AutoPreferences & { registration: Registration };
 
@@ -25,6 +27,7 @@ type NativeActivity = { pin: string; match: number; token?: string; remote?: { i
 type NativePin = {
   availability(): Promise<'ready' | 'permission' | 'disabled'>;
   activePins(): Promise<NativeActivity[]>;
+  setWidgetPins?(pins: Record<string, string>): Promise<void>;
   configureAutoStart?(installation: string, endpoint: string): Promise<void>;
   autoStartToken?(): Promise<{ token: string; inputPushToken: boolean } | null>;
   start(pin: string, match: number, score: string, stopKey: string, endpoint: string): Promise<void>;
@@ -44,7 +47,7 @@ const pinKey = '4m.pro-live-score.pin.v1';
 const pendingKey = '4m.pro-live-score.pending.v1';
 const installationKey = '4m.pro-live-score.installation.v1';
 const autoKey = (owner: string) => `4m.pro-live-score.auto.${owner}`;
-const defaultAutoPreferences: AutoPreferences = { opened: true, followed: true };
+const defaultAutoPreferences: AutoPreferences = { opened: true, followed: true, court: false };
 
 type Revocation = Pick<Pin, 'pin' | 'stopKey'>;
 let localPins: Pin[] = [];
@@ -89,6 +92,7 @@ async function savePins(pins: Pin[]) {
   if (pins.length) await SecureStore.setItemAsync(pinKey, JSON.stringify(pins));
   else await SecureStore.deleteItemAsync(pinKey);
   publish(pins);
+  await native?.setWidgetPins?.(Object.fromEntries(pins.map(pin => [pin.pin, pin.owner]))).catch(() => {});
 }
 
 async function ensureInstallation(owner: string): Promise<Installation> {
@@ -109,8 +113,12 @@ export function setAutoScorePreference(key: keyof AutoPreferences, enabled: bool
     const owner = session?.user.id;
     if (!owner || session.user.is_anonymous) throw new Error('Sign in to change Live Activities.');
     const next = { ...await readAutoPreferences(owner), [key]: enabled };
+    if (key === 'court' && enabled && await native?.availability() !== 'ready') {
+      throw new Error('Allow Live Activities for 4M Padel in iOS Settings.');
+    }
     await SecureStore.setItemAsync(autoKey(owner), JSON.stringify(next));
-    if (key === 'opened') {
+    if (key === 'court') await setCourtCall(owner, enabled);
+    if (key !== 'followed') {
       publishSettings(next, settingsOwner === owner ? settings?.registration : 'waiting');
       return;
     }
@@ -148,6 +156,7 @@ async function syncFollowed(owner: string | null, prefs: AutoPreferences | null)
 
 async function refreshAutoSettings(owner: string | null) {
   const prefs = owner ? await readAutoPreferences(owner) : null;
+  if (owner && prefs) await setCourtCall(owner, prefs.court);
   const registration = settingsOwner === owner && prefs?.followed === settings?.followed
     ? settings?.registration
     : 'waiting';
@@ -289,7 +298,7 @@ export function watchLiveScorePins() {
 
 async function scorePinPlayers(players: LiveScorePlayer[][] | undefined) {
   if (!players?.length) return players;
-  const missing = players.flat().filter(player => !player.photoUrl).map(player => player.id);
+  const missing = players.flat().filter(player => !player.photoUrl || !player.flag).map(player => player.id);
   if (!missing.length) return players;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -298,9 +307,10 @@ async function scorePinPlayers(players: LiveScorePlayer[][] | undefined) {
       loadProPortraits(missing).catch(() => []),
       new Promise<[]>(resolve => { timer = setTimeout(() => resolve([]), 2500); }),
     ]);
-    const photos = new Map(portraits.map(player => [player.id, player.photoUrl]));
+    const profiles = new Map(portraits.map(player => [player.id, player]));
     return players.map(team => team.map(player => ({
-      ...player, photoUrl: player.photoUrl ?? photos.get(player.id),
+      ...player, photoUrl: player.photoUrl || profiles.get(player.id)?.photoUrl,
+      flag: player.flag || playerCountryFlag(profiles.get(player.id)?.nationality),
     })));
   } finally {
     clearTimeout(timer);

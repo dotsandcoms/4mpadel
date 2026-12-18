@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "FourM Padel",
+    "description": "bug fixes and improvements",
     "slug": "4m-padel",
     "version": "1.0.8",
     "runtimeVersion": {
@@ -106,6 +107,7 @@
         }
       ],
       "expo-router",
+      "expo-background-task",
       "@react-native-firebase/app",
       [
         "@react-native-firebase/analytics",
@@ -205,6 +207,7 @@
                   "bundleIdentifier": "com.fourmpadel.app.watchkitapp",
                   "targetName": "FourMWatch",
                   "entitlements": {
+                    "com.apple.developer.healthkit": true,
                     "com.apple.security.application-groups": [
                       "group.com.fourmpadel.app.schedule"
                     ]
