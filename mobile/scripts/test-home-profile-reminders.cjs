@@ -80,7 +80,7 @@ test('Home restarts only on request and allows retry after a restart error', asy
   } finally { if (renderer) await act(async () => renderer.unmount()); }
 });
 
-const profile=load('src/lib/profile-completion.ts');
+const profile=load('src/lib/profile-completion.ts', { './registration': load('src/lib/registration.ts') });
 const token=(id,extra='')=>'header.'+Buffer.from(JSON.stringify({session_id:id,extra})).toString('base64url')+'.signature';
 const session=(id,user='first',extra='')=>({user:{id:user},access_token:token(id,extra)});
 function fixture(){let current=session('login-1'),callback,saved=null,holds=false;const reads=[];const storage={getItem:async()=>holds?new Promise(resolve=>reads.push(resolve)):saved,setItem:async(_key,value)=>{saved=value;}};const supabase={auth:{getSession:async()=>({data:{session:current}}),onAuthStateChange(fn){callback=fn;return {data:{subscription:{unsubscribe(){}}}}}}};const hook=load('src/hooks/use-home-banner-dismissal.ts',{'@react-native-async-storage/async-storage':{__esModule:true,default:storage},'@/lib/supabase':{supabase}});let value;function Screen(){value=hook.useHomeBannerDismissal();return null;}return {hook,Screen,get:()=>value,saved:()=>saved,change(next,event='SIGNED_IN'){current=next;callback(event,next);},hold(){holds=true;},reads};}
@@ -94,6 +94,12 @@ test('completion prompts for blank or legacy player details until all three are 
   assert.deepEqual(missing({ ...complete, region: 'Prefer not to say' }), ['Region']);
   assert.deepEqual(missing({ ...complete, gender: undefined }), ['Gender']);
   assert.deepEqual(missing(complete), []);
+  for (const category of [null, '', 'Unranked', "Men's Juniors", '35+', 'Unknown']) {
+    assert.deepEqual(missing({ ...complete, category }), ['Playing level']);
+  }
+  for (const category of ['Beginner', 'Intermediate', 'Advanced', 'Open', "Men's Intermediate", 'Ladies Open (Pro/Elite)']) {
+    assert.deepEqual(missing({ ...complete, category }), []);
+  }
   assert.deepEqual(missing(null), []);
   assert.deepEqual(Array.from(profile.missingProfileFields(complete, { birthDate: false, playtomic: false, identity: false })), ['Date of birth', 'ID or passport number', 'Playtomic details']);
   assert.deepEqual(Array.from(profile.missingProfileFields(complete)), []);

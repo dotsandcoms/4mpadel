@@ -243,7 +243,7 @@ function homeScreenFixture(tab, player, { signedIn = !!player, hidden = false, n
     '@/hooks/use-foreground-clock': { useForegroundClock: () => Date.now() },
     '@/hooks/use-home-banner-dismissal': { useHomeBannerDismissal: () => ({ ready: true, hidden, dismiss() {} }) },
     '@/components/guided-tour': { useGuidedTour: () => null, TourTarget: 'TourTarget', ContextualTip: 'ContextualTip' },
-    '@/lib/profile-completion': load('src/lib/profile-completion.ts'),
+    '@/lib/profile-completion': load('src/lib/profile-completion.ts', { './registration': load('src/lib/registration.ts') }),
     '@/lib/home': { profileGaps: () => [] },
     '@/lib/home-feed': { homeTourEvents: () => [], homeOfficialFipEvents: () => [] },
     '@/lib/home-tour-presentation': { upcomingTourEvents: () => [] },

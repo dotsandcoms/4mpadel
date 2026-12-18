@@ -1,3 +1,4 @@
+import { birthDateFromSouthAfricanId } from '../../mobile/src/lib/south-african-id.ts';
 import { PLAYING_LEVELS, playingLevel } from '../utils/playingLevel.js';
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../supabaseClient';
@@ -232,7 +233,7 @@ const PlayerProfile = () => {
         home_club: '',
         club_id: '',
         custom_club: '',
-        date_of_birth: '',
+        date_of_birth: null,
         playtomic_level: '',
         playtomic_proof_path: '',
         instagram_link: '',
@@ -243,6 +244,8 @@ const PlayerProfile = () => {
         additional_images: []
     });
 
+    // A saved or manually entered date takes precedence, including an explicit clear.
+    const profileBirthDate = formData.date_of_birth ?? birthDateFromSouthAfricanId(formData.id_number || '') ?? '';
     const [profileDetails, setProfileDetails] = useState(null);
     const profileAge = ageFromBirthDate(profileDetails?.date_of_birth);
     const [detailsReady, setDetailsReady] = useState(false);
@@ -258,7 +261,7 @@ const PlayerProfile = () => {
         if (player?.id) getProfileDetails(supabase, player.id).then(details => {
             if (!active) return;
             setProfileDetails(details);
-            setFormData(previous => ({ ...previous, ...playtomicPrivateFields(details), date_of_birth: details?.date_of_birth || '', playtomic_level: details?.playtomic_level ?? '', playtomic_proof_path: details?.playtomic_proof_path || '' }));
+            setFormData(previous => ({ ...previous, ...playtomicPrivateFields(details), date_of_birth: details?.date_of_birth || null, playtomic_level: details?.playtomic_level ?? '', playtomic_proof_path: details?.playtomic_proof_path || '' }));
             setDetailsReady(true);
         }).catch(issue => { if (active) setDetailsError(issue.message); });
         return () => { active = false; };
@@ -1199,7 +1202,7 @@ const PlayerProfile = () => {
             showMessage('Enter your ID or passport number.', 'error');
             return;
         }
-        const detailsIssue = birthDateError(formData.date_of_birth) || playtomicDetailsError(formData);
+        const detailsIssue = birthDateError(profileBirthDate) || playtomicDetailsError(formData);
         if (detailsIssue) { showMessage(detailsIssue, 'error'); return; }
         setSaving(true);
         setMessage(null);
@@ -1240,7 +1243,7 @@ const PlayerProfile = () => {
                 if (!formData.name.trim() || !formData.contact_number.trim()) throw new Error('Add your full name and mobile number.');
                 const { data: { user }, error: userError } = await supabase.auth.getUser();
                 if (userError || !user?.email) throw new Error('Sign in again to complete your player profile.');
-                const { error: createError } = await supabase.rpc('create_player_profile_with_details_v3', { p_details: playtomicDetailsPayload(formData), p_profile: {
+                const { error: createError } = await supabase.rpc('create_player_profile_with_details_v3', { p_details: playtomicDetailsPayload({ ...formData, date_of_birth: profileBirthDate }), p_profile: {
                     p_email: user.email,
                     p_name: formData.name.trim(),
                     p_contact: formData.contact_number.trim(),
@@ -1255,8 +1258,9 @@ const PlayerProfile = () => {
                 showMessage('Player profile saved. You can now choose your license.', 'success');
                 return;
             }
-            const savedDetails = await saveProfileDetails(supabase, player.id, formData);
+            const savedDetails = await saveProfileDetails(supabase, player.id, { ...formData, date_of_birth: profileBirthDate });
             setProfileDetails(savedDetails);
+            setFormData(previous => ({ ...previous, date_of_birth: savedDetails.date_of_birth }));
             if (profileDetails?.playtomic_proof_path && profileDetails.playtomic_proof_path !== savedDetails.playtomic_proof_path) {
                 void supabase.storage.from(PROOF_BUCKET).remove([profileDetails.playtomic_proof_path]);
             }
@@ -1766,7 +1770,7 @@ const PlayerProfile = () => {
                         <label className="block text-sm">Email address<input readOnly type="email" autoComplete="email" value={formData.email} className="mt-2 block w-full rounded-md border border-white/20 bg-neutral-950 p-3 text-gray-400" /></label>
                         <label className="block text-sm">Mobile number<input required type="tel" autoComplete="tel" value={formData.contact_number} onChange={e => setFormData(previous => ({ ...previous, contact_number: e.target.value }))} className="mt-2 block w-full rounded-md border border-white/20 bg-neutral-950 p-3" /></label>
                         <label className="block text-sm">ID or passport number<input required autoComplete="off" maxLength={50} value={formData.id_number} onChange={e => setFormData({ ...formData, id_number: e.target.value })} className="mt-2 w-full rounded-md border border-white/20 bg-white/5 px-3 py-2" /></label>
-                        <BirthDateField value={formData.date_of_birth} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
+                        <BirthDateField value={profileBirthDate} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
                         <PlayerProfileDetailsFields signupUserId={signupUserId} value={formData} onChange={setFormData} disabled={saving} onBusyChange={setProofUploading} />
                         <button disabled={saving || proofUploading} type="submit" className="w-full rounded-md bg-padel-green px-4 py-3 font-semibold text-black disabled:opacity-50">{saving ? 'Saving…' : 'Save player profile'}</button>
                     </form>}
@@ -2868,7 +2872,7 @@ const PlayerProfile = () => {
                                             </div>
 
                                             {/* Age */}
-                                            <BirthDateField value={formData.date_of_birth} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
+                                            <BirthDateField value={profileBirthDate} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
 
                                             {/* Home Club */}
                                             <div className="space-y-1">
@@ -4094,7 +4098,7 @@ const PlayerProfile = () => {
                                                                         </div>
                                                                     </div>
 
-                                                                    <BirthDateField value={formData.date_of_birth} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
+                                                                    <BirthDateField value={profileBirthDate} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
                                                                 </div>
 
                                                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -5350,7 +5354,7 @@ const PlayerProfile = () => {
                                                     </div>
                                                 </div>
 
-                                                <BirthDateField value={formData.date_of_birth} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
+                                                <BirthDateField value={profileBirthDate} onChange={date_of_birth => setFormData(previous => ({ ...previous, date_of_birth }))} />
                                             </div>
 
                                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-5">

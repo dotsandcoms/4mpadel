@@ -1,3 +1,4 @@
+import { birthDateFromSouthAfricanId } from '../../../mobile/src/lib/south-african-id.ts';
 import { PLAYING_LEVELS } from '../../utils/playingLevel.js';
 import { ageFromBirthDate, profileToday } from '../../utils/profileDetails.js';
 import SearchableDropdown from "../../components/SearchableDropdown";
@@ -44,8 +45,11 @@ function PlayerGalleryReview({ photos, removed, files }) {
 }
 
 export default function PlayerProfileEditDialog({ player, client, onClose, onSaved, creating = false, userId, scopeId, actingForPlayer = false, canManageLicences, canManageIdentity = false, canAssignPlayerTeams = false, playerTeamsAvailable = false }) {
-  const [original, setOriginal] = useState(null), [draft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
+  const [original, setOriginal] = useState(null), [inputDraft, setDraft] = useState(null), [error, setError] = useState(''), [review, setReview] = useState(false), [busy, setBusy] = useState(false), [blocked, setBlocked] = useState(false);
   const [clubs, setClubs] = useState([]), [clubError, setClubError] = useState(''), [uploading, setUploading] = useState(false), [photoNotice, setPhotoNotice] = useState('');
+  const draft = creating && inputDraft && inputDraft.birth == null
+    ? { ...inputDraft, birth: birthDateFromSouthAfricanId(inputDraft.identity || '') || '' }
+    : inputDraft;
   const [removedGallery, setRemovedGallery] = useState([]);
   const [galleryFiles, setGalleryFiles] = useState([]);
   const [privateView, setPrivateView] = useState('');
