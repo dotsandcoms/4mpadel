@@ -69,7 +69,7 @@ export function buildTour({ workspaces, page, scopeCount, superAdmin, rehearsal,
     : 'Open Help requests here to check the latest conversations and follow up on outstanding issues.');
   add(tools, '.ap-create', 'Create an event', 'Choose Full event to set up divisions and payments, or Quick event for a single date. Review the details before saving.');
   let local = [];
-  let label;
+  let label, intro;
   const toolCount = steps.length;
   for (const group of workspaces) {
     for (const item of group.items) {
@@ -79,6 +79,7 @@ export function buildTour({ workspaces, page, scopeCount, superAdmin, rehearsal,
         : workspaceGuide[item.page];
       add(group.label, '[data-tour-page="' + item.page + '"]', item.label, text, item.icon, item.page);
       if (current) {
+        intro = text;
         label = page === 'event' ? 'Event details' : page === 'payment' ? 'Registration payment' : item.label;
         const hostDraw = page === 'event' && find('#admin-preview-content .ap-tournament');
         const view = rehearsal ? 'rehearsal' : hostDraw ? 'tournaments' : page;
@@ -94,5 +95,5 @@ export function buildTour({ workspaces, page, scopeCount, superAdmin, rehearsal,
   add('Your account', '.ap-logout', 'Log out', 'End your Admin session on this browser when you’re finished, especially on a shared computer.');
   add('Your account', '.ap-tour-launch', 'Replay the tour', 'Open Admin tour whenever you need it. Choose a section from the list or take a closer look at the controls on your current page.');
   steps.splice(toolCount, 0, ...local);
-  return { steps, local, label };
+  return { steps, local, label, intro };
 }
