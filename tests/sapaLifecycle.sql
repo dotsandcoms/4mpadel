@@ -131,4 +131,5 @@ update public.calendar set rules_regs='New rules' where id=5;
 do $$ begin
     assert (select not is_visible and sapa_rules_status='pending' and sapa_entries_reviewed_at is null from public.calendar where id=5);
 end $$;
+\ir sapaDivisionApproval.sql
 rollback;

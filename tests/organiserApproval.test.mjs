@@ -151,7 +151,7 @@ async function openHostBuilder(t, league = false) {
           ] : [];
         return {
           select() { return this; }, eq() { return this; }, order() { return this; }, limit() { return this; },
-          insert([row]) { window.writes.push({ table, row }); return this; },
+          insert([row]) { window.writes.push({ table, row: structuredClone(row) }); return this; },
           maybeSingle: async () => ({ data: null }),
           single: async () => ({ data: { id: 15 } }),
           then(resolve, reject) { return Promise.resolve({ data }).then(resolve, reject); },
@@ -275,5 +275,62 @@ test('host builders route Bronze and Silver for review and the quick event banne
   assert.equal(calendar.row.is_visible, false);
   assert.equal(calendar.row.sapa_status, 'Silver');
   assert.equal(division.row.ranking_tier_id, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('a host selects a separate SAPA category for each division before sending the private draft', { timeout: 35000 }, async t => {
+  const { page, errors, step } = await openHostBuilder(t);
+  await page.waitForFunction(() => window.full.federations.length);
+  await page.evaluate(() => {
+    window.full.setForm(prev => ({ ...prev, event_name: 'Coastal Open', start_date: '2027-06-01', end_date: '2027-06-02',
+      registration_opens_at: '2027-05-01T09:00', registration_closes_at: '2027-05-31T09:00', city: 'Cape Town',
+      venues: ['Fixture courts'], contact_details: 'Host', organiser_email: 'host@example.test' }));
+    window.full.updateDivision(window.full.divisions[0]._key, { name: 'Open', gender: 'Mixed', entry_fee: '150' });
+    window.full.addDivision();
+    window.full.handleSapaStatusChange('Bronze');
+  });
+  await page.waitForFunction(() => window.full.divisions.length === 2 && window.full.form.sapa_status === 'Bronze');
+  await page.evaluate(() => window.full.updateDivision(window.full.divisions[1]._key,
+    { name: 'Ladies', gender: 'Ladies', entry_fee: '150' }));
+  await page.waitForFunction(() => window.full.reviewIssues.errors.some(message => message.includes('category for Open')));
+  await page.evaluate(() => window.showBuilder(true));
+  await step('Divisions');
+  const control = 'select[aria-label="SAPA category for Open"]';
+  await page.waitForSelector('button[title="Edit"]');
+  if (!await page.$(control)) await page.click('button[title="Edit"]');
+  await page.waitForSelector(control);
+  assert.deepEqual(await page.$$eval(control + ' option', nodes => nodes.map(n => n.textContent)),
+    ['Choose a category', 'Category 1 · Open', 'Category 2 · Advanced', 'Category 3 · Intermediate']);
+  await page.select(control, '1');
+  await page.evaluate(() => window.showBuilder(false));
+  await page.waitForFunction(() => window.full.divisions[0].requested_ranking_category === '1');
+  assert.match((await page.evaluate(() => window.full.reviewIssues.errors)).join(' '), /category for Ladies/);
+  await page.evaluate(() => window.full.updateDivision(window.full.divisions[1]._key, { requested_ranking_category: '3' }));
+  await page.waitForFunction(() => window.full.divisions[1].requested_ranking_category === '3');
+  assert.deepEqual(await page.evaluate(() => window.full.reviewIssues.errors), []);
+  await page.evaluate(() => {
+    const from = window.client.from;
+    window.client.from = table => {
+      const query = from(table);
+      query.update = row => {
+        window.writes.push({ table, row });
+        query.maybeSingle = async () => ({ data: { ...row, sapa_sanction_key: 'review' } });
+        return query;
+      };
+      return query;
+    };
+    window.showBuilder(true);
+  });
+  await step('Review & Publish');
+  await page.click('button[title="Submit for SAPA review"]');
+  await page.waitForFunction(() => window.writes.length === 4);
+  const [draft, first, second, final] = await page.evaluate(() => window.writes);
+  assert.equal(draft.row.federation_id, 'sapa');
+  assert.equal(draft.row.sanction_status, 'draft');
+  assert.equal(draft.row.is_visible, false);
+  assert.deepEqual([first.row.requested_ranking_category, second.row.requested_ranking_category], [1, 3]);
+  assert.equal('ranking_tier_id' in first.row || 'ranking_category' in second.row, false);
+  assert.equal(final.row.federation_sanction_status, 'pending');
+  assert.equal(final.row.is_visible, false);
   assert.deepEqual(errors, []);
 });

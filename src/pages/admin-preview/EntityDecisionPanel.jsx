@@ -187,8 +187,11 @@ export default function EntityDecisionPanel({
       {review.action === 'application' && <p>{review.row.contact_email
         ? <>Approval lists this organisation publicly and grants owner access to <strong>{review.row.contact_email}</strong>.</>
         : 'Approval lists this organisation publicly. Owner access requires a contact email.'}</p>}
-      {review.action === 'sanction' && (kind === 'federations'
-        ? <SanctionReview review={review} federation={entity} />
+      {review.action === 'sanction' && (kind === 'federations' || review.row.sapa_sanction_key
+        ? <SanctionReview review={review} federation={kind === 'federations' ? entity : { short_name: 'SAPA' }} disabled={disabled || attempt.current}
+            onCategory={(id, value) => setReview(current => ({
+              ...current, categories: { ...current.categories, [id]: value },
+            }))} />
         : <p role={review.approvalBlock ? 'status' : undefined}>{review.approvalBlock || 'Approval publishes the sanctioned event.'}</p>)}
       {review.action === 'amendment' && <>
         {kind === 'federations' && <RequestDetails row={review.row} />}

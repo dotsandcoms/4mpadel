@@ -1,7 +1,8 @@
 import { Clock3 } from 'lucide-react';
 import './OrganiserReviewBanner.css';
 
-export function OrganiserApprovalHint({ needsReview }) {
+export function OrganiserApprovalHint({ needsReview, sapa }) {
+    if (sapa) return <p className="organiser-approval-hint">Choose a category for each division. SAPA approval is required before listing.</p>;
     return <p className="organiser-approval-hint">
         {needsReview ? 'SAPA review required. The event stays hidden until approved.'
             : 'Submit Bronze and Silver tournaments for SAPA review. SAPA creates Gold, Super Gold and Major tournaments.'}
