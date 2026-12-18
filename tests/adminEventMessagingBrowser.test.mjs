@@ -534,6 +534,38 @@ test('phone tournament navigation fits all workspaces with unread badges, long t
   assert.deepEqual(errors, []);
 });
 
+test('each module offers its own tour once, with replay after Skip or Escape even without storage', async t => {
+  const { page, visit, errors } = await openAdmin(t);
+  const title = name => page.waitForFunction(name => document.querySelector('.ap-tour[open] h2')?.innerText === name, {}, name);
+  const go = async module => {
+    await page.click('[data-tour-page="' + module + '"]');
+    await page.waitForFunction(module => window.route === '/admin/' + module, {}, module);
+  };
+  await visit('admin', '/admin/events');
+  await title('Event manager');
+  await page.click('.ap-tour-skip');
+  await page.click('[data-tour="players"]');
+  await title('Players');
+  assert.equal(await page.evaluate(() => window.route), '/admin/players?view=directory');
+  await page.click('.ap-tour-next');
+  await title('Dashboard');
+  assert.equal(await page.$eval('.ap-tour-caption', el => el.innerText.toLowerCase()), 'player views');
+  await page.keyboard.press('Escape');
+  for (const module of ['events', 'players']) {
+    await go(module);
+    await page.waitForSelector('main [data-tour-tab="Dashboard"]', { visible: true });
+    assert.equal(await page.$('.ap-tour[open]'), null);
+    await page.click('.ap-tour-launch');
+    await title('Welcome to Admin');
+    await page.click('.ap-tour .ap-secondary');
+    await title('Dashboard');
+    assert.equal(await page.$eval('.ap-tour-caption', el => el.innerText.toLowerCase()),
+      module === 'events' ? 'event manager views' : 'player views');
+    await page.click('.ap-tour-skip');
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('tours follow authorised tournament tabs and continue into another module only by request', async t => {
   const { page, visit, waitForText, errors, calls } = await openAdmin(t);
   const start = '/admin/tournaments?event=77&division=open&workspace=schedule';

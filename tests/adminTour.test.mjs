@@ -98,11 +98,17 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   await page.setViewport({ width: 1440, height: 900 });
   await page.setRequestInterception(true);
   page.on('request', request => request.respond({ contentType:'text/html', body:'<!DOCTYPE html><style>body{margin:0}</style><div id="app"></div>' }));
-  await page.goto('https://test.invalid/');
-  for (const path of ['src/styles/admin-court-control.css', 'src/pages/AdminPreview.css', 'src/pages/admin-preview/AdminTour.css', 'src/pages/admin-preview/AdminMobile.css']) {
-    await page.addStyleTag({ content: readFileSync(path, 'utf8').replace(/^@import.*$/gm, '') });
-  }
-  await page.addScriptTag({ content: outputFiles[0].text });
+  const load = async () => {
+    await page.goto('https://test.invalid/');
+    for (const path of ['src/styles/admin-court-control.css', 'src/pages/AdminPreview.css', 'src/pages/admin-preview/AdminTour.css', 'src/pages/admin-preview/AdminMobile.css']) {
+      await page.addStyleTag({ content: readFileSync(path, 'utf8').replace(/^@import.*$/gm, '') });
+    }
+    // A previous decision about the old workspace tour isn't a visit to every module.
+    await page.evaluate(() => localStorage.setItem('4m-admin-tour:v1:first', 'skipped'));
+    await page.addScriptTag({ content: outputFiles[0].text });
+    await page.waitForSelector('.ap-tour-launch');
+  };
+  await load();
   const open = '.ap-tour[open]';
   const wait = text => page.waitForFunction(value => document.querySelector('.ap-tour h2')?.innerText === value, { timeout: 4000 }, text);
   const labels = () => page.$$eval('.ap-tour-jump option', nodes => nodes.map(node => node.innerText));
@@ -122,6 +128,12 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
         box.scrollWidth <= box.clientWidth, b.width > 0 && b.height > 0, a.top >= b.bottom || b.top >= a.bottom || a.left >= b.right || b.left >= a.right];
     }), [true, true, true, true]);
   };
+  await wait('Event manager');
+  assert.deepEqual(await labels(), ['Jump to a section or step…', 'Find events', 'Show Bronze events']);
+  assert.match(await page.$eval('.ap-tour-description', node => node.innerText), /compass.*This page/);
+  await page.click('.ap-tour-skip');
+  await page.waitForSelector(open, { hidden: true });
+  await page.click('.ap-tour-launch');
   await wait('Welcome to Admin');
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-next')), true);
   assert.ok((await labels()).includes('Create an event'));
@@ -152,6 +164,18 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-launch')), true);
   assert.equal(await page.evaluate(() => document.querySelector('.ap-root').hasAttribute('data-tour-nav')), false);
   await page.evaluate(() => window.renderUser('second', false));
+  await wait('Event manager');
+  assert.ok(await page.$eval('.ap-tour-next', node => node.getBoundingClientRect().bottom <= innerHeight - 12));
+  await page.select('.ap-tour-jump', 'section:Find events');
+  await wait('Show Bronze events');
+  await page.click('.ap-tour .ap-secondary');
+  await wait('Event manager');
+  await page.click('.ap-tour-next');
+  await wait('Show Bronze events');
+  await fits();
+  await page.click('.ap-tour-next');
+  await page.waitForSelector(open, { hidden: true });
+  await page.click('.ap-tour-launch');
   await wait('Welcome to Admin');
   const limited = await labels();
   assert.ok(limited.includes('Help shortcut') && limited.includes('Event manager'));
@@ -170,10 +194,10 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   await fits();
   await page.click('.ap-tour-next');
   await page.waitForSelector(open, { hidden: true });
-  assert.deepEqual(await page.evaluate(() => [window.clicked, window.scrollY, Object.values(localStorage).sort()]), [0, 0, ['finished', 'skipped']]);
-  await page.evaluate(() => window.renderUser('first', true));
-  await page.waitForFunction(() => document.querySelectorAll('.ap-nav-destination').length > 1);
-  await page.waitForSelector('.ap-tour-launch');
+  assert.deepEqual(await page.evaluate(() => [window.clicked, window.scrollY, localStorage.getItem('4m-admin-tour:v2:first:events'),
+    localStorage.getItem('4m-admin-tour:v2:second:events')]), [0, 0, 'skipped', 'finished']);
+  await load();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   assert.equal(await page.$(open), null);
   await page.click('.ap-tour-launch');
   await wait('Welcome to Admin');
