@@ -1,4 +1,5 @@
 import { ChevronRight as ExpandIcon } from 'lucide-react';
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { BadgeCheck, Ban, CalendarDays, Download, FileSpreadsheet, IdCard, RefreshCw, TimerOff } from 'lucide-react';
 import React,{useEffect,useRef,useState} from 'react';
@@ -18,7 +19,9 @@ const QuickPlayerDrawer = React.lazy(() => import('./QuickPlayerDrawer'));
 
 function Field({label,children}){return <label className="lw-field"><span>{label}</span>{children}</label>;}
 function Select({label,value,onChange,options}){return <Field label={label}><SearchableDropdown value={value} onChange={e=>onChange(e.target.value)}>{options.map(([id,title])=><option key={id} value={id}>{title}</option>)}</SearchableDropdown></Field>;}
-function Table({headers,children,label}){return <div className="lw-scroll"><table aria-label={label}><thead><tr>{headers}</tr></thead><tbody>{children}</tbody></table></div>;}
+function Table({ sort, children, label }) {
+  return <div className="lw-scroll"><RecordTable sort={sort} aria-label={label}>{children}</RecordTable></div>;
+}
 
 function LicenceRegisterSummary({ year, result }) {
   return <section className="lw-register-summary" aria-label="Licence register summary">
@@ -129,7 +132,7 @@ function LicencePaymentHistory({ payments }) {
   const groups = groupLicensePayments(payments);
   return <section aria-labelledby="licence-payment-history-heading">
     <h3 id="licence-payment-history-heading">Licence payments</h3>
-    <Table label="Licence payments" headers={table.headers}>
+    <Table label="Licence payments" sort={table}>
       {table.order(groups).map(payment => {
         const currency = payment.currency || 'ZAR';
         const hasCheckoutTotal = payment.bundled && payment.checkout_amount != null;
@@ -173,7 +176,7 @@ function PlayerPanel({data,seasons,loadTemporary,onBack,onConfirm}) {
   return <>
   <button className="ap-secondary" onClick={onBack}>All licences</button><header className="lw-actions"><div><h2>{data.name}</h2><p>{data.email}</p><strong>{data.license_number||'No licence number yet'}</strong></div><button className="ap-primary" disabled={!seasons} onClick={()=>setEditor({action:'grant'})}>Add licence — review</button></header>
   {editor&&<ChangeForm key={`${editor.action}-${editor.row?.id||''}`} {...editor} player={data} seasons={seasons || []} loadTemporary={loadTemporary} onClose={()=>setEditor(null)} onConfirm={onConfirm}/>}
-  <section><h3>Coverage</h3><Table label="Player licence coverage" headers={table.headers}>{table.order(data.licenses || []).map(row=><tr key={row.id}><td>{licenseLabel(row)}<small>{licenseSource(row.source)}</small></td><td><Purchased row={row}/></td><td>{licenseDate(licenseStartDate(row))}<small>to {licenseDate(row.ends_on)}</small></td><td><Status value={coverageStatus(row)}/></td><td><button className="ap-secondary" onClick={()=>setEditor({action:row.status==='revoked'?'restore':'revoke',row})}>{row.status==='revoked'?'Restore':'Revoke'} — review</button></td></tr>)}</Table>{!data.licenses?.length&&<p>No licences on file.</p>}</section>
+  <section><h3>Coverage</h3><Table label="Player licence coverage" sort={table}>{table.order(data.licenses || []).map(row=><tr key={row.id}><td>{licenseLabel(row)}<small>{licenseSource(row.source)}</small></td><td><Purchased row={row}/></td><td>{licenseDate(licenseStartDate(row))}<small>to {licenseDate(row.ends_on)}</small></td><td><Status value={coverageStatus(row)}/></td><td><button className="ap-secondary" onClick={()=>setEditor({action:row.status==='revoked'?'restore':'revoke',row})}>{row.status==='revoked'?'Restore':'Revoke'} — review</button></td></tr>)}</Table>{!data.licenses?.length&&<p>No licences on file.</p>}</section>
   <LicencePaymentHistory payments={data.payments} />
   <details><summary>Change history ({data.history?.length||0})</summary>{(data.history||[]).map(h=><article className="lw-history" key={h.id}><strong>{h.action?.replaceAll('_',' ')}</strong><p>{h.reason}</p><small>{h.actor_email||'System'} · {licenseTimestamp(h.created_at)}</small></article>)}</details>
   </>;}
@@ -427,7 +430,7 @@ function LicenseWorkspaceContent({session,permissions,canOpenPlayers,scopeId='al
       ['year','Year',[['','All years'],...registerYears.map(year=>[year,year])]],['purchase_year','Bought in',[['','All years'],...salesYears.map(year=>[String(year),String(year)])]],['type','Type',[['','All types'],['full','Full'],['paid_full','Paid Full sales'],['new_full','New Full sales'],['temporary','Temporary'],['renewal','Full renewals']]],['status','Status',[['','All statuses'],['current','Current · including upcoming'],...['active','upcoming','expired','revoked'].map(s=>[s,s])]],['source','Payment source',[['','All sources'],...['payment','manual','complimentary','legacy'].map(s=>[s,licenseSource(s)])]]
     ].map(([key,label,choices])=><Select key={key} label={label} value={filters[key]} onChange={value=>patch({[key]:value})} options={choices}/>)}</div>
     {(filters.purchase_year||filters.renewed_from_year)&&<div className="lw-actions">{filters.renewed_from_year&&<p>Renewed from {filters.renewed_from_year}</p>}<button type="button" className="ap-secondary" onClick={()=>patch({purchase_year:'',renewed_from_year:''})}>Clear purchase filters</button></div>}
-    <Table label="Licence register" headers={table.headers}>{table.order(result?.rows || []).map(row => {
+    <Table label="Licence register" sort={table}>{table.order(result?.rows || []).map(row => {
       const id = licencePlayerId(row.player_id);
       const to = id && playerLocation(id);
       const openProfile = canOpenPlayers && id ? () => setProfile({ id, season: row.season_year || row.starts_on?.slice(0, 4) || row.ends_on?.slice(0, 4) }) : null;

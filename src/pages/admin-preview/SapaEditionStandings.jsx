@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useState } from 'react';
 
@@ -16,14 +17,10 @@ export default function SapaEditionStandings({ rows: standings, busy, unknownMov
   return <>
     <label className="ap-sapa-search">Find a player<input type="search" value={query} disabled={busy}
       onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
-    <div className="of-table ap-sapa-table"><table>
-      <caption className="ap-visually-hidden">Players in the reviewed edition</caption>
-      <thead><tr>{table.headers}</tr></thead>
-      <tbody>{visible.map(row => <tr key={row.playerId}>
+    <div className="of-table ap-sapa-table"><RecordTable sort={table} caption={<caption className="ap-visually-hidden">Players in the reviewed edition</caption>}>{visible.map(row => <tr key={row.playerId}>
         <td>{row.rank}</td><th scope="row">{row.name}<small>{row.playerId}</small></th><td>{row.points}</td>
         <td>{row.change == null ? unknownMovement ? 'Unknown' : 'New' : row.change === 0 ? 'Unchanged' : `${Math.abs(row.change)} ${row.change > 0 ? 'up' : 'down'}`}</td>
-      </tr>)}</tbody>
-    </table></div>
+      </tr>)}</RecordTable></div>
     {visible.length === 0 && <p>No players match this search.</p>}
     <div className="ap-sapa-pagination">
       <span role="status">{rows.length ? `${start + 1}–${start + visible.length} of ${rows.length.toLocaleString()} players` : '0 players'}</span>

@@ -1,3 +1,4 @@
+import RecordTable from '../RecordTable.jsx';
 import { useTableSort } from '../useTableSort.jsx';
 import SearchableDropdown from '../../../components/SearchableDropdown';
 import React, { useEffect, useLayoutEffect, useId, useRef, useState } from 'react';
@@ -376,16 +377,14 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     return <section key={draw.id} className="tm-panel">
                         <h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3>
                         <p className="muted">Wins, then game difference, then head-to-head.</p>
-                        <div className="tm-table-wrap"><table><thead><tr>{timedTable.headers}</tr></thead>
-                            <tbody>{timedTable.order(standings.sort((a, b) => a.position - b.position)).map(s => <tr key={s.entry_id}>
+                        <div className="tm-table-wrap"><RecordTable sort={timedTable}>{timedTable.order(standings.sort((a, b) => a.position - b.position)).map(s => <tr key={s.entry_id}>
                                 <td>{s.requires_manual_resolution ? 'Review tie' : s.position}</td>
                                 <td>{teams.get(s.entry_id)}</td><td>{s.played}</td><td>{s.won}</td>
                                 <td>{s.games_for}</td><td>{s.games_against}</td><td>{s.games_for - s.games_against}</td>
-                            </tr>)}</tbody>
-                        </table></div>
+                            </tr>)}</RecordTable></div>
                     </section>;
                 }
-                return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><table><thead><tr>{table.headers}</tr></thead><tbody>{table.order(standings).map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</tbody></table></div></section>;
+                return standings.length > 0 && <section key={draw.id} className="tm-panel"><h3>{data.divisions.find(d => d.id === draw.division_id)?.name} · Standings</h3><div className="tm-table-wrap"><RecordTable sort={table}>{table.order(standings).map(s => <tr key={s.id || s.entry_id}><td>{s.position}{s.requires_manual_resolution ? ' · Review tie' : ''}</td><td>{s.name || data.entries.find(e => e.id === s.entry_id)?.team_name}</td><td>{s.played}</td><td>{s.points ?? s.standings_points}</td></tr>)}</RecordTable></div></section>;
             })}
             {host && !finished && <HostLinkedPlates data={data} draws={divisionDraws} eventDraws={eventDraws}
                 editable={hostEditable} busy={busy} saving={saving} error={error} go={go}

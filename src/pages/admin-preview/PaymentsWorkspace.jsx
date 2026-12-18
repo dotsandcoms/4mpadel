@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
@@ -108,10 +109,10 @@ function RecordedPayments({session,permissions,scopeId,client=supabase,refreshRe
     {invalid && <p role="alert">End date must be on or after start date.</p>}
     {state.loading ? <RecordLoading label="Loading recorded payments…" count={state.loaded ?? 0} detail="Reading payments and linked player/event details in batches. The list will appear when loading is complete. Larger histories may take longer."/> : state.error ? <div role="alert"><p>Payments could not be loaded: {state.error}</p><button className="ap-secondary" onClick={()=>setReload(n=>n+1)}>Try again</button></div> : <>
       <p role="status">{rows.length} matching payment records · Amounts shown are recorded transaction amounts, not confirmed receipts for unsuccessful payments.</p>
-      <div className="fo-table-scroll" role="region" aria-label="Recorded Paystack payments" tabIndex={0}><table className="fo-detail-table"><colgroup>{[12,23,32,10,10,13].map((width,index)=><col key={index} style={{width:`${width}%`}}/>)}</colgroup><thead><tr>{table.headers}</tr></thead><tbody>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.id}>
+      <div className="fo-table-scroll" role="region" aria-label="Recorded Paystack payments" tabIndex={0}><RecordTable sort={table} className="fo-detail-table" colgroup={<colgroup>{[12,23,32,10,10,13].map((width,index)=><col key={index} style={{width:`${width}%`}}/>)}</colgroup>}>{rows.slice((current-1)*10,current*10).map(row=><tr key={row.id}>
         <td>{financeDate(row.created_at) || 'Not recorded'}</td><td><button className="fo-type-link" onClick={()=>setSelectedPayment(row)}>{row.reference || `Payment #${row.id}`}</button><small className="fo-note" style={{display:'block'}}>Payment {row.id} · {row.payment_type || 'Unspecified type'} · View details →</small></td><td><PaymentIdentity key={`${row.player_id}-${row.players?.image_url}`} row={row}/></td>
         <td><span className={`ap-status ap-status--${financeStatusTone(row.status)}`}>{financeStatusKey(row.status)}</span></td><td>{row.is_test===true ? 'Test':row.is_test===false ? 'Live':'Unspecified'}</td><td>{row.amount!=null && Number.isFinite(Number(row.amount)) ? new Intl.NumberFormat('en-ZA',{style:'currency',currency:'ZAR'}).format(Number(row.amount)):'Not recorded'}</td>
-      </tr>)}</tbody></table></div>
+      </tr>)}</RecordTable></div>
       {!rows.length && !invalid && <p>No payments match these filters.</p>}
       <nav className="fo-pagination" aria-label="Recorded payment pages"><span>{rows.length ? (current-1)*10+1:0}–{Math.min(current*10,rows.length)} of {rows.length}</span><button className="ap-secondary" disabled={current===1} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current===pages} onClick={()=>setPage(current+1)}>Next</button></nav>
       {selectedPayment && <RecordedPaymentDetails key={`${selectedPayment.id}-${reload}`} payment={selectedPayment} client={client} session={session} permissions={permissions} scopeId={scopeId} onClose={()=>setSelectedPayment(null)}/>}

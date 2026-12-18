@@ -41,7 +41,7 @@
 .clubs-root .fo-player img { object-fit:contain; background:var(--ap-surface); }
 .clubs-root .ap-status { white-space:normal; }
 .clubs-scroll-hint { display:none; }
-@media(max-width:1000px) { .clubs-scroll-hint { display:block; } }
+@media(min-width:821px) and (max-width:1000px) { .clubs-scroll-hint { display:block; } }
 @media(max-width:1000px) { .clubs-root .clubs-cards { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:600px) { .clubs-root .clubs-cards { gap:12px; }.clubs-cards .fo-card { padding:18px; }.clubs-cards .fo-card h2 { margin-bottom:16px; } }
 .clubs-open-row { cursor: pointer; }

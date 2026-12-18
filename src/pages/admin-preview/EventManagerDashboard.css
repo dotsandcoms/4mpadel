@@ -138,3 +138,116 @@
   .em-workspace .em-stats .em-stat-icon { display:none; }
   .em-workspace .em-menu.em-tiers > div { left:0; right:auto; }
 }
+
+@media screen and (max-width: 820px) {
+  .ap-root :is(.ap-event-demo-top,.ap-event-toolbar,.ap-command-centre-grid,.ap-team-divisions) {
+    grid-template-columns: minmax(0,1fr);
+  }
+  .ap-root .ap-event-demo-header { border-radius: var(--ap-panel-radius); }
+  .em-workspace .em-stats { gap: 8px; margin: 12px 0; }
+  .em-workspace .em-stats > button { gap: 4px; padding: 10px 12px; }
+  .em-workspace .em-menu summary { min-height: 44px; }
+  .em-workspace .em-menu[open] { flex-basis: 100%; min-width: 0; }
+  .em-workspace .em-menu[open] > div {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    margin-top: 6px;
+    box-shadow: none;
+  }
+  .em-workspace .em-menu label { min-width: 0; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+  .em-workspace .em-menu input { flex: none; }
+  .em-workspace .em-column-choice button { width: 44px; height: 44px; flex: none; }
+  .em-workspace .em-stats > button[aria-pressed=true] .em-stat-label::after { content: '✓'; }
+  .em-workspace .em-stats > button[aria-pressed=true] .em-stat-icon { display: none; }
+  .ap-root .ap-event-demo-top { gap: 10px; padding: 8px 14px 14px; }
+  .ap-root .ap-event-demo-top .ap-back-button { margin: 0; justify-self: start; min-height: 40px; }
+  .ap-event-title h1 { font-size: 26px; line-height: 1.13; }
+  .ap-event-title > span { font-size: 12px; }
+  .ap-event-title p { display: grid; grid-template-columns: 16px minmax(0,1fr); font-size: 13px; overflow-wrap: anywhere; }
+  .ap-event-title p i { display: none; }
+  .ap-root .ap-event-demo-meta b { font-size: 14px; }
+  .ap-root .ap-event-demo-meta { font-size: 12px; }
+  .ap-root .ap-event-demo-actions { gap: 8px; }
+  .ap-root .ap-event-demo-actions .ap-icon-button { margin-left: auto; width: 44px; height: 44px; }
+  .ap-event-demo-header .ap-record-tabs { padding: 6px; }
+  .ap-root .ap-tab-heading h2 { font-size: 22px; }
+  .ap-root :is(.ap-tab-heading p,.ap-table-foot,.ap-division-list b,.ap-inline-alert b,.ap-activity b) {
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .ap-root :is(.ap-division-list,.ap-license-strip,.ap-inline-alert,.ap-activity,.ap-health-grid) small,
+  .ap-root .ap-health-grid span, .ap-root .ap-ledger-summary span { font-size: 12px; }
+  .ap-root :is(.ap-health-grid,.ap-license-strip,.ap-ledger-summary) {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    overflow-wrap: anywhere;
+  }
+  .ap-root :is(.ap-health-grid,.ap-license-strip,.ap-ledger-summary) > * { min-width: 0; padding: 12px 10px; }
+  .ap-root .ap-health-grid strong { font-size: 19px; }
+  .ap-root .ap-event-toolbar .ap-filter-search input { width: 100%; }
+  .ap-root :is(.ap-activity-row,.ap-registration-demo-row,.ap-team-row) {
+    min-width: 0;
+    padding: 16px 14px;
+    gap: 12px;
+    overflow-wrap: anywhere;
+    font-size: 14px;
+  }
+  .ap-root :is(.ap-activity-table,.ap-event-demo-table) .ap-event-demo-head { display: none; }
+  .ap-root :is(.ap-activity-row,.ap-registration-demo-row,.ap-team-names) b {
+    font-size: 14px;
+    white-space: normal;
+    line-height: 1.4;
+  }
+  .ap-root :is(.ap-registration-demo-row,.ap-team-names) small,
+  .ap-root .ap-activity-row > span:nth-child(3) {
+    font-size: 13px;
+    white-space: normal;
+    line-height: 1.4;
+  }
+  .ap-root .ap-registration-demo-row { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+  .ap-registration-demo-row .ap-registration-person { grid-column: 1 / -1; }
+  .ap-registration-demo-row .ap-registration-person:first-child { grid-row: 1; padding-right: 24px; }
+  .ap-registration-demo-row > svg { grid-area: 1 / 2; justify-self: end; align-self: center; }
+  .ap-registration-demo-row [data-field]::before { content: attr(data-field); }
+  .ap-registration-demo-row [data-field]::before, .ap-member-facts dt {
+    font-size: 12px;
+    font-weight: 650;
+    color: var(--ap-muted);
+  }
+  .ap-root .ap-activity-row { grid-template-columns: minmax(0,1fr) auto 16px; gap: 8px; }
+  .ap-activity-row > span:nth-child(2) { grid-area: 1 / 1 / 2 / 3; }
+  .ap-activity-row > svg { grid-area: 1 / 3; }
+  .ap-activity-row > span:nth-child(3) { grid-area: 3 / 1 / 4 / -1; }
+  .ap-activity-row .ap-status { grid-column: 2 / -1; }
+
+  /* Keep each payment and licence beside the player it belongs to. */
+  .ap-root .ap-team-division { min-width: 0; }
+  .ap-team-division-title { overflow-wrap: anywhere; }
+  .ap-team-division-title small { font-size: 12px; }
+  .ap-root .ap-team-row { grid-template-columns: minmax(0,1fr); }
+  .ap-root .ap-team-ident { display: flex; align-items: center; gap: 8px; min-height: 40px; font-size: 13px; }
+  .ap-team-ident::before { content: 'Seed'; color: var(--ap-muted); }
+  .ap-team-ident > i { font-size: 13px; }
+  .ap-team-ident > i::after { content: ' points'; }
+  .ap-root .ap-team-names { grid-template-columns: minmax(0,1fr); }
+  .ap-team-member-entry + .ap-team-member-entry { padding-top: 14px; border-top: 1px solid var(--ap-line); }
+  .ap-team-member-entry .ap-event-person { min-height: 44px; }
+  .ap-team-member-entry .ap-event-person > span:last-child { display: grid; min-width: 0; }
+  .ap-team-group-status { font-size: 13px; }
+  .ap-team-group-status > label { min-height: 44px; }
+  .ap-member-facts { display: grid; gap: 6px; margin: 8px 0 0; }
+  .ap-member-facts > div { display: grid; grid-template-columns: 6rem minmax(0,1fr); gap: 8px; align-items: baseline; }
+  .ap-member-facts dd { margin: 0; font-weight: 650; }
+  .ap-member-facts .ap-team-payment-status > span { display: flex; align-items: center; gap: 6px; }
+  .ap-member-facts .ap-note-trigger { width: 40px; height: 40px; flex-basis: 40px; }
+  .ap-root .ap-team-row .ap-row-actions { flex-wrap: wrap; gap: 8px; }
+  .ap-root .ap-team-row .ap-row-actions:empty { display: none !important; }
+  .ap-root .ap-team-row :is(.ap-row-actions button,.ap-comp-remove) { min-height: 44px; font-size: 13px; padding-inline: 12px; }
+}
+@media screen and (max-width: 520px) {
+  .ap-root .ap-live-summary .ap-health-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .ap-live-summary .ap-health-grid > div:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--ap-line); }
+  .ap-root .ap-live-summary .ap-health-grid > div:nth-child(2) { border-left: 0; }
+  .ap-root .ap-ledger-summary span { padding-inline: 6px; }
+  .ap-ledger-summary b { display: block; }
+}

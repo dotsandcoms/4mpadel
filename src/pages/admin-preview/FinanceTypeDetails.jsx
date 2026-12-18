@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import React,{useEffect,useId,useMemo,useRef,useState} from 'react';
@@ -107,10 +108,7 @@ export default function FinanceTypeDetails({type,data,linkCache,period,client,se
       </div>
       {exportStatus && <p className="fo-note" role="status">{exportStatus}</p>}
       <div className="fo-table-scroll" role="region" aria-label="Receipts and refunds" tabIndex={0}>
-        <table className="fo-detail-table">
-          <colgroup><col style={{width:'14%'}}/><col style={{width:'32%'}}/><col style={{width:'13%'}}/><col style={{width:'27%'}}/><col style={{width:'14%'}}/></colgroup>
-          <thead><tr>{table.headers}</tr></thead>
-          <tbody>{filtered.slice((current-1)*10,current*10).map(entry=>{
+        <RecordTable sort={table} className="fo-detail-table" colgroup={<colgroup><col style={{width:'14%'}}/><col style={{width:'32%'}}/><col style={{width:'13%'}}/><col style={{width:'27%'}}/><col style={{width:'14%'}}/></colgroup>}>{filtered.slice((current-1)*10,current*10).map(entry=>{
             const link=state.links?.get(String(entry.paymentId));
             const date=financeDate(entry.date);
             return <tr key={entry.id}>
@@ -120,8 +118,7 @@ export default function FinanceTypeDetails({type,data,linkCache,period,client,se
               <td><span className="fo-reference">{link?.reference || String(entry.paymentId)}</span><small>{link?.payment_method || 'Method not recorded'}</small></td>
               <td className={`fo-entry-amount fo-amount--${financeAmountTone(entry.amount)}`}>{money(entry.amount)}</td>
             </tr>;
-          })}</tbody>
-        </table>
+          })}</RecordTable>
       </div>
       {!filtered.length && <p role="status">No entries match your search and status filter.</p>}
       <nav className="fo-pagination" aria-label="Ledger detail pages"><span role="status">{filtered.length ? `${(current-1)*10+1}–${Math.min(current*10,filtered.length)} of ${filtered.length} entries`:'0 entries'}</span><button className="ap-secondary" disabled={current===1} onClick={()=>setPage(current-1)}>Previous</button><span>Page {current} of {pages}</span><button className="ap-secondary" disabled={current===pages} onClick={()=>setPage(current+1)}>Next</button></nav>

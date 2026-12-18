@@ -1,3 +1,4 @@
+import RecordTable from '../RecordTable.jsx';
 import { useTableSort } from '../useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { rankGroupQualifiers } from '../../../utils/drawQualification.admin.js';
@@ -138,16 +139,13 @@ export default function HostGroupQualification({ data, draw, client, act, busy, 
                                     })}>{selection ? 'Use automatic selection' : 'Override selection'}</button>
                                 </div>
                                 <div className="tm-table-wrap">
-                                    <table aria-label="Best-placed comparison">
-                                        <thead><tr>{table.headers}</tr></thead>
-                                        <tbody>{table.order(ranked.comparison).map(row => <tr key={row.entry_id}>
+                                    <RecordTable sort={table} aria-label="Best-placed comparison">{table.order(ranked.comparison).map(row => <tr key={row.entry_id}>
                                             <td>{row.team}</td><td>{row.group}</td><td>{row.won}</td><td>{row.set_difference}</td><td>{row.game_difference}</td>
                                             <td>{selection ? <label className="tm-check"><input type="checkbox" checked={row.qualified} disabled={busy}
                                                 aria-label={'Advance ' + row.team} onChange={event => changeOverride({ ...selection,
                                                     ids: event.target.checked ? [...selection.ids, row.entry_id] : selection.ids.filter(id => id !== row.entry_id),
                                                 })} />Advance</label> : <>{row.qualified ? 'Qualified' : 'Did not qualify'}{row.decidedByLot ? ' · Draw lots' : ''}</>}</td>
-                                        </tr>)}</tbody>
-                                    </table>
+                                        </tr>)}</RecordTable>
                                     {ranked.comparison.some(row => row.excluded > 0) && <small>The comparison removes results against lower-placed teams so eligible groups are compared at the same size.</small>}
                                 </div>
                                 {selection && <>

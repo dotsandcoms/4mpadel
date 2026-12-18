@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Edit2, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
@@ -185,9 +186,7 @@ export default function ReviewBlogWorkspace({ client, session, refreshRevision }
         </SearchableDropdown></label>
       </div>
       <section className="ap-section pp-table-wrap">
-        <table className="pp-table">
-          <thead><tr>{table.headers}</tr></thead>
-          <tbody>{visible.map(post => <tr key={post.id}>
+        <RecordTable sort={table} className="pp-table">{visible.map(post => <tr key={post.id}>
             <td><strong>{post.title}</strong><small>{post.author || 'Author unassigned'}</small></td>
             <td>{post.category || 'Uncategorised'}</td><td>{String(post.date || '').slice(0, 10)}</td><td>{post.status}</td>
             <td><div className="ap-heading-actions">
@@ -195,8 +194,7 @@ export default function ReviewBlogWorkspace({ client, session, refreshRevision }
               <button className="ap-secondary" aria-label={`Edit ${post.title}`} onClick={() => openEditor(post)}><Edit2 size={16}/></button>
               <button className="ap-secondary" aria-label={`Delete ${post.title}`} onClick={() => { setError(''); setRemove(post); }}><Trash2 size={16}/></button>
             </div></td>
-          </tr>)}</tbody>
-        </table>
+          </tr>)}</RecordTable>
         {filtered.length === 0 && <p className="ap-settings-content">No matching posts.</p>}
       </section>
       {pages > 1 && <div className="ap-section-heading">

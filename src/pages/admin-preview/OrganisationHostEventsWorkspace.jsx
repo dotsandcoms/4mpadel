@@ -1,4 +1,5 @@
 import { RulesQueue } from './SapaLifecycle.jsx';
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
 import { pendingHostEvents } from '../../utils/organiserApproval.js';
@@ -72,9 +73,7 @@ export default function OrganisationHostEventsWorkspace({
     {!records && !error && <RecordLoading label="Loading the organisation’s events…"/>}
     {records && scopeId === 'org:' + organisationId && <RulesQueue events={records.events} hostId={organisationId} client={client} session={session} refresh={() => setRevision(n => n + 1)} />}
     {records && <OrganiserReviewBanner events={pendingHostEvents(records.events, organisationId)} />}
-    {records && <section className="ap-section of-table"><table>
-      <thead><tr>{table.headers}</tr></thead>
-      <tbody>{table.order(records.events).map(event => {
+    {records && <section className="ap-section of-table"><RecordTable sort={table}>{table.order(records.events).map(event => {
         const editable = event.is_manual && event.event_status !== 'cancelled';
         const league = editable && event.is_league === true && !event.is_weekly && !event.is_quick_event;
         const approved = event.sanction_status === 'approved';
@@ -98,8 +97,7 @@ export default function OrganisationHostEventsWorkspace({
             {url && <a className="ap-secondary" href={url} target="_blank" rel="noreferrer">Public event</a>}
           </div></td>
         </tr>;
-      })}</tbody>
-    </table>{!records.events.length && <p className="of-notice">This organisation has no events.</p>}</section>}
+      })}</RecordTable>{!records.events.length && <p className="of-notice">This organisation has no events.</p>}</section>}
     {editor?.sanction ? <OrganisationSanctionRevocationDialog client={client} session={session} scopeId={scopeId}
       organisationId={organisationId} event={editor.sanction} onClose={close}/>
       : editor?.draftList ? <WeeklyEventDraftsDialog key={`${actorId}:${scopeId}:${organisationId}`} client={client} host={organisationId}

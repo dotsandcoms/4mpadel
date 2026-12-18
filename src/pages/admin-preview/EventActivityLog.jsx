@@ -55,6 +55,7 @@ export default function EventActivityLog({ event, activity, includePrivate = fal
     </div>
     {!filtered.length ? <p className="ap-data-notice" role="status">{records.length ? 'No activity matches these filters.' : 'No activity recorded for this event.'}</p> :
       <section className="ap-section ap-activity-table" aria-label="Event activity records">
+        {table.mobileSort}
         <div className="ap-activity-row ap-event-demo-head">{table.headers}</div>
         {table.order(filtered).slice(offset, offset + pageSize).map(row => <button type="button" className="ap-activity-row" key={row.id}
           onClick={() => setSelectedId(row.id)}>

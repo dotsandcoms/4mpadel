@@ -1,3 +1,4 @@
+import RecordTable from './RecordTable.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
@@ -150,8 +151,7 @@ function OrganisationRouting({ organisation, settings, request, busy, onBusy }) 
       {!settings.canEnable && <p>Live routing requires Paystack confirmation that refunds are funded by the organisation.</p>}
       {snapshot.events.length === 0 ? <p>No upcoming tournaments available for routing.</p> :
         <div className="fo-table-scroll" role="region" aria-label="Tournament routing" tabIndex={0}>
-          <table className="fo-detail-table"><thead><tr>{table.headers}</tr></thead>
-            <tbody>{table.order(snapshot.events).map(event => {
+          <RecordTable sort={table} className="fo-detail-table">{table.order(snapshot.events).map(event => {
               const enabled = event.status === 'enabled';
               const action = enabled ? 'Pause checkout' : event.status === 'paused' ? 'Resume routing' : 'Enable routing';
               return <tr key={event.id}>
@@ -161,8 +161,7 @@ function OrganisationRouting({ organisation, settings, request, busy, onBusy }) 
                   disabled={busy || Boolean(review) || Boolean(routing) || (!enabled && (!account || !settings.canEnable))}
                   onClick={() => setRouting({ action: enabled ? 'pause' : 'enable', event, accountVersion: accountVersion(account) })}>{action}</button></td>
               </tr>;
-            })}</tbody>
-          </table>
+            })}</RecordTable>
         </div>}
       {routing && <section className="lw-review" aria-label="Review tournament routing">
         <h3>{routing.action === 'pause' ? 'Pause online checkout' : 'Enable Paystack routing'}</h3>

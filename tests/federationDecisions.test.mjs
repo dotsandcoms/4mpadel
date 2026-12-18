@@ -82,6 +82,7 @@ test('one federation opens a request queue, reviews the selected event and shows
         import { createRoot } from 'react-dom/client';
         import './src/HostedAdminReview.css';
         import './src/pages/AdminPreview.css';
+        import './src/pages/admin-preview/AdminMobile.css';
         import Workspace from './src/pages/admin-preview/FederationsWorkspace.jsx';
         const { client, session, events } = (${fixture.toString()})();
         window.events = events;
@@ -158,9 +159,15 @@ test('one federation opens a request queue, reviews the selected event and shows
     await page.click('.ap-review-tabs button:first-child');
     await page.setViewport({ width: 320, height: 720 });
     assert.equal(await page.$eval('.of-table', el => el.scrollWidth <= el.clientWidth), true);
-    await page.click('.of-table th:first-child button');
+    const sort = '.of-table .ap-mobile-sort select';
+    await page.waitForSelector(sort, { visible: true });
+    await page.select(sort, '0:1');
     await page.waitForSelector('.of-table th[aria-sort="ascending"]');
+    await page.focus('.of-table tbody button');
     await page.setViewport({ width: 1280, height: 900 });
+    await page.waitForSelector('.of-table th[aria-sort="ascending"]', { visible: true });
+    await page.waitForSelector(sort, { hidden: true });
+    assert.ok(await page.$('.of-table tbody button:focus'));
     await page.click('.of-table tbody button');
     const profile = '.of-profile-dialog[open]';
     await page.waitForSelector(profile + ' .of-profile-body > .of-profile-decisions[open]:first-child');

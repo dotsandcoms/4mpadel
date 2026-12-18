@@ -98,6 +98,8 @@ import EventIncomeStatement from './admin-preview/EventIncomeStatement.jsx';
 import { ledgerRegistrations, sessionIdentity } from './admin-preview/eventLedger';
 import './AdminPreview.css';
 import './admin-preview/TeamDetails.css';
+import './admin-preview/AdminMobile.css';
+import { useAdminMobile } from './admin-preview/useAdminMobile.js';
 import { tierTone } from './admin-preview/calendarData';
 import SapaLifecycle from './admin-preview/SapaLifecycle.jsx';
 import EventManagerDashboard from './admin-preview/EventManagerDashboard';
@@ -484,13 +486,18 @@ function Sidebar({ navToggle, activeWorkspace, workspaces, setActiveWorkspace, p
   canCountCoachApplications, canCountPlatformReviews, coachCountRevision, reviewRevision, counts, network }) {
   const navigate = useNavigate();
   const badgeId = useId();
-  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 821px)').matches);
+  const desktop = !useAdminMobile();
+  const closeButton = useRef(null);
   useEffect(() => {
-    const media = window.matchMedia('(min-width: 821px)');
-    const update = () => setDesktop(media.matches);
-    media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
-  }, []);
+    if (!open) return;
+    if (desktop) {
+      setOpen(false);
+      return;
+    }
+    const trigger = document.querySelector('.ap-mobile-menu');
+    closeButton.current?.focus();
+    return () => trigger?.focus({ preventScroll: true });
+  }, [desktop, open, setOpen]);
   const visible = desktop || open;
   const [reviewRefresh] = useVisibleRefresh(visible && canCountPlatformReviews && !counts);
   const [coachRefresh] = useVisibleRefresh(visible && canCountCoachApplications && !counts, 30_000);
@@ -535,13 +542,16 @@ function Sidebar({ navToggle, activeWorkspace, workspaces, setActiveWorkspace, p
   return (
     <>
       <AnimatePresence>{open && <Motion.button className="ap-sidebar-scrim" aria-label="Close navigation" onClick={() => setOpen(false)} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} />}</AnimatePresence>
-      <aside id="ap-navigation" className={`ap-sidebar ${open ? 'is-open' : ''}`} aria-label="Admin workspaces">
+      <aside id="ap-navigation" className={`ap-sidebar ${open ? 'is-open' : ''}`} aria-label="Admin workspaces"
+        onKeyDown={event => { if (event.key === 'Escape') setOpen(false); }}>
         <div className="ap-sidebar-header">
           <div className="ap-brand" role="img" aria-label="4M Padel Admin">
             <strong>4M</strong>
             <span>Padel<small>Admin</small></span>
           </div>
           {navToggle}
+          {!desktop && <button type="button" className="ap-icon-button" ref={closeButton}
+            aria-label="Close menu" onClick={() => setOpen(false)}><X size={20} /></button>}
         </div>
         <nav className="ap-sidebar-nav">
           <p className="ap-nav-label">Workspaces</p>
@@ -682,7 +692,7 @@ function Topbar({ tour, navToggle, onMenu, scopes, scope, setScope, onCommand, o
     <button className="ap-icon-button ap-mobile-menu" onClick={onMenu} aria-label="Open navigation"><Menu size={20} /></button>
     {navToggle}
     <ScopeSwitcher scopes={scopes} scope={scope} setScope={setScope} />
-    <button className="ap-search-button" onClick={onCommand}><Search size={18} /><span>Find a workspace</span><kbd><Command size={11} />K</kbd></button>
+    <button className="ap-search-button" aria-label="Find a workspace" onClick={onCommand}><Search size={18} /><span>Find a workspace</span><kbd><Command size={11} />K</kbd></button>
     <div className="ap-top-actions">
       <PreviewTag />
       {tour}
@@ -1320,6 +1330,21 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     <section className="ap-section ap-activity"><div className="ap-section-heading"><div><p className="ap-kicker">Audit trail</p><h2>Latest activity</h2></div><button className="ap-text-button" onClick={() => setTab('Activity log')}>View all</button></div><ol>{activityItems.slice(0, 4).map((item) => <li key={item.id}><span /><div><b>{displayValue(item.summary || item.action, 'Event update')}</b><small>{formatDate(item.created_at)}, {displayValue((canReadPrivateActivity && item.actor_email) || item.actor_role, 'System')}</small></div></li>)}</ol></section>
   </div>;
 
+  const mobile = useAdminMobile();
+  const memberPayment = member => <span key={member.id}>
+    <Status tone={member._paymentDisplay.tone}>{member._paymentDisplay.label}</Status>
+    <small className={`ap-payment-source ap-payment-source--${member._paymentDisplay.detailTone || 'neutral'}`}>{member._paymentDisplay.detail}</small>
+    {member._paymentNote && <button className="ap-note-trigger" title="View payment note" aria-label={`Payment note for ${personName(member)}`}
+      onClick={() => setAction({ type: 'note', registration: member, note: member._paymentNote })}><Info size={16} aria-hidden="true" /></button>}
+    {canManagePayments && member._canUnmark && member._paymentDisplay.label === 'Comped' &&
+      <button className="ap-comp-remove" onClick={() => setPaymentAction({ type: 'unmark', registration: member })}>
+        <RotateCcw size={12} aria-hidden="true" />Remove comp</button>}
+  </span>;
+  const memberAmount = member => member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount);
+  const memberLicence = member => {
+    const eligibility = registrationEligibility(member);
+    return <Status key={member.id} tone={eligibility.tone}>{eligibility.label}</Status>;
+  };
   const players = <><div className="ap-tab-heading"><div><h2>Teams</h2><button className="ap-text-button" onClick={() => setTab('Solo entries')}>{soloEntries.length} solo entries · View players <ArrowRight size={15} /></button><p>Teams, payments, licence types and management actions in one operational view.</p></div>{canAddEntry && <button className="ap-primary" onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}</div>{toolbar}<EventTeamDivisions groups={teamGroups} personName={personName} registrationEligibility={registrationEligibility} formatMoney={formatMoney} renderTeam={({ players: team, seed, totalPoints }) => {
     const lead = team[0];
     return <div className="ap-team-row" key={team.map((member) => member.id).join('-')}><button className="ap-team-ident" onClick={() => setAction({ type: 'team', registration: lead, team })}><span>{seed ?? '—'}</span><i>{totalPoints?.toLocaleString('en-ZA') ?? '—'}</i></button>
@@ -1330,8 +1355,18 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
         </button>
         <EventTeamGroupStatus name={personName(member)} registration={member} checklist={teamGroupChecklist}
           canEdit={canUpdateTeamGroup} onRefresh={onRefresh} />
+        {mobile && <dl className="ap-member-facts">
+          <div><dt>Payment</dt><dd className="ap-team-payment-status">{memberPayment(member)}</dd></div>
+          <div><dt>Amount paid</dt><dd>{memberAmount(member)}</dd></div>
+          <div><dt>Licence</dt><dd>{memberLicence(member)}</dd></div>
+        </dl>}
       </div>)}</div>
-      <span className="ap-stacked-status ap-team-payment-status">{team.map((member) => <span key={member.id}><Status tone={member._paymentDisplay.tone}>{member._paymentDisplay.label}</Status><small className={`ap-payment-source ap-payment-source--${member._paymentDisplay.detailTone || 'neutral'}`}>{member._paymentDisplay.detail}</small>{member._paymentNote && <button className="ap-note-trigger" title="View payment note" aria-label={`Payment note for ${personName(member)}`} onClick={() => setAction({ type: 'note', registration: member, note: member._paymentNote })}><Info size={16} aria-hidden="true" /></button>}{canManagePayments && member._canUnmark && member._paymentDisplay.label === 'Comped' && <button className="ap-comp-remove" onClick={() => setPaymentAction({ type: 'unmark', registration: member })}><RotateCcw size={12} aria-hidden="true" />Remove comp</button>}</span>)}</span><span className="ap-team-amounts">{team.map((member) => <b key={member.id}>{member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount)}</b>)}</span><span className="ap-stacked-status">{team.map((member) => { const eligibility = registrationEligibility(member); return <Status key={member.id} tone={eligibility.tone}>{eligibility.label}</Status>; })}</span><span className="ap-row-actions">{(canMovePlatformEntries || !canManagePayments && hostMoveOptions(team)) && <button onClick={() => openDivisionMove(team)}><Shuffle size={14} /> Move</button>}{canManagePayments && <button className="is-danger" onClick={() => setRemoveAction(team)}><Trash2 size={14} /> Remove</button>}{withdrawalDivisionFor(team) && <button type="button" className="is-danger" onClick={() => openHostWithdrawal(team)}><Trash2 size={14} aria-hidden="true" /> Withdraw</button>}</span></div>;
+      {!mobile && <>
+        <span className="ap-stacked-status ap-team-payment-status">{team.map(memberPayment)}</span>
+        <span className="ap-team-amounts">{team.map(member => <b key={member.id}>{memberAmount(member)}</b>)}</span>
+        <span className="ap-stacked-status">{team.map(memberLicence)}</span>
+      </>}
+      <span className="ap-row-actions">{(canMovePlatformEntries || !canManagePayments && hostMoveOptions(team)) && <button onClick={() => openDivisionMove(team)}><Shuffle size={14} /> Move</button>}{canManagePayments && <button className="is-danger" onClick={() => setRemoveAction(team)}><Trash2 size={14} /> Remove</button>}{withdrawalDivisionFor(team) && <button type="button" className="is-danger" onClick={() => openHostWithdrawal(team)}><Trash2 size={14} aria-hidden="true" /> Withdraw</button>}</span></div>;
   }} /><p className="ap-table-foot">{nativeSeedTargets.size
     ? '4M-seeded divisions use the seed and team points from the published draw.'
     : 'Teams use the division’s selected ranking source. Missing category rankings count as zero.'} Click a team to inspect both players.</p></>;
@@ -1342,7 +1377,31 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     ['Payment', row => { const { label, detail } = paymentDisplayFor(row); return [label, detail]; }],
     ['Submitted', row => Date.parse(row.created_at)], [''],
   ], { grid: true });
-  const registrationList = <><div className="ap-tab-heading"><div><h2>Registrations list</h2><p>Review the player record, partner, licence and payment source together.</p></div><div className="ap-heading-actions">{returnToTournamentPlayers && <button type="button" className="ap-secondary" onClick={returnToTournamentPlayers}><ArrowLeft size={16} /> Back to tournament players</button>}{canEditRegistrationSettings && <button ref={registrationSettingsTrigger} className="ap-secondary" onClick={() => openEventDetails('Registration')}>Registration settings</button>}{canOpenRegistrations && <button className="ap-secondary" onClick={() => go('registrations', { event })}>Open full workspace <ExternalLink size={15} /></button>}</div></div>{fromTournamentPlayers && !tournamentEntryOpen && <p role="status">This tournament division is unavailable for new entries.</p>}{toolbar}<section className="ap-section ap-event-demo-table"><div className="ap-registration-demo-row ap-event-demo-head">{registrationTable.headers}</div>{registrationTable.order(filteredRegistrations).slice(0, 50).map((row) => { const payment = paymentDisplayFor(row); return <button className="ap-registration-demo-row" key={row.id} onClick={() => setAction({ type: 'team', registration: row, team: teamFor(row) })}><span className="ap-registration-person"><EventPlayerAvatar player={row._player} name={personName(row)} /><span><b>{personName(row)}</b><small>{row.email || 'Contact protected'}</small></span></span><span className="ap-registration-person"><EventPlayerAvatar player={teamFor(row).find(member => member.id !== row.id)?._player || row._partnerPlayer} name={row.partner_name || 'Partner needed'} /><span><b>{row.partner_name || 'Partner needed'}</b><small>{row.partner_email || ''}</small></span></span><span><b>{registrationDivision(row)}</b></span><Status tone={registrationEligibility(row).tone}>{registrationEligibility(row).label}</Status><span className="ap-payment-cell"><Status tone={payment.tone}>{payment.label}</Status><small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small></span><span><b>{formatDate(row.created_at, { year: undefined })}</b><small>Online entry</small></span><ChevronRight size={16} /></button>; })}</section><p className="ap-table-foot">Showing {Math.min(50, filteredRegistrations.length)} of {filteredRegistrations.length} matching registrations.</p></>;
+  const registrationList = <><div className="ap-tab-heading"><div><h2>Registrations list</h2><p>Review the player record, partner, licence and payment source together.</p></div><div className="ap-heading-actions">{returnToTournamentPlayers && <button type="button" className="ap-secondary" onClick={returnToTournamentPlayers}><ArrowLeft size={16} /> Back to tournament players</button>}{canEditRegistrationSettings && <button ref={registrationSettingsTrigger} className="ap-secondary" onClick={() => openEventDetails('Registration')}>Registration settings</button>}{canOpenRegistrations && <button className="ap-secondary" onClick={() => go('registrations', { event })}>Open full workspace <ExternalLink size={15} /></button>}</div></div>{fromTournamentPlayers && !tournamentEntryOpen && <p role="status">This tournament division is unavailable for new entries.</p>}{toolbar}<section className="ap-section ap-event-demo-table">
+    {registrationTable.mobileSort}
+    <div className="ap-registration-demo-row ap-event-demo-head">{registrationTable.headers}</div>
+    {registrationTable.order(filteredRegistrations).slice(0, 50).map(row => {
+      const payment = paymentDisplayFor(row);
+      const eligibility = registrationEligibility(row);
+      return <button className="ap-registration-demo-row" key={row.id} onClick={() => setAction({ type: 'team', registration: row, team: teamFor(row) })}>
+        <span className="ap-registration-person">
+          <EventPlayerAvatar player={row._player} name={personName(row)} />
+          <span><b>{personName(row)}</b><small>{row.email || 'Contact protected'}</small></span>
+        </span>
+        <span className="ap-registration-person">
+          <EventPlayerAvatar player={teamFor(row).find(member => member.id !== row.id)?._player || row._partnerPlayer} name={row.partner_name || 'Partner needed'} />
+          <span><b>{row.partner_name || 'Partner needed'}</b><small>{row.partner_email || ''}</small></span>
+        </span>
+        <span data-field="Division"><b>{registrationDivision(row)}</b></span>
+        <span data-field="Licence"><Status tone={eligibility.tone}>{eligibility.label}</Status></span>
+        <span data-field="Payment" className="ap-payment-cell"><Status tone={payment.tone}>{payment.label}</Status>
+          <small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small>
+        </span>
+        <span data-field="Submitted"><b>{formatDate(row.created_at, { year: undefined })}</b><small>Online entry</small></span>
+        <ChevronRight size={16} />
+      </button>;
+    })}
+  </section><p className="ap-table-foot">Showing {Math.min(50, filteredRegistrations.length)} of {filteredRegistrations.length} matching registrations.</p></>;
 
   const canPublishDraw = canRequestDrawPublication(event, { canOperateHostDraw, assignedDrawScoring, tournamentWorkspaces });
   const publicationRequest = useMemo(() => canPublishDraw ? createPublicationRequest(client, {
@@ -1890,7 +1949,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
     <Sidebar navToggle={!navCollapsed && navToggle} activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} actingPlayer={acting?.player} workspaces={workspaces} currentAdminUrl={superAdmin ? currentAdminUrl : null}
       canCountPlatformReviews={platformAdmin} network={network.value} counts={reviewCounts} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
-    <div className="ap-app">{ReviewNotice && <ReviewNotice superAdmin={superAdmin} />}
+    <div className="ap-app" inert={sidebarOpen}>{ReviewNotice && <ReviewNotice superAdmin={superAdmin} />}
       {acting && <PlayerWorkspaceBanner workspace={acting} onLeave={leavePlayerWorkspace} />}
       <Topbar tour={userId && canSeeWorkspace && !acting && !localFixture && <AdminTour
         key={JSON.stringify([userId, page, scope.id, permissions?.role, workspaces.map(group => group.items.map(item => item.page))])}

@@ -29,7 +29,7 @@ function TeamTable({ teams, renderTeam, personName, registrationEligibility }) {
     ['Amount paid', team => team.players.map(player => player._entryAmount)],
     ['Licence status', team => team.players.map(player => registrationEligibility(player).label)], ['Manage'],
   ], { grid: true });
-  return <><div className="ap-team-row ap-event-demo-head">{table.headers}</div>{table.order(teams).map(renderTeam)}</>;
+  return <>{table.mobileSort}<div className="ap-team-row ap-event-demo-head">{table.headers}</div>{table.order(teams).map(renderTeam)}</>;
 }
 
 export default function EventTeamDivisions({ groups, renderTeam, formatMoney, personName, registrationEligibility }) {
