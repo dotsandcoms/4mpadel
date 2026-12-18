@@ -38,7 +38,8 @@ import {
   type PlayerRow,
 } from '@/lib/profile';
 import {
-  CATEGORIES,
+  PLAYING_LEVELS,
+  playingLevel,
   GENDERS,
   NATIONALITIES,
   RACKET_BRANDS,
@@ -243,9 +244,7 @@ export default function EditProfileScreen() {
     }, [load])
   );
 
-  const categoryOptions = CATEGORIES.flatMap((group) =>
-    group.options.map((option) => ({ label: option, value: option, group: group.group }))
-  );
+  const categoryOptions = PLAYING_LEVELS.map(value => ({ label: value, value }));
   const clubOptions = useMemo(
     () => [
       ...clubs.map((club) => ({ label: club.name, value: club.id })),
@@ -278,6 +277,7 @@ export default function EditProfileScreen() {
   function validate(): Errors {
     const next: Errors = {};
     if (!form.name.trim()) next.name = 'Enter your name.';
+    if (initialForm.idNumber && !form.idNumber.trim()) next.idNumber = 'Enter your ID or passport number.';
     const birthIssue = form.dateOfBirth || initialForm.dateOfBirth ? birthDateError(form.dateOfBirth) : null;
     if (birthIssue) next.dateOfBirth = birthIssue;
     if (!form.dateOfBirth && (form.playtomicLevel || form.playtomicProofPath || form.playtomicNoProfile)) next.dateOfBirth = 'Add your date of birth to save Playtomic details.';
@@ -444,7 +444,7 @@ export default function EditProfileScreen() {
             <ProfileSection
               title="Player details"
               icon="person-outline"
-              summary={[form.region, form.category].filter(Boolean).join(' · ') || 'Add your region and category'}
+              summary={[form.region, playingLevel(form.category)].filter(Boolean).join(' · ') || 'Add your region and playing level'}
               detail={[form.contactNumber, clubName, courtSideLabel(form.courtSide) && `${courtSideLabel(form.courtSide)} court`, playingHandLabel(form.playingHand)].filter(Boolean).join(' · ')}
               expanded={expanded === 'essentials'}
               onPress={() => setExpanded(expanded === 'essentials' ? null : 'essentials')}>
@@ -452,13 +452,13 @@ export default function EditProfileScreen() {
               <LiquidField label="Name" value={form.name} error={errors.name} onChangeText={value => patch('name', value)} autoComplete="name" autoCapitalize="words" maxLength={100} />
               <SelectField presentation="dialog" label="Gender" value={form.gender} placeholder="Select gender" options={GENDERS.map(value => ({ label: value, value, icon: value === 'Male' ? 'male' : 'female' }))} onChange={value => patch('gender', value)} />
               <SelectField presentation="dialog" label="Nationality" value={form.nationality} placeholder="Select nationality" options={NATIONALITIES.map(({ label, value, badge }) => ({ label, value, flag: playerCountryFlag(badge) }))} onChange={value => patch('nationality', value)} searchable />
-              <LiquidField label="ID / passport number" value={form.idNumber} hint="Only you and authorised staff can access this private detail." onChangeText={value => patch('idNumber', value)} maxLength={50} autoCapitalize="characters" />
+              <LiquidField label="ID / passport number" error={errors.idNumber} invalid={!!errors.idNumber} value={form.idNumber} hint="Only you and authorised staff can access this private detail." onChangeText={value => patch('idNumber', value)} maxLength={50} autoCapitalize="characters" />
               <LiquidField label="Date of birth (YYYY-MM-DD)" value={form.dateOfBirth} placeholder="YYYY-MM-DD" error={errors.dateOfBirth} invalid={!!errors.dateOfBirth} onChangeText={value => patch('dateOfBirth', formatBirthDateInput(value))} autoComplete="birthdate-full" keyboardType="number-pad" />
               <LiquidField label="Age (calculated)" value={age == null ? '' : String(age)} editable={false} placeholder="Enter your date of birth" hint="Calculated from your date of birth." />
               <Text style={{ color: brand.muted, fontSize: 12 }}>Your date of birth stays private. Your profile shows your age.</Text>
               <LiquidField label="Mobile number" icon="phone.fill" value={form.contactNumber} error={errors.contactNumber} invalid={!!errors.contactNumber} valid={filled(form.contactNumber) && !errors.contactNumber} onChangeText={(value) => patch('contactNumber', value)} keyboardType="phone-pad" autoComplete="tel" textContentType="telephoneNumber" />
               <SelectField presentation="dialog" label="Region" value={form.region} placeholder="Select region" error={errors.region} valid={!!form.region && !errors.region} badge={regionBadge} options={SA_REGIONS.map((region) => ({ label: region, value: region }))} onChange={(value) => patch('region', value)} />
-              <SelectField presentation="dialog" label="Category" value={form.category} error={errors.category} valid={!!form.category && !errors.category} options={categoryOptions} onChange={(value) => patch('category', value)} />
+              <SelectField presentation="dialog" label="Playing level" value={playingLevel(form.category)} error={errors.category} valid={!!form.category && !errors.category} options={categoryOptions} onChange={(value) => patch('category', value)} />
               <SelectField presentation="dialog" label="Court side" value={form.courtSide} valid={!!form.courtSide} options={COURT_SIDE_OPTIONS} onChange={(value) => patch('courtSide', value)} />
               <SelectField presentation="dialog" label="Playing hand" value={form.playingHand} valid={!!form.playingHand} options={PLAYING_HAND_OPTIONS} onChange={(value) => patch('playingHand', value)} />
               <SelectField presentation="dialog" label="Home club" value={form.clubId} error={errors.clubId} valid={clubReady && !errors.clubId} options={clubOptions} searchable emptyLabel="No clubs match that search." onChange={(value) => patch('clubId', value)} />

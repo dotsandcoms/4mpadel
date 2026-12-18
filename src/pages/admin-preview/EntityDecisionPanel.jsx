@@ -197,12 +197,13 @@ export default function EntityDecisionPanel({
       {kind === 'federations' && status.error && <p role="alert">{status.error}</p>}
       <div className="of-decision-actions">
         <button type="button" className="ap-secondary" aria-pressed={outcome==='approve'} disabled={disabled || attempt.current || Boolean(review.approvalBlock)} onClick={()=>setOutcome('approve')}>Approve</button>
+        {review.action === 'sanction' && <button type="button" className="ap-secondary" aria-pressed={outcome==='edit'} disabled={disabled || attempt.current} onClick={()=>setOutcome('edit')}>Request edits</button>}
         <button type="button" className="ap-secondary" aria-pressed={outcome==='reject'} disabled={disabled || attempt.current} onClick={()=>setOutcome('reject')}>Reject</button>
       </div>
-      {outcome==='reject' && <label className="of-decision-feedback"><span>Rejection feedback</span><textarea value={notes} maxLength={2000} disabled={disabled} onChange={e=>setNotes(e.target.value)}/></label>}
+      {['reject','edit'].includes(outcome) && <label className="of-decision-feedback"><span>{outcome === 'edit' ? 'Required edits' : 'Rejection feedback'}</span><textarea value={notes} maxLength={outcome === 'edit' ? 1981 : 2000} disabled={disabled} onChange={e=>setNotes(e.target.value)}/></label>}
       <div className="of-decision-actions">
-        <button type="button" className="ap-primary" disabled={disabled || attempt.current || !outcome || (outcome==='reject' && !notes.trim())} onClick={confirm}>
-          {status.busy?'Saving decision…':outcome==='reject'?'Confirm rejection':'Confirm approval'}
+        <button type="button" className="ap-primary" disabled={disabled || attempt.current || !outcome || (outcome==='edit' && notes.trim().length>1981) || (outcome!=='approve' && !notes.trim())} onClick={confirm}>
+          {status.busy?'Saving decision…':outcome==='edit'?'Send back for edits':outcome==='reject'?'Confirm rejection':'Confirm approval'}
         </button>
         <button type="button" className="ap-secondary" disabled={disabled} onClick={close}>{attempt.current ? 'Close and refresh' : sanctionTarget ? 'Back to approvals' : 'Back to decisions'}</button>
       </div>

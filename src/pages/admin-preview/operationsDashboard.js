@@ -87,17 +87,24 @@ const verifyDashboardAdmin = (client, userId, scopeId, signal) =>
 
 export async function readDashboardNetwork(client, userId, scopeId, signal) {
     await verifyDashboardAdmin(client, userId, scopeId, signal);
-    const [players, clubs, organisations, approvedOrganisations, coaches, approvedCoaches, recent] = await Promise.all([
+    const [players, clubs, organisations, coaches, clubReviews, organisationReviews, coachReviews] = await Promise.all([
         count(client, 'players'), count(client, 'clubs'), count(client, 'organisations'),
-        count(client, 'organisations').eq('status', 'approved'), count(client, 'coach_applications'),
         count(client, 'coach_applications').eq('status', 'approved'),
-        client.from('players').select('id,name,created_at,license_type,paid_registration').not('created_at', 'is', null)
-            .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(5),
+        count(client, 'clubs').in('status', ['pending', 'in_review']),
+        count(client, 'organisations').eq('status', 'pending'),
+        count(client, 'coach_applications').eq('status', 'pending'),
     ].map(query => checked(query, signal)));
     await verifyDashboardAdmin(client, userId, scopeId, signal);
-    return { players: players.count, clubs: clubs.count, organisations: organisations.count,
-        approvedOrganisations: approvedOrganisations.count, coaches: coaches.count, approvedCoaches: approvedCoaches.count,
-        recentPlayers: recent.data || [] };
+    return { players: players.count, clubs: clubs.count, organisations: organisations.count, coaches: coaches.count,
+        pending: { clubs: clubReviews.count, organisations: organisationReviews.count, coaches: coachReviews.count } };
+}
+
+export async function readRecentPlayers(client, userId, scopeId, signal) {
+    await verifyDashboardAdmin(client, userId, scopeId, signal);
+    const recent = await checked(client.from('players').select('id,name,created_at,license_type,paid_registration')
+        .not('created_at', 'is', null).order('created_at', { ascending: false }).order('id', { ascending: false }).limit(5), signal);
+    await verifyDashboardAdmin(client, userId, scopeId, signal);
+    return recent.data || [];
 }
 
 export async function readDashboardPlayerTrend(client, userId, scopeId, signal, today = localToday()) {

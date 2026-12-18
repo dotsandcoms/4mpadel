@@ -1,3 +1,4 @@
+import { playingLevel } from '../utils/playingLevel.js';
 import React, { useState, useEffect, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSearchParams } from 'react-router-dom';
@@ -97,6 +98,7 @@ const Players = () => {
 
           return {
             ...player,
+            category: playingLevel(player.category),
             image_url: player.image_url || '',
             sponsors: sponsorsList,
             additional_images: safeAdditionalImages,
@@ -160,7 +162,7 @@ const Players = () => {
         {selectedPlayer && (
           <>
             <meta property="og:title" content={`${selectedPlayer.name} - Player Profile`} />
-            <meta property="og:description" content={`Division: ${selectedPlayer.category} | Skill: ${selectedPlayer.skill_rating || '-'}`} />
+            <meta property="og:description" content={`Playing level: ${selectedPlayer.category} | Skill: ${selectedPlayer.skill_rating || '-'}`} />
             {selectedPlayer.image_url && <meta property="og:image" content={selectedPlayer.image_url} />}
             <meta property="og:type" content="profile" />
           </>
@@ -292,7 +294,7 @@ const Players = () => {
 
                 <div className="space-y-4">
                   <div className="space-y-2">
-                    <label className="text-sm font-semibold text-gray-300">Category</label>
+                    <label className="text-sm font-semibold text-gray-300">Playing level</label>
                     <div className="relative">
                       <select
                         value={selectedCategory}
@@ -301,7 +303,7 @@ const Players = () => {
                       >
                         {categories.map(cat => (
                           <option key={cat} value={cat} className="bg-[#141414] text-white">
-                            {cat === 'All' ? 'All Categories' : cat}
+                            {cat === 'All' ? 'All playing levels' : cat}
                           </option>
                         ))}
                       </select>

@@ -1,13 +1,14 @@
+import useDashboardRead from './useDashboardRead.js';
 import { useTableSort } from './useTableSort.jsx';
 import OrganiserReviewBanner from '../../components/admin/OrganiserReviewBanner.jsx';
 import { pendingHostEvents } from '../../utils/organiserApproval.js';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import PendingTabCount from './PendingTabCount.jsx';
 import { Building2, ChartColumn, MapPin, Table2, UserRoundCheck, Users, ArrowRight, CalendarDays, CheckCircle2, ChevronRight, CreditCard, FileText } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { setupGaps } from './calendarData.js';
 import { directoryLicense } from './playersData.js';
-import { readDashboardNetwork, readDashboardPlayerTrend, readDashboardRegistrations, selectDashboardEvents, summariseDashboardRegistrations } from './operationsDashboard.js';
+import { readRecentPlayers, readDashboardPlayerTrend, readDashboardRegistrations, selectDashboardEvents, summariseDashboardRegistrations } from './operationsDashboard.js';
 
 const dates = new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
 const months = new Intl.DateTimeFormat('en-ZA', { month: 'long', year: 'numeric', timeZone: 'Africa/Johannesburg' });
@@ -21,24 +22,14 @@ const directoryItems = [
     ['players', 'Players', <Users size={18} />],
     ['clubs', 'Clubs', <MapPin size={18} />],
     ['organisations', 'Organisations', <Building2 size={18} />],
-    ['coaches', 'Coach applications', <UserRoundCheck size={18} />],
+    ['coaches', 'Coaches', <UserRoundCheck size={18} />],
 ];
 
-function useDashboardRead(load) {
-    const [attempt, retry] = useState(0);
-    const [reply, setReply] = useState(null);
-    const current = reply?.load === load && reply?.attempt === attempt ? reply : null;
-    useEffect(() => {
-        if (!load) return;
-        const controller = new AbortController();
-        load(controller.signal).then(value => {
-            if (!controller.signal.aborted) setReply({ load, attempt, value });
-        }).catch(() => {
-            if (!controller.signal.aborted) setReply({ load, attempt, failed: true });
-        });
-        return () => controller.abort();
-    }, [load, attempt]);
-    return { value: current?.value, failed: current?.failed, loading: Boolean(load && !current), retry: () => retry(previous => previous + 1) };
+function CollapseTitle({ children }) {
+    const [expanded, setExpanded] = useState(true);
+    return <button type="button" className="ap-collapse-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {children}<ChevronRight size={16} aria-hidden="true" />
+    </button>;
 }
 
 function DashboardError({ children, retry }) {
@@ -73,7 +64,7 @@ function PlayerTrend({ client, userId, scopeId, revision }) {
     const monthLabel = (month, format = months) => format.format(new Date(month.date + 'T12:00:00Z'));
     return <section className="ap-dashboard-trend" aria-labelledby="dashboard-trend-title">
         <header>
-            <h3 id="dashboard-trend-title">Player registrations</h3>
+            <h3 id="dashboard-trend-title"><CollapseTitle>Player registrations</CollapseTitle></h3>
             {ready && <div className="ap-trend-views" role="group" aria-label="Registration history view">
                 <button type="button" aria-label="Chart" title="Chart" aria-pressed={!table} onClick={() => setTable(false)}><ChartColumn size={16} /></button>
                 <button type="button" aria-label="Table" title="Table" aria-pressed={table} onClick={() => setTable(true)}><Table2 size={16} /></button>
@@ -101,11 +92,12 @@ function PlayerTrend({ client, userId, scopeId, revision }) {
     </section>;
 }
 
-function DashboardNetwork({ client, userId, scopeId, revision, go, reviewCounts }) {
-    const load = useCallback(signal => readDashboardNetwork(client, userId, scopeId, signal), [client, userId, scopeId, revision]);
-    const { value, failed, retry } = useDashboardRead(load);
+function DashboardNetwork({ client, userId, scopeId, revision, go, network }) {
+    const load = useCallback(signal => readRecentPlayers(client, userId, scopeId, signal), [client, userId, scopeId, revision]);
+    const recent = useDashboardRead(load);
+    const { value, failed, retry } = network;
     return <section aria-labelledby="dashboard-network-title" className="ap-section ap-dashboard-network">
-        <div className="ap-section-heading"><h2 id="dashboard-network-title">4M network</h2></div>
+        <div className="ap-section-heading"><h2 id="dashboard-network-title"><CollapseTitle>4M network</CollapseTitle></h2></div>
         {failed ? <DashboardError retry={retry}>Network totals could not load.</DashboardError>
             : !value ? <p className="ap-dashboard-message" role="status">Loading network totals…</p>
                 : <>
@@ -113,19 +105,19 @@ function DashboardNetwork({ client, userId, scopeId, revision, go, reviewCounts 
                         <button type="button" key={page} data-page={page} onClick={() => go(page)}>
                             <span className="ap-network-icon" aria-hidden="true">{icon}</span>
                             <span>{title}</span>
-                            <PendingTabCount count={reviewCounts?.[page]} />
                             <ArrowRight size={16} aria-hidden="true" />
                             <strong>{count(value[page])}</strong>
-                            {page === 'organisations' && <small>{count(value.approvedOrganisations)} approved</small>}
-                            {page === 'coaches' && <small>{count(value.approvedCoaches)} approved</small>}
+                            {value.pending[page] > 0 && <small className="ap-status ap-status--warning">{count(value.pending[page])} pending approval</small>}
                         </button>)}
                     </div>
                     <div className="ap-dashboard-network-detail">
                         <section aria-labelledby="dashboard-recent-title">
-                            <header><h3 id="dashboard-recent-title">Recently registered players</h3>
+                            <header><h3 id="dashboard-recent-title"><CollapseTitle>Recently registered players</CollapseTitle></h3>
                                 <button className="ap-text-button" type="button" onClick={() => go('players')}>View all <ArrowRight size={14} aria-hidden="true" /></button>
                             </header>
-                            {value.recentPlayers.length ? <ul>{value.recentPlayers.map(player => {
+                            {recent.failed ? <DashboardError retry={recent.retry}>Recent players could not load.</DashboardError>
+                                : !recent.value ? <p role="status">Loading recent players…</p>
+                                : recent.value.length ? <ul>{recent.value.map(player => {
                                 const licence = directoryLicense(player);
                                 const name = player.name?.trim() || 'Unnamed player';
                                 return <li key={player.id}>
@@ -146,7 +138,7 @@ function DashboardNetwork({ client, userId, scopeId, revision, go, reviewCounts 
 
 const byId = events => new Map(events.map(event => [String(event.id), event]));
 
-export default function OperationsDashboard({ client, data, userName, scope, hostIds = [], canReadEvents, canOpen, go, userId, platform, revision, fixture, reviewCounts }) {
+export default function OperationsDashboard({ client, data, userName, scope, hostIds = [], canReadEvents, canOpen, go, userId, platform, revision, fixture, reviewCounts, network }) {
     const calendar = useMemo(() => selectDashboardEvents(data.events), [data.events]);
     const draft = calendar.drafts[0];
     const readRegistrations = useCallback(signal => fixture ? Promise.resolve(summariseDashboardRegistrations(
@@ -191,7 +183,7 @@ export default function OperationsDashboard({ client, data, userName, scope, hos
                 </section>
                 <div className="ap-home-grid">
                     <section className="ap-section ap-attention" aria-labelledby="dashboard-attention-title">
-                        <div className="ap-section-heading"><h2 id="dashboard-attention-title">Needs attention</h2></div>
+                        <div className="ap-section-heading"><h2 id="dashboard-attention-title"><CollapseTitle>Needs attention</CollapseTitle></h2></div>
                         {activity.failed && <DashboardError retry={activity.retry}>Registration totals and issues could not load.</DashboardError>}
                         {activity.loading && <p className="ap-dashboard-message" role="status">Checking registrations for current events…</p>}
                         {issues.length > 0 && <div className="ap-dashboard-issues">
@@ -203,7 +195,7 @@ export default function OperationsDashboard({ client, data, userName, scope, hos
                         </div>}
                     </section>
                     <section className="ap-section ap-today" aria-labelledby="dashboard-events-title">
-                        <div className="ap-section-heading"><h2 id="dashboard-events-title">Upcoming events</h2>
+                        <div className="ap-section-heading"><h2 id="dashboard-events-title"><CollapseTitle>Upcoming events</CollapseTitle></h2>
                             <button className="ap-text-button" type="button" onClick={() => go(canOpen('calendar') ? 'calendar' : 'events')}>View all <ArrowRight size={15} aria-hidden="true" /></button>
                         </div>
                         {calendar.upcoming.length ? <ol>{calendar.upcoming.slice(0, 5).map(event =>
@@ -213,6 +205,6 @@ export default function OperationsDashboard({ client, data, userName, scope, hos
                     </section>
                 </div>
             </>)}
-        {platform && <DashboardNetwork reviewCounts={reviewCounts} client={client} userId={userId} scopeId={scope.id} revision={revision} go={go} />}
+        {platform && <DashboardNetwork network={network} client={client} userId={userId} scopeId={scope.id} revision={revision} go={go} />}
     </>;
 }

@@ -107,6 +107,8 @@ export default function CalendarEventApprovals({ client, session, scopeId, revie
     {selected && <section className="ap-section cw-panel" aria-label="Event approval review">
       <h2 tabIndex={-1} ref={reviewHeading}>{selected.event_name}</h2>
       <ApprovalDetails row={selected} />
+      <a className="ap-text-button" target="_blank" rel="noopener noreferrer"
+        href={'/admin/calendar?calendarEvent=' + encodeURIComponent(selected.id)}>Open event details and divisions</a>
       <EntityDecisionPanel key={requestKey} kind="organisations" client={client} session={session} scopeId={scopeId}
         entity={selectedOrganisation} sanctionTarget={selected} onCloseReview={closeReview} onSaved={decided} onBusyChange={setSaving} />
     </section>}

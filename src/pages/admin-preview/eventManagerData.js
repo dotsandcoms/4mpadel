@@ -1,12 +1,19 @@
 // Pure presentation helpers; no database mutations or inferred financial totals.
 const MANAGED_TIERS = new Set(['silver', 'gold', 'super gold', 's gold', 'major']);
 
+export function eventTier(event) {
+  const tier = String(event.sapa_status || '').trim();
+  if (!tier) return 'None';
+  if (tier.toLowerCase() === 's gold') return 'Super Gold';
+  return tier.toLowerCase().replace(/\b[a-z]/g, letter => letter.toUpperCase());
+}
+
 export function eventManagerListed(event, showBronze) {
   if (event.finance_managed !== true) return false;
   const tier = String(event.sapa_status || '').trim().toLowerCase();
   return MANAGED_TIERS.has(tier)
     || (showBronze && tier === 'bronze')
-    || (event.is_quick_event === true && (tier === '' || tier === 'none'));
+    || tier === '' || tier === 'none';
 }
 
 export function compareEventDates(a, b) {

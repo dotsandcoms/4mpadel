@@ -1,3 +1,4 @@
+import { ChevronRight as ExpandIcon } from 'lucide-react';
 import { useTableSort } from './useTableSort.jsx';
 import { BadgeCheck, Ban, CalendarDays, Download, FileSpreadsheet, IdCard, RefreshCw, TimerOff } from 'lucide-react';
 import React,{useEffect,useRef,useState} from 'react';
@@ -220,13 +221,15 @@ function LicenseSettings({ seasons, seasonError, loadTemporary, onConfirm }) {
 const licenceCount = value => Number(value ?? 0).toLocaleString('en-ZA');
 
 function MonthlySales({ report, metric, onMetric }) {
+  const [expanded, setExpanded] = useState(true);
   const series = report.series || [];
   const monthly = metric === 'sold';
   const other = monthly ? 'cumulative' : 'sold';
   const detailColumns = [[other, monthly ? 'Cumulative' : 'Sold'], ['refunded', 'Refunded'], ['complimentary', 'Complimentary']];
   return <section className="lw-months ap-section">
     <header className="lw-actions">
-      <h3>Sales by month</h3>
+      <h3><button type="button" className="ap-collapse-title" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        Temporary sales history <ExpandIcon size={16} /></button></h3>
       <div role="group" aria-label="Chart" className="lw-metric">
         <button type="button" aria-pressed={monthly} onClick={() => onMetric('sold')}>Monthly</button>
         <button type="button" aria-pressed={!monthly} onClick={() => onMetric('cumulative')}>Cumulative</button>

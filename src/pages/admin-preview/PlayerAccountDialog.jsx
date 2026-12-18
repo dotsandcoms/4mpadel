@@ -1,3 +1,4 @@
+import { playingLevel } from '../../utils/playingLevel.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Dialog, Facts } from './PlayersWorkspace';
 import RecordLoading from './RecordLoading';
@@ -23,7 +24,7 @@ export function PlayerAccountPreview({ player, client, userId, scopeId, onClose 
       {state.error && <div role="alert"><p>{state.error}</p><button type="button" className="ap-secondary" onClick={() => { setState({ loading: true }); setRetry(value => value + 1); }}>Try again</button></div>}
       {profile && <>
         <h3>{profile.name || 'Player'}</h3>
-        <Facts entries={[[ 'Home club', profile.home_club ], [ 'Region', profile.region ], [ 'Category', profile.category ], [ 'Rank', profile.rank_label ], [ 'Points', profile.points ], [ 'RankedIn ID', profile.rankedin_id ]]} />
+        <Facts entries={[[ 'Home club', profile.home_club ], [ 'Region', profile.region ], [ 'Playing level', playingLevel(profile.category) ], [ 'Rank', profile.rank_label ], [ 'Points', profile.points ], [ 'RankedIn ID', profile.rankedin_id ]]} />
         {profile.bio && <p className="pp-prose">{profile.bio}</p>}
         <section>
           <h3>4M event registrations</h3>

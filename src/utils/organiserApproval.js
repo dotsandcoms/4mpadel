@@ -1,6 +1,6 @@
 // Keep in sync with public.enforce_event_sanctioning. Unknown tiers need review.
 const tierKey = value => String(value ?? '').trim().toLowerCase();
-export const requires4MReview = tier => !['', 'none', 'bronze', 'silver'].includes(tierKey(tier));
+export const requires4MReview = tier => !['', 'none'].includes(tierKey(tier));
 
 export function organiserApproval(tier, previous, mode = 'publish') {
     const unchanged = previous && tierKey(previous.sapa_status) === tierKey(tier);
@@ -13,7 +13,8 @@ export function organiserApproval(tier, previous, mode = 'publish') {
 
 export function applyOrganiserApproval(payload, previous, mode) {
     const tier = payload.sapa_status ?? previous?.sapa_status;
-    payload.sanction_status = organiserApproval(tier, previous, mode);
+    const league = (payload.is_league ?? previous?.is_league) && ['bronze','silver'].includes(tierKey(tier));
+    payload.sanction_status = league ? 'approved' : organiserApproval(tier, previous, mode);
     if (payload.sanction_status !== 'approved') payload.is_visible = false;
     // The real actor may be 4M staff using the organisation workspace.
     if (payload.sanction_status !== 'rejected' && payload.federation_sanction_status !== 'rejected') payload.rejection_notes = null;

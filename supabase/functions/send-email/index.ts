@@ -531,13 +531,16 @@ async function generateEmailBody(
       actionLabel = 'Manage Event';
       break;
 
-    case 'event_rejected':
+    case 'event_rejected': {
+      const edits = String(vars.notes || '').startsWith('Changes requested: ');
       section = 'Event approvals';
-      subject = `Sanction Update: ${vars.eventName}`;
+      subject = `${edits ? 'Changes requested' : 'Sanction Update'}: ${vars.eventName}`;
       contentHtml = `
-        <h1 class="email-title" style="${emailStyles.title}">Sanction Status Update</h1>
+        <h1 class="email-title" style="${emailStyles.title}">${edits ? 'Changes requested' : 'Sanction Status Update'}</h1>
         <p style="${emailStyles.body}">
-          Our administration team has reviewed your tournament request for <strong>${escapeEmailHtml(vars.eventName)}</strong> and declined sanctioning status at this time.
+          ${edits
+            ? `Please update <strong>${escapeEmailHtml(vars.eventName)}</strong> using the feedback below and resubmit it for review.`
+            : `Our administration team has reviewed your tournament request for <strong>${escapeEmailHtml(vars.eventName)}</strong> and declined sanctioning status at this time.`}
         </p>
         <div style="${emailStyles.alert}">
           <h2 style="${emailStyles.subheading}">Reviewer Notes</h2>
@@ -550,6 +553,7 @@ async function generateEmailBody(
       actionUrl = 'https://4mpadel.co.za/admin';
       actionLabel = 'Edit Event Details';
       break;
+    }
 
     case 'draws_ready':
       section = 'Draws and schedules';

@@ -3,7 +3,7 @@ import { rankingDivisions } from '../../../mobile/src/lib/website/ranking-tiers'
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../../supabaseClient';
 
-export default function QuickEventSapa({ event, startDate, divisionName, selection, onChange, labelClass, inputClass, fieldProps }) {
+export default function QuickEventSapa({ allowedTiers, event, startDate, divisionName, selection, onChange, labelClass, inputClass, fieldProps }) {
     const [rules, setRules] = useState(null);
     const [failed, setFailed] = useState(false);
     const [attempt, retry] = useState(0);
@@ -47,9 +47,9 @@ export default function QuickEventSapa({ event, startDate, divisionName, selecti
                 <label className={labelClass} htmlFor="quick-event-sapa">SAPA status</label>
                 <select id="quick-event-sapa" value={name} disabled={!rules} className={inputClass}
                     onChange={e => onChange({ name: e.target.value, tierId: tiers.get(e.target.value) })}>
-                    <option value="None">None · No ranking points</option>
+                    {(!allowedTiers || allowedTiers.includes('None')) && <option value="None">None · No ranking points</option>}
                     {ranked && !tiers.has(name) && <option disabled value={name}>{name}</option>}
-                    {[...tiers.keys()].map(tier => <option key={tier}>{tier}</option>)}
+                    {[...tiers.keys()].filter(tier => !allowedTiers || allowedTiers.includes(tier)).map(tier => <option key={tier}>{tier}</option>)}
                 </select>
             </div>
             {ranked && <div>

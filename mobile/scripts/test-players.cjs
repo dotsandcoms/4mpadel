@@ -48,10 +48,12 @@ test('an earlier registration draft retains playing preferences for later profil
  assert.equal(restored.playingHand, 'left');
  assert.equal(h.api.draftHasDeferredDetails({ playingHand: 'left' }), true);
  assert.equal(h.api.draftHasDeferredDetails({ firstName: 'Test', lastName: 'Player' }), false);
- await h.api.createPlayerProfile(restored);
+ await assert.rejects(h.api.createPlayerProfile(restored), /ID or passport/);
+ assert.equal(h.requests.length, 0);
+ await h.api.createPlayerProfile(restored, 'P000001');
  assert.equal(h.requests[0][0], 'create_player_profile_with_details');
  assert.equal(h.requests[0][1].p_date_of_birth, '2000-02-29');
- assert.deepEqual(Object.keys(h.requests[0][1].p_profile).sort(), ['p_contact', 'p_email', 'p_name']);
+ assert.deepEqual(Object.keys(h.requests[0][1].p_profile).sort(), ['p_contact', 'p_email', 'p_id_number', 'p_name']);
  assert.deepEqual(h.updates, []);
  assert.equal(h.requests[1][0], 'welcome');
 });

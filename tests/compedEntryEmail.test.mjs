@@ -29,3 +29,13 @@ for (const payment_method of ['platform', 'eft', 'external']) {
 test('comp notices require admin authorization', () => {
     assert.ok(ADMIN_ONLY_TEMPLATES.has('entry_comped'));
 });
+
+test('an event returned for edits has distinct wording from a declined sanction', async () => {
+    const eventName = 'Silver Open';
+    const edit = await generateEmailBody({}, 'event_rejected', { eventName, notes: 'Changes requested: Check the venue.' });
+    assert.match(edit.subject, /Changes requested/);
+    assert.match(edit.html, /resubmit it for review/);
+    assert.doesNotMatch(edit.html, /declined sanctioning/);
+    const reject = await generateEmailBody({}, 'event_rejected', { eventName, notes: 'Venue unavailable' });
+    assert.match(reject.html, /declined sanctioning/);
+});

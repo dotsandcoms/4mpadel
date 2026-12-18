@@ -1,5 +1,7 @@
+import { useEventColumns } from './useEventColumns.jsx';
+import { TierFilter } from './EventTableControls.jsx';
 import { createElement, useRef, useState } from 'react';
-import { Banknote, ChevronDown, Clock3, Coins, Columns3, Landmark, Percent, Search, Ticket } from 'lucide-react';
+import { Banknote, Clock3, Coins, Landmark, Percent, Search, Ticket } from 'lucide-react';
 import SearchableDropdown from '../../components/SearchableDropdown.jsx';
 import { useTableSort } from './useTableSort.jsx';
 import { dateLabel } from './playersData.js';
@@ -30,13 +32,14 @@ function Filter({ label, value, onChange, items, all, format }) {
 }
 
 export default function EventFinancialView({ events, snapshots, checks, failed, client, session, go, refresh, progress }) {
-  const [filters, setFilters] = useState({ query: '', stage: '', action: '', tier: '', month: '' });
-  const [hidden, setHidden] = useState([]);
+  const [filters, setFilters] = useState({ query: '', stage: '', action: '', tier: [], month: '' });
+  // Keep the identifying columns and outstanding balance in view.
+  const columns = useEventColumns(amounts.slice(0,-1).map(([,label]) => label));
   const [page, setPage] = useState(1);
   const scroll = useRef(null);
   const changePage = value => { setPage(value); if (scroll.current) scroll.current.scrollTop = 0; };
   const update = key => value => { changePage(1); setFilters(current => ({ ...current, [key]: value })); };
-  const visible = amounts.filter(([key]) => !hidden.includes(key));
+  const visible = [...columns.arrange(amounts), amounts.at(-1)];
   const table = useTableSort([
     ['Event / organiser', row => [row.event.event_name, row.organiser]], ['Date', 'date'],
     ['Event status', row => [row.stage, row.state?.days]], ['Next action', row => row.action.label],
@@ -52,7 +55,7 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
     (!query || [event.event_name, organiser, event.organiser_name, event.venue, event.city, event.clubs?.name, event.clubs?.short_name]
       .some(value => value?.toLowerCase().includes(query)))
     && (!filters.stage || stage === filters.stage || (filters.stage === 'Complete' && state?.stage === 'Complete')) && (!filters.action || action.label === filters.action)
-    && (!filters.tier || tier === filters.tier) && (!filters.month || date.startsWith(filters.month)));
+    && (!filters.tier.length || filters.tier.includes(tier)) && (!filters.month || date.startsWith(filters.month)));
   const loading = events.length && (snapshots?.size !== events.length || (!checks && (filters.stage || filters.action)));
   const totals = loading ? null : financialTotals(filtered);
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -72,19 +75,10 @@ export default function EventFinancialView({ events, snapshots, checks, failed, 
         <Filter label="Event status" all="All events" value={filters.stage} onChange={update('stage')} items={[...eventStages, ...sapaStages]} />
         <Filter label="Next action" all="All actions" value={filters.action} onChange={update('action')}
           items={options(rows.map(row => row.action.label).filter(label => label !== 'Checking…').concat(filters.action))} />
-        <Filter label="Event tier" all="All tiers" value={filters.tier} onChange={update('tier')} items={options(rows.map(row => row.tier))} />
+        <TierFilter selected={filters.tier} update={update('tier')} options={options(rows.map(row => row.tier).concat(filters.tier))} />
         <Filter label="Start date" all="All dates" value={filters.month} onChange={update('month')}
           items={options(rows.map(row => row.date.slice(0, 7))).reverse()} format={value => monthLabel.format(new Date(value + '-01'))} />
-        <details className="em-columns" onKeyDown={e => {
-          if (e.key === 'Escape') { e.currentTarget.open = false; e.currentTarget.querySelector('summary').focus(); }
-        }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
-          <summary><Columns3 size={16} /> Columns <ChevronDown size={15} /></summary>
-          <div>{amounts.filter(([key]) => key !== 'balance').map(([key, label]) =>
-            <label key={key}><input type="checkbox" checked={!hidden.includes(key)} onChange={() => {
-              table.reset();
-              setHidden(previous => previous.includes(key) ? previous.filter(item => item !== key) : [...previous, key]);
-            }} />{label}</label>)}</div>
-        </details>
+        {columns.menu(table.reset)}
       </div>
       {progress}
       <div className="pp-table-wrap" ref={scroll} tabIndex={0} role="region" aria-label="Financial overview">

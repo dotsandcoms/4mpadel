@@ -1,3 +1,4 @@
+import { tournamentPolicy, prepareSapaSubmission } from './eventSapaTier.js';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
 import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
 import QuickEventSapa from './QuickEventSapa';
@@ -125,6 +126,11 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
     const clubs = organisationBound ? organisationClubs || [] : publicClubs;
 
     const isEditing = !!editingEvent?.id;
+    const policy = tournamentPolicy(form.ranking?.name ?? editingEvent?.sapa_status, editingEvent, organisation);
+    const sendRules = policy.sendRules && (editingEvent?.sapa_rules_status !== 'accepted'
+        || editingEvent.rules_regs !== form.other_info.trim()
+        || editingEvent.start_date !== form.start_date || editingEvent.end_date !== form.end_date
+        || editingEvent.organisation_id !== form.organisation_id || (form.ranking && editingEvent.sapa_status !== form.ranking.name));
     const needs4MReview = organisation && organiserApproval(form.ranking?.name ?? editingEvent?.sapa_status, editingEvent) === 'pending';
     const STEPS = ['Event details', 'Event setup', 'Media & prizes', 'Additional info', isEditing ? 'Review & save' : 'Review & create'];
     const inputClass = 'w-full min-h-11 rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-base sm:text-sm text-white outline-none placeholder:text-gray-600 focus-visible:border-padel-green focus-visible:ring-2 focus-visible:ring-padel-green/25';
@@ -616,6 +622,9 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                 is_visible: isEditing ? editingEvent.is_visible !== false : false,
                 ...(!isEditing && !isOrgEvent ? { sanction_status: 'approved' } : {}),
             };
+            if (policy.licence != null && !payload.organisation_id) throw Error('Link the host organisation first.');
+            if (policy.sendRules && !payload.rules_regs) throw Error('Add the tournament rules for the organiser in Additional info.');
+            prepareSapaSubmission(payload, policy, editingEvent, 'publish');
             if (isOrgEvent) applyOrganiserApproval(payload, editingEvent, 'publish');
 
             if ((previewTheme || renderEditor) && typeof beforeSave !== 'function') throw new Error('Event editor access could not be verified.');
@@ -646,6 +655,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
 
             const division = {
                 ...ranking.division,
+                ...(policy.licence != null && { license_required: policy.licence }),
                 event_id: eventId, name: form.division_name.trim(), entry_fee: fee,
                 format: form.format, entry_limit: Number(form.max_players),
                 gender: 'Mixed', scoring_point: 'golden', is_active: true, sort_order: 0,
@@ -687,16 +697,17 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                 if (error) throw error;
             }
 
-            if (!isOrgEvent && !isEditing) {
+            if (!isOrgEvent && !isEditing && !sendRules) {
                 await checkpoint();
                 const { error } = await supabase.from('calendar').update({ is_visible: true }).eq('id', eventId);
                 if (error) throw error;
             }
 
-            toast.success(needs4MReview ? 'Event under review by 4M' : isEditing ? 'Quick event updated' : 'Quick event created');
+            toast.success(sendRules ? 'Rules sent to the organiser' : needs4MReview ? 'Event under review by SAPA' : isEditing ? 'Quick event updated' : 'Quick event created');
             onSaved?.({ eventId, isNew: !isEditing, eventName: form.event_name });
             setSavedDetails({
-                underReview: needs4MReview,
+                underReview: needs4MReview || sendRules,
+                sentRules: sendRules,
                 eventId,
                 eventName: form.event_name,
                 shareUrl: `${previewTheme ? FOURM_PUBLIC_ORIGIN : window.location.origin}/calendar/${encodeURIComponent(slug)}`,
@@ -745,7 +756,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
             <div className="w-full max-w-lg rounded-3xl border border-white/10 bg-[#0a0a0a] p-6 shadow-2xl sm:p-8">
                 <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-padel-green/15 text-padel-green"><Check size={28} strokeWidth={3} /></div>
                 <h2 id="quick-event-success-title" className="mt-5 text-2xl font-black text-white">{savedDetails.wasEditing ? 'Quick event updated' : 'Quick event created'}</h2>
-                {savedDetails.underReview
+                {savedDetails.sentRules ? <p>Sent to the organiser for acceptance. The event stays hidden until accepted.</p> : savedDetails.underReview
                     ? <OrganiserReviewBanner events={[{ event_name: savedDetails.eventName }]} />
                     : <p className="mt-2 text-sm leading-6 text-gray-400">{savedDetails.eventName} is ready. Copy the link to share it with players.</p>}
                 <div className="mt-6 space-y-4">
@@ -908,7 +919,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                                 <div><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
                             </div>
                             {previewTheme && <div>
-                                <QuickEventSapa event={editingEvent} divisionName={form.division_name} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
+                                <QuickEventSapa allowedTiers={organisation ? policy.hostTiers : null} event={editingEvent} divisionName={form.division_name} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
                                     labelClass={labelClass} inputClass={fieldClass('ranking')} fieldProps={fieldA11y('ranking')} />
                                 {organisationBound && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                 {renderFieldError('ranking')}
@@ -933,14 +944,14 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                             </div>}
                             <div><label className={labelClass}>Prize value (R)</label><input type="number" min="0" value={form.prize_money_total} onChange={(e) => update('prize_money_total', e.target.value)} className={inputClass} /></div></div>}
 
-                        {step === 4 && <div className="grid grid-cols-1 gap-4 md:grid-cols-2"><div className="md:col-span-2"><label className={labelClass}>About this event</label><textarea rows={5} value={form.description} onChange={(e) => update('description', e.target.value)} className={inputClass} /></div><div><label className={labelClass}>Contact person</label><input value={form.contact_details} onChange={(e) => update('contact_details', e.target.value)} className={inputClass} /></div><div><label className={labelClass}>Phone / WhatsApp</label><input type="tel" value={form.organiser_phone} onChange={(e) => update('organiser_phone', e.target.value)} className={inputClass} /></div><div className="md:col-span-2"><label className={labelClass}>Contact email</label><input type="email" value={form.organiser_email} onChange={(e) => update('organiser_email', e.target.value)} className={inputClass} /></div><div className="md:col-span-2"><label className={labelClass}>Other information</label><textarea rows={5} value={form.other_info} onChange={(e) => update('other_info', e.target.value)} className={inputClass} /></div></div>}
+                        {step === 4 && <div className="grid grid-cols-1 gap-4 md:grid-cols-2"><div className="md:col-span-2"><label className={labelClass}>About this event</label><textarea rows={5} value={form.description} onChange={(e) => update('description', e.target.value)} className={inputClass} /></div><div><label className={labelClass}>Contact person</label><input value={form.contact_details} onChange={(e) => update('contact_details', e.target.value)} className={inputClass} /></div><div><label className={labelClass}>Phone / WhatsApp</label><input type="tel" value={form.organiser_phone} onChange={(e) => update('organiser_phone', e.target.value)} className={inputClass} /></div><div className="md:col-span-2"><label className={labelClass}>Contact email</label><input type="email" value={form.organiser_email} onChange={(e) => update('organiser_email', e.target.value)} className={inputClass} /></div><div className="md:col-span-2"><label className={labelClass}>{policy.sendRules ? 'Tournament rules for the organiser *' : 'Other information'}</label><textarea rows={5} value={form.other_info} onChange={(e) => update('other_info', e.target.value)} className={inputClass} /></div></div>}
 
                             {step === 5 && (
                                 <div className="space-y-4">
                                     <p className="text-xs text-gray-400">{isEditing ? 'Review everything below before saving your changes.' : 'Review everything below before creating the event.'}</p>
 
                                     {quickReviewIssues.length === 0 ? (
-                                        <div className="flex items-center gap-2 rounded-xl border border-padel-green/30 bg-padel-green/10 px-4 py-3 text-sm font-semibold text-padel-green"><Check size={16} /> {needs4MReview ? 'Ready for 4M review' : isEditing ? 'Ready to save' : 'Ready to create'} — no blocking issues found.</div>
+                                        <div className="flex items-center gap-2 rounded-xl border border-padel-green/30 bg-padel-green/10 px-4 py-3 text-sm font-semibold text-padel-green"><Check size={16} /> {sendRules ? 'Ready for organiser acceptance' : needs4MReview ? 'Ready for SAPA review' : isEditing ? 'Ready to save' : 'Ready to create'} — no blocking issues found.</div>
                                     ) : (
                                         <div className="space-y-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3"><p className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-red-300"><AlertTriangle size={14} /> Blocking issues ({quickReviewIssues.length})</p><ul className="space-y-1">{quickReviewIssues.map((issue) => <li key={issue} className="text-sm text-red-200">• {issue}</li>)}</ul></div>
                                     )}
@@ -999,7 +1010,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
 
                                     {form.require_access_code && <div className="flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3"><KeyRound size={18} className="mt-0.5 shrink-0 text-amber-300" /><div><p className="text-sm font-bold text-amber-100">{isEditing && editingEvent?.registration_access === 'code' && !form.access_code ? 'Existing access code retained' : 'Save the access code securely'}</p><p className="mt-1 text-xs leading-relaxed text-amber-100/80">{isEditing && editingEvent?.registration_access === 'code' && !form.access_code ? 'Your current code will stay unchanged. Saved codes cannot be displayed again.' : 'The saved code cannot be displayed later. You can copy it from the confirmation screen after saving the event.'}</p></div></div>}
 
-                                    {needs4MReview ? <OrganiserApprovalHint needsReview /> : <section className="rounded-xl border border-white/10 bg-black/20 p-4">
+                                    {sendRules ? <p>The host organisation must accept the rules before this tournament is listed.</p> : needs4MReview ? <OrganiserApprovalHint needsReview /> : <section className="rounded-xl border border-white/10 bg-black/20 p-4">
                                         <h3 className="text-xs font-bold uppercase tracking-wide text-gray-400">Event link</h3>
                                         <div className="mt-2 flex items-center gap-2"><code className="min-w-0 flex-1 truncate rounded-lg bg-black/30 px-3 py-2 text-xs text-gray-300">{reviewLink}</code><button type="button" onClick={() => copyText(reviewLink, 'Event link')} aria-label="Copy event link" className="rounded-lg border border-white/10 p-2.5 text-gray-300 hover:border-padel-green/40 hover:text-padel-green focus-visible:ring-2 focus-visible:ring-padel-green"><Copy size={16} /></button></div>
                                     </section>}
@@ -1010,7 +1021,7 @@ const QuickEventBuilder = ({ isOpen, onClose: closeRequested, onSaved, organisat
                     {saveError && <p role="alert" className="px-6 py-3 text-red-300">{saveError}</p>}
                     <footer className="flex items-center justify-between gap-3 border-t border-white/10 px-5 py-4 sm:px-6">
                         <button type="button" onClick={step === 1 ? onClose : () => setStep((current) => current - 1)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 px-4 text-sm font-bold text-gray-300 hover:bg-white/5">{step === 1 ? 'Cancel' : <><ArrowLeft size={16} /> Back</>}</button>
-                        {step < 5 ? <button type="button" onClick={next} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110">Continue <ArrowRight size={16} /></button> : <button type="button" onClick={save} disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <Loader2 size={17} className="animate-spin" /> : <Trophy size={17} />}{saving ? (isEditing ? 'Saving changes…' : 'Creating event…') : needs4MReview ? (editingEvent?.sanction_status === 'pending' ? 'Update submission' : 'Submit for 4M review') : isEditing ? 'Save quick event' : 'Create quick event'}</button>}
+                        {step < 5 ? <button type="button" onClick={next} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110">Continue <ArrowRight size={16} /></button> : <button type="button" onClick={save} disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <Loader2 size={17} className="animate-spin" /> : <Trophy size={17} />}{saving ? (isEditing ? 'Saving changes…' : 'Creating event…') : sendRules ? 'Send rules to organiser' : needs4MReview ? (editingEvent?.sanction_status === 'pending' ? 'Update submission' : 'Submit for SAPA review') : isEditing ? 'Save quick event' : 'Create quick event'}</button>}
                     </footer>
                 </div>
             </div>
