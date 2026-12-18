@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { agreementConfirmation, agreementTerms, agreementText } from '../supabase/functions/_shared/sapa-host-agreement.js';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 import { playingLevel } from '../src/utils/playingLevel.js';
@@ -37,6 +38,9 @@ test('new high tiers require acceptance while approved events and leagues keep t
     assert.equal(event.license_required_default, true);
     assert.equal(tournamentPolicy(tier, { id: 42, sapa_status: tier }, true).licence, null);
     assert.equal(tournamentPolicy(tier, null, false, true).licence, null);
+    const pendingDraft = { ...event };
+    prepareSapaSubmission(pendingDraft, policy, event, 'draft');
+    assert.equal('sapa_rules_status' in pendingDraft, false);
     const saved = { ...event, sapa_review_key: 'key', sapa_rules_status: 'accepted', is_visible: true };
     const payload = { ...saved };
     prepareSapaSubmission(payload, policy, saved, 'publish');
@@ -95,6 +99,9 @@ test('host can accept or decline current rules, check entries and open cancellat
   assert.equal(await page.$$eval('summary', nodes=>nodes.length),1);
   await page.click('summary');
   assert.equal(await page.$('.ap-sapa-terms img'),null);
+  assert.deepEqual(await page.$$eval('.ap-sapa-terms li', nodes=>nodes.map(n=>[n.firstChild.textContent,n.lastChild.textContent])),agreementTerms);
+  assert.equal(await page.$eval('.ap-sapa-confirm',n=>n.textContent.trim()),agreementConfirmation);
+  assert.doesNotMatch(await page.$eval('.ap-sapa-terms',n=>n.innerText), /Check in on time/);
   assert.equal(await page.$eval('.ap-primary', n=>n.disabled),true);
   await page.click('[type=checkbox]');
   await page.click('.ap-primary');
@@ -113,7 +120,8 @@ test('host can accept or decline current rules, check entries and open cancellat
   await page.click('.ap-primary');
   await page.waitForSelector('[role=status]');
   assert.deepEqual(await page.evaluate(()=>window.requests), ['accept','decline','proceed'].map((action,i)=>
-    ['decide_sapa_event',{p_event_id:42,p_review_key:['first','second','entries'][i],p_action:action,p_reason:i===1?'Dates unavailable':null}]));
+    ['decide_sapa_event',{p_event_id:42,p_review_key:['first','second','entries'][i],p_action:action,p_reason:i===1?'Dates unavailable':null,
+      ...(i===2?{}:{p_agreement:agreementText,p_confirmed:i===0})}]));
   await page.evaluate(()=>window.openStage('sales'));
   await page.waitForSelector('.lw-months time');
   assert.equal(await page.$eval('.lw-months time',n=>n.dateTime),'2026-02');

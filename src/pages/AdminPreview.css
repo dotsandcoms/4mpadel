@@ -530,7 +530,19 @@
 
 .ap-root .ap-sapa-review { padding:16px 20px; margin-block:12px; overflow-wrap:anywhere; }
 .ap-sapa-review summary { cursor:pointer; font-weight:700; color:var(--ap-accent); }
-.ap-sapa-review .ap-sapa-terms { padding:12px; margin-block:12px; border:1px solid var(--ap-line); border-radius:8px; white-space:pre-line; }
+.ap-sapa-review .ap-sapa-terms { max-width:76ch; margin-block:20px; line-height:1.55; }
+.ap-sapa-review .ap-sapa-terms h3 { margin:0 0 8px; font-size:18px; line-height:1.3; }
+.ap-sapa-review .ap-sapa-terms p { margin:4px 0 0; color:var(--ap-ink); font-size:14px; }
+.cw-record-body .ap-sapa-review > p { font-size:14px; }
+@media (max-width:540px) {
+  .ap-root .cw-record-body .ap-sapa-review { margin-top:0; padding:12px; }
+  .ap-sapa-review .ap-heading-actions > * { width:100%; }
+}
+.ap-sapa-review .ap-sapa-terms ol { list-style:decimal; padding-left:24px; margin:16px 0 0; }
+.ap-sapa-review .ap-sapa-terms li { margin-top:14px; padding-left:4px; }
+.ap-sapa-review .ap-sapa-terms li::marker { font-weight:700; color:var(--ap-accent); }
+.ap-sapa-review .ap-sapa-confirm { display:flex; align-items:flex-start; gap:12px; padding:14px; margin-top:14px; background:var(--ap-surface); border:1px solid var(--ap-line); border-radius:8px; cursor:pointer; line-height:1.5; }
+.ap-sapa-confirm input[type=checkbox] { flex:none; width:18px; height:18px; margin:2px 0 0; accent-color:var(--ap-accent); }
 .ap-sapa-review .ap-heading-actions { margin-top:12px; flex-wrap:wrap; }
 .ap-sapa-review input:not([type=checkbox]) { min-height:40px; padding-inline:12px; max-width:100%; border:1px solid var(--ap-line); border-radius:8px; }
 .ap-sapa-review [role=alert] { color:var(--ap-danger); }
