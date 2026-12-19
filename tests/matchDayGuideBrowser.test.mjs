@@ -64,7 +64,9 @@ const client = {
         matches.push(...bracket.map(m => ({...m, draw_id: draw.id, ...bookings.fixtures[m.key]})));
     },
     completeHostDraw: async () => { draw.status = 'completed'; },
+    reviewTournamentFinish: async () => ({ state: 'needs-finalisation' }),
 };
+window.enableFinishReview = () => { snapshot.tournamentFinish = { finishedAt: null }; };
 createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={['/admin/event?event=19&workspace=results']}>
     <Workspace client={client} hostEvent={{ id: 19, organisationId: 'org' }} scopeId="org:org" returnHref="/event" />
 </MemoryRouter>);
@@ -157,6 +159,13 @@ test('on mobile the last score leads to tie review, explicit quarterfinal approv
         }
         await click('Mark draw complete');
         await wait('All results have been recorded');
+        // A Quick Event completed on the previous backend can still be finalised.
+        await page.evaluate(() => window.enableFinishReview());
+        await click('Refresh');
+        await wait('Finalise division');
+        const results = await page.$eval('.tm-results', el => el.innerText);
+        assert.match(results, /19 of 19 matches resolved/);
+        assert.doesNotMatch(results, /Mark draw complete|All results have been recorded/);
     } catch (error) {
         t.diagnostic((await page.evaluate(() => document.body.innerText)).slice(0, 860));
         throw error;

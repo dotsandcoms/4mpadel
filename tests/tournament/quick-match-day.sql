@@ -10,6 +10,7 @@ alter table public.calendar add column if not exists points integer, add column 
 \ir ../../supabase/migrations/20261217192951_round_robin_ranking_awards.sql
 \ir ../../supabase/migrations/20261217193840_tournament_results_email.sql
 \ir timed-round-robin.sql
+\ir ../../supabase/migrations/20261219110644_quick_event_result_confirmation.sql
 \ir round-robin-rankings.sql
 insert into public.calendar(id,event_name,start_date,end_date,venue,slug,is_manual,organisation_id,is_quick_event)
 values (948140,'Match day fixture',current_date+1,current_date+1,'Local','test-match-day',true,test_fixture.draw_object(101),true);
@@ -131,3 +132,4 @@ begin
   assert (select status='completed' from public.draws where id=d);
 end $$;
 \echo Quick Event scoring, tie review, two-court quarterfinals and completion passed.
+\ir quick-result-confirmation.sql

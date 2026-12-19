@@ -90,7 +90,8 @@ function knockoutStep(data, draw, games, host) {
     const pending = games.filter(m => !RESOLVED.includes(m.status))
         .sort((a, b) => a.round_number - b.round_number);
     if (!pending.length) {
-        if (!host || !data.event.is_quick_event) return null;
+        // Older Quick Event backends only offer draw completion.
+        if (!host || !data.event.is_quick_event || data.tournamentFinish) return null;
         return draw.status === 'completed' ? { kind: 'done', title: 'Draw complete', message: 'All results have been recorded.' }
             : { kind: 'finish', title: 'All results saved', message: 'Review the results, then select Mark draw complete.' };
     }

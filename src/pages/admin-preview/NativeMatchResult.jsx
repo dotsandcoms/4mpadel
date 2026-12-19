@@ -52,8 +52,8 @@ export default function NativeMatchResult({ draw, match, entries, previous, onRe
     }
   };
 
-  return <section className="ap-native-match-score" aria-label={liveOnly ? 'Enter live score' : (correcting ? 'Correct ' : 'Enter ') + resultLabel}>
-    <h3>{liveOnly ? 'Enter live score' : correcting ? 'Correct result' : 'Enter result'}</h3>
+  return <section className="ap-native-match-score" aria-label={liveOnly ? 'Enter live score' : (correcting ? 'Edit ' : 'Enter ') + resultLabel}>
+    <h3>{liveOnly ? 'Enter live score' : correcting ? 'Edit result' : 'Enter result'}</h3>
     {lockOutcome && <p>The winner and match outcome stay the same. Update the score and record the reason for the correction.</p>}
     {!liveOnly && !lockOutcome && <label>Match outcome<select value={draft.kind} onChange={event => {
       if (timedGames) update('winner', '');
