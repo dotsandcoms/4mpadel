@@ -35,13 +35,18 @@ test('Players → Manage resets an existing login once, validates input and clea
   await page.addStyleTag({ content: outputFiles.find(file => file.path.endsWith('.css')).text });
   await page.evaluate(() => {
     window.actor = { id: 'admin', email: 'admin@example.test' };
-    const player = { id: 42, name: 'Sample Player', email: 'sample@example.test', account_type: 'player' };
+    const player = { id: 42, name: 'Sample Player', email: 'sample@example.test', account_type: 'player', points: 180 };
     window.calls = [];
+    window.latestAwardCalls = [];
     window.client = {
       auth: { getUser: async () => ({ data: { user: window.actor } }) },
-      rpc: async name => ({ data: ['account_is_active', 'is_super_admin'].includes(name) }),
+      rpc: async (name, args) => {
+        if (name !== 'admin_latest_player_sapa_awards') return { data: ['account_is_active', 'is_super_admin'].includes(name) };
+        window.latestAwardCalls.push(args.p_player_ids);
+        return { data: [{ playerId: '42', eventId: '81', eventName: 'Quick Event Bronze', points: 45 }] };
+      },
       from(table) {
-        let data = table === 'players' ? [player] : [];
+        let data = table === 'players' ? [player, { id: 43, name: 'New Player', email: 'new@example.test' }] : [];
         return {
           select() { return this; }, order() { return this; }, abortSignal() { return this; }, in() { return this; },
           eq(field, value) { data = data.filter(row => row[field] === value); return this; },
@@ -58,6 +63,15 @@ test('Players → Manage resets an existing login once, validates input and clea
     };
   });
   await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
+  await page.waitForSelector('.pp-latest-award');
+  assert.equal(await page.$eval('.pp-points:has(.pp-latest-award)', el => el.dataset.columnLabel), 'Published points');
+  assert.match(await page.$eval('.pp-points:has(.pp-latest-award)', el => el.innerText), /180\s+Latest SAPA award\s+Quick Event Bronze · \+45 pts/);
+  assert.equal(await page.$$('.pp-latest-award').then(rows => rows.length), 1);
+  assert.deepEqual(await page.$$eval('.pp-player-drawer dl > div', facts => Object.fromEntries(facts
+    .filter(div => ['Published points', 'Latest SAPA award'].includes(div.firstChild.textContent))
+    .map(div => [div.firstChild.textContent, div.lastChild.textContent]))),
+  { 'Published points': '180', 'Latest SAPA award': 'Quick Event Bronze · +45 pts' });
+  assert.deepEqual(await page.evaluate(() => window.latestAwardCalls), [['42', '43']]);
   const reset = '[data-tour-action="Reset password"]';
   const field = '.pp-password-form input[name="new-password"]';
   const submit = '.pp-password-form button[type="submit"]';
