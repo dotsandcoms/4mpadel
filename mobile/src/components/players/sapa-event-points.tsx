@@ -54,7 +54,7 @@ export function SapaAwardList({ result, onViewAll }: {
             <Text className="font-bold text-court-ink">{row.eventName}</Text>
             <Text className="text-[12px] text-court-muted">{awardDetails(row)}</Text>
           </View>
-          <Text className="font-bold text-court-ink">{row.points} pts</Text>
+          <Text className="font-bold text-court-ink">{!compact && row.points > 0 ? '+' : ''}{row.points} pts</Text>
         </View>
       ))}
       {onViewAll && result.rows.length > 1 && (

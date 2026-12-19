@@ -1,5 +1,5 @@
 import { SapaAwardList, useSapaAwards } from '@/components/players/sapa-event-points';
-import { profilePoints } from '@/lib/profile-points';
+import { profileRanking } from '@/lib/profile-points';
 import { PlayerTeamBadge } from '@/components/players/player-team-badge';
 import { PlayerMessageButton } from '@/components/messaging/entry-buttons';
 import { trackEvent } from '@/lib/analytics';
@@ -66,10 +66,14 @@ export default function PlayerProfile() {
       .catch(() => { if (active) { setLiveRanking(null); setRankingRefreshError(true); } });
     return () => { active = false; };
   }, [savedSapaRanking, player?.rankedin_id, refreshKey]);
-  const sapaRanking = liveRanking || savedSapaRanking;
   const awards = useSapaAwards(player?.id, loading, refreshKey);
-  const points = useMemo(() => profilePoints(sapaRanking, awards.rows, refreshKey), [sapaRanking, awards.rows, refreshKey]);
-  const displayedPlayer = useMemo(() => player && liveRanking ? { ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? liveRanking : row) } : player, [player, liveRanking, savedSapaRanking]);
+  const sapaRanking = useMemo(() => profileRanking(liveRanking || savedSapaRanking, awards.rows, refreshKey),
+    [liveRanking, savedSapaRanking, awards.rows, refreshKey]);
+  const points = sapaRanking?.points;
+  const displayedRanking = tab === 'Rankings' ? sapaRanking : liveRanking;
+  const displayedPlayer = useMemo(() => player && displayedRanking ? {
+    ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? displayedRanking : row),
+  } : player, [player, displayedRanking, savedSapaRanking]);
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;
   const share = async () => { if (!player) return; try { setShareError(''); const result = await Share.share({ title: player.name, message: `${player.name} on 4M Padel\n${siteUrl(`/players?id=${player.id}`)}` }); if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); } catch { setShareError('Could not open sharing. Please try again.'); } };
   return <View style={{ flex: 1, backgroundColor: b.page }}>

@@ -87,12 +87,16 @@ test('player profile defaults rank and points to the SAPA main doubles ranking',
  ] }).rank, '2');
  assert.equal(players.sapaMainRanking({ category: "Men's Open", rankings: aidan.rankings.slice(0, 1) }), null);
 });
-const { profilePoints } = load('src/lib/profile-points.ts', {});
+const { profileRanking } = load('src/lib/profile-points.ts', {});
+const profilePoints = (...args) => profileRanking(...args)?.points;
 test('profile totals count current confirmed awards once and preserve the published baseline', () => {
  const now = Date.parse('2026-12-18T22:30:00Z');
- const award = { eventId: '612', eventName: 'The Invitational', divisionId: 'a', division: 'Intermediate', date: '2026-12-19', points: 300 };
+ const award = { eventId: '612', eventName: 'The Invitational', divisionId: 'a', division: 'Intermediate', date: '2026-12-19', position: '1st', points: 300 };
  const base = { points: '12', details: [{ name: 'Finals', date: '05/12/2026', points: 12 }] };
  assert.equal(profilePoints(base, [award, award], now), 312);
+ const combined = profileRanking(base, [award, award], now);
+ assert.deepEqual(Array.from(combined.details, row => row.name), ['The Invitational', 'Finals']);
+ assert.equal(base.details.length, 1);
  assert.equal(profilePoints(null, [award], now), 300);
  assert.equal(profilePoints(null, [], now), undefined);
  assert.equal(profilePoints(base, undefined, now), '12');
@@ -116,7 +120,8 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
  let refreshKey = Date.parse('2026-12-19T12:00:00Z');
  const requests = [];
  const player = { id: '42', name: 'Fixture Player', category: "Men's Open", rankings: [
-  { org: 'SAPA ranking', ranking_id: 15809, age_group: 'Men-Main', match_type: 'Men-Doubles', rank: '1043', points: '12' },
+  { org: 'SAPA ranking', ranking_id: 15809, age_group: 'Men-Main', match_type: 'Men-Doubles', rank: '1043', points: '12',
+    details: [{ date: '05/12/2026', name: 'Super Finals', points: 12, place: '13' }] },
  ] };
  const modules = {
   react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
@@ -131,7 +136,7 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
  const { default: Screen } = load('src/app/players/[id].tsx', {
   ...modules,
   '@/components/players/sapa-event-points': awardComponent,
-  '@/lib/profile-points': { profilePoints },
+  '@/lib/profile-points': { profileRanking },
   '@/components/players/player-team-badge': { PlayerTeamBadge: 'PlayerTeamBadge' },
   '@/components/messaging/entry-buttons': { PlayerMessageButton: 'PlayerMessageButton' },
   '@/components/players/local-follow-button': { LocalFollowButton: 'LocalFollowButton' },
@@ -175,9 +180,9 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   assert.ok(text().includes('SAPA EVENT POINTS'));
   assert.ok(text().includes(latest.eventName));
   assert.ok(text().includes(earlier.eventName));
-  assert.ok(text().includes('180 pts'));
+  assert.ok(text().includes('+180 pts'));
   assert.ok(text().includes('492'));
-  assert.ok(text().includes('12 pts'));
+  assert.ok(text().includes('492 pts'));
   assert.ok(!viewAll());
   assert.equal(requests.length, 1);
 
@@ -189,6 +194,15 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   assert.ok(text().includes('#1043'));
   assert.ok(!viewAll());
   assert.equal(requests.length, 2);
+  await act(async () => tab('Rankings').props.onPress());
+  const expand = profile.root.findAllByType('Pressable').find(node => node.props.accessibilityState?.expanded === false);
+  await act(async () => expand.props.onPress());
+  const expanded = text();
+  assert.ok(expanded.includes('312 pts'));
+  assert.ok(expanded.includes('+300 pts'));
+  const results = expanded.slice(expanded.indexOf('TOURNAMENT RESULTS') + 1, expanded.indexOf('Done'));
+  assert.deepEqual(results, ['The Invitational', '19/12/2026 · Intermediate · Place 1', '+300 PTS',
+    'Super Finals', '05/12/2026 · Place 13', '+12 PTS']);
   await act(async () => tab('Gallery').props.onPress());
   assert.ok(text().includes('312'));
   awards = [];
