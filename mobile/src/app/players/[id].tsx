@@ -1,4 +1,5 @@
-import { SapaEventPoints } from '@/components/players/sapa-event-points';
+import { SapaAwardList, useSapaAwards } from '@/components/players/sapa-event-points';
+import { profilePoints } from '@/lib/profile-points';
 import { PlayerTeamBadge } from '@/components/players/player-team-badge';
 import { PlayerMessageButton } from '@/components/messaging/entry-buttons';
 import { trackEvent } from '@/lib/analytics';
@@ -66,6 +67,8 @@ export default function PlayerProfile() {
     return () => { active = false; };
   }, [savedSapaRanking, player?.rankedin_id, refreshKey]);
   const sapaRanking = liveRanking || savedSapaRanking;
+  const awards = useSapaAwards(player?.id, loading, refreshKey);
+  const points = useMemo(() => profilePoints(sapaRanking, awards.rows, refreshKey), [sapaRanking, awards.rows, refreshKey]);
   const displayedPlayer = useMemo(() => player && liveRanking ? { ...player, rankings: player.rankings.map(row => row === savedSapaRanking ? liveRanking : row) } : player, [player, liveRanking, savedSapaRanking]);
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;
   const share = async () => { if (!player) return; try { setShareError(''); const result = await Share.share({ title: player.name, message: `${player.name} on 4M Padel\n${siteUrl(`/players?id=${player.id}`)}` }); if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); } catch { setShareError('Could not open sharing. Please try again.'); } };
@@ -96,7 +99,7 @@ export default function PlayerProfile() {
             {!!instagramUrl(player.instagram_link) && <Pressable accessibilityRole="link" accessibilityLabel={`Open ${player.name}'s Instagram`} onPress={() => { const url = instagramUrl(player.instagram_link); if (url) void Linking.openURL(url).catch(() => setShareError('Could not open Instagram. Please try again.')); }} style={{ width: 44, height: 44, marginLeft: 'auto', borderRadius: 12, backgroundColor: b.surface, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="logo-instagram" size={20} color={b.muted} /></Pressable>}
           </View>
         </View>
-        <View style={{ ...card, flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 8 }}>{[['SAPA rank', sapaRanking ? publicRank(sapaRanking.rank) : '—'], ['Published points', playerPoints(sapaRanking?.points)], ['Skill rating', player.skill_rating == null ? '—' : String(player.skill_rating)]].map(([label, value]) => {
+        <View style={{ ...card, flexDirection: 'row', justifyContent: 'space-around', paddingHorizontal: 8 }}>{[['SAPA rank', sapaRanking ? publicRank(sapaRanking.rank) : '—'], ['SAPA points', playerPoints(points)], ['Skill rating', player.skill_rating == null ? '—' : String(player.skill_rating)]].map(([label, value]) => {
           const skill = label === 'Skill rating';
           return <View key={label} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 64, borderRadius: 12, backgroundColor: skill ? '#2449D8' : undefined, padding: skill ? 8 : 0 }}><Text style={{ color: skill ? '#FFFFFF' : b.premium, fontSize: 17, fontWeight: '700' }}>{value}</Text><Text style={{ color: skill ? '#FFFFFF' : b.muted, fontSize: 12, textAlign: 'center' }}>{label}</Text></View>;
         })}</View>
@@ -115,7 +118,7 @@ export default function PlayerProfile() {
         </View>}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>{['Overview', 'Gallery', 'Form', 'Rankings', 'Results', 'Matches'].map(label => <Pressable key={label} accessibilityRole="tab" accessibilityState={{ selected: tab === label }} onPress={() => setTab(label)} style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 13, borderRadius: 22, backgroundColor: tab === label ? b.premium : b.elevated, borderWidth: 1, borderColor: b.edge }}><Text style={{ color: tab === label ? '#FFFFFF' : b.muted, fontSize: 13, fontWeight: '600' }}>{label}</Text></Pressable>)}</ScrollView>
         {(tab === 'Overview' || tab === 'Rankings') && (
-          <SapaEventPoints playerId={player.id} refreshing={loading} refreshKey={refreshKey}
+          <SapaAwardList result={awards}
             onViewAll={tab === 'Overview' ? () => setTab('Rankings') : undefined} />
         )}
         {tab === 'Overview' && <PlayerOverview player={player} />}

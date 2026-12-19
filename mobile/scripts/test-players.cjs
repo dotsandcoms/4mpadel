@@ -87,7 +87,25 @@ test('player profile defaults rank and points to the SAPA main doubles ranking',
  ] }).rank, '2');
  assert.equal(players.sapaMainRanking({ category: "Men's Open", rankings: aidan.rankings.slice(0, 1) }), null);
 });
-test('public profile shows the latest SAPA award separately from published points and opens the award history', async () => {
+const { profilePoints } = load('src/lib/profile-points.ts', {});
+test('profile totals count current confirmed awards once and preserve the published baseline', () => {
+ const now = Date.parse('2026-12-18T22:30:00Z');
+ const award = { eventId: '612', eventName: 'The Invitational', divisionId: 'a', division: 'Intermediate', date: '2026-12-19', points: 300 };
+ const base = { points: '12', details: [{ name: 'Finals', date: '05/12/2026', points: 12 }] };
+ assert.equal(profilePoints(base, [award, award], now), 312);
+ assert.equal(profilePoints(null, [award], now), 300);
+ assert.equal(profilePoints(null, [], now), undefined);
+ assert.equal(profilePoints(base, undefined, now), '12');
+ assert.equal(profilePoints(base, [{ ...award, date: '2025-12-19' }], now), '12');
+ assert.equal(profilePoints(base, [{ ...award, date: '2026-12-20' }], now), '12');
+ const included = { points: 312, details: [...base.details, { name: 'The Invitational ', class: "Men's Intermediate", date: '19/12/2026', points: 300 }] };
+ assert.equal(profilePoints(included, [award], now), 312);
+ assert.equal(profilePoints({ points: 80, details: Array(8).fill({ points: 10 }) }, [award], now), 370);
+ const other = { ...award, divisionId: 'b', division: 'Open', points: 50 };
+ assert.equal(profilePoints(base, [award, other], now), 362);
+ assert.equal(profilePoints(base, [award, other], Date.parse('2027-01-01T12:00:00Z')), 312);
+});
+test('public profile combines SAPA awards with standings, keeps rank and opens award history', async () => {
  const React = require('react');
  const { create, act } = require('react-test-renderer');
  const native = Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View']
@@ -98,7 +116,7 @@ test('public profile shows the latest SAPA award separately from published point
  let refreshKey = Date.parse('2026-12-19T12:00:00Z');
  const requests = [];
  const player = { id: '42', name: 'Fixture Player', category: "Men's Open", rankings: [
-  { org: 'SAPA ranking', ranking_id: 15809, age_group: 'Men-Main', match_type: 'Men-Doubles', rank: '6', points: 7672 },
+  { org: 'SAPA ranking', ranking_id: 15809, age_group: 'Men-Main', match_type: 'Men-Doubles', rank: '1043', points: '12' },
  ] };
  const modules = {
   react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
@@ -113,6 +131,7 @@ test('public profile shows the latest SAPA award separately from published point
  const { default: Screen } = load('src/app/players/[id].tsx', {
   ...modules,
   '@/components/players/sapa-event-points': awardComponent,
+  '@/lib/profile-points': { profilePoints },
   '@/components/players/player-team-badge': { PlayerTeamBadge: 'PlayerTeamBadge' },
   '@/components/messaging/entry-buttons': { PlayerMessageButton: 'PlayerMessageButton' },
   '@/components/players/local-follow-button': { LocalFollowButton: 'LocalFollowButton' },
@@ -138,8 +157,9 @@ test('public profile shows the latest SAPA award separately from published point
   const viewAll = () => profile.root.findAllByType('Pressable').find(node =>
    /view all/i.test(node.props.accessibilityLabel || node.findAllByType('Text').map(label => label.children.join('')).join(' ')));
   const overview = text();
-  assert.ok(overview.includes('Published points'));
-  assert.ok(overview.includes(players.playerPoints(7672)));
+  assert.ok(overview.includes('SAPA points'));
+  assert.ok(overview.includes('492'));
+  assert.ok(overview.includes('#1043'));
   assert.ok(overview.includes('LATEST SAPA AWARD'));
   assert.ok(overview.includes('300 pts'));
   assert.ok(overview.includes('Intermediate · 1st · 2026-12-19'));
@@ -156,6 +176,8 @@ test('public profile shows the latest SAPA award separately from published point
   assert.ok(text().includes(latest.eventName));
   assert.ok(text().includes(earlier.eventName));
   assert.ok(text().includes('180 pts'));
+  assert.ok(text().includes('492'));
+  assert.ok(text().includes('12 pts'));
   assert.ok(!viewAll());
   assert.equal(requests.length, 1);
 
@@ -163,8 +185,18 @@ test('public profile shows the latest SAPA award separately from published point
   refreshKey += 300_000;
   await act(async () => tab('Overview').props.onPress());
   assert.ok(text().includes(latest.eventName));
+  assert.ok(text().includes('312'));
+  assert.ok(text().includes('#1043'));
   assert.ok(!viewAll());
   assert.equal(requests.length, 2);
+  await act(async () => tab('Gallery').props.onPress());
+  assert.ok(text().includes('312'));
+  awards = [];
+  refreshKey += 300_000;
+  await act(async () => tab('Overview').props.onPress());
+  assert.ok(text().includes('12'));
+  assert.ok(!text().includes('312'));
+  assert.ok(!text().includes(latest.eventName));
  } finally {
   if (profile) await act(async () => profile.unmount());
   global.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
