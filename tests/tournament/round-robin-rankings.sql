@@ -168,5 +168,6 @@ begin
   end loop;
 end $$;
 \ir sapa-ranking-limits.sql
+\ir quick-event-profile-points.sql
 rollback to rankings_check;
 \echo Round-robin review, finish-only emails and pushes, exact placements, idempotent awards and SAPA edition proof passed.
