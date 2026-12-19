@@ -167,7 +167,7 @@ function eventTags(event: CalendarEvent, pending: boolean): AgendaTag[] {
 }
 
 function matchTitle(match: PlayerMatch) {
-  return match.Info?.EventName?.trim() || 'Tour match';
+  return [match.Info?.EventName?.trim() || 'Tour match', match.Info?.NativeRoundLabel].filter(Boolean).join(' · ');
 }
 
 function matchSubtitle(match: PlayerMatch) {

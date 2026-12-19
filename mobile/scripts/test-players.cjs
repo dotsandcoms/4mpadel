@@ -137,6 +137,7 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   ...modules,
   '@/components/players/sapa-event-points': awardComponent,
   '@/lib/profile-points': { profileRanking },
+  '@/lib/profile-matches': { publicHistory: async (_player, show) => show({ upcoming: [], past: [] }) },
   '@/components/players/player-team-badge': { PlayerTeamBadge: 'PlayerTeamBadge' },
   '@/components/messaging/entry-buttons': { PlayerMessageButton: 'PlayerMessageButton' },
   '@/components/players/local-follow-button': { LocalFollowButton: 'LocalFollowButton' },
@@ -258,4 +259,64 @@ test('Instagram handles and links resolve only to Instagram profiles', () => {
  assert.equal(players.instagramUrl(null), null);
  assert.equal(players.instagramUrl('https://instagram.com.evil.example/brad'), null);
  assert.equal(players.instagramUrl('javascript:alert(1)'), null);
+});
+
+test('4M matches on public and own profiles include unlinked players and survive late history', async () => {
+ const match = { id: '00265c32-e2e1-41b5-a709-5cebe91ae108', eventId: '9', eventName: 'Cup',
+  divisionName: 'Intermediate', roundLabel: 'Final', playedAt: '2026-12-19T11:00:00Z',
+  teamOne: ['A','B'], teamTwo: ['C','D'], playerTeam: 2, winnerTeam: 2, retired: false, sets: [[2,6]], resultSummary: null };
+ const reader = load('src/lib/player-completed-matches.ts', {});
+ const saved = { MatchId: 15, Info: { EventName: 'Old tournament', Date: '2026-12-05' } };
+ let finish, requested = 0;
+ const legacy = new Promise(resolve => { finish = resolve; });
+ const api = load('src/lib/profile-matches.ts', {
+  './player-completed-matches': reader,
+  './supabase': { supabase: { rpc: (name, params) => {
+   assert.equal(name,'get_public_player_competition_results');
+   assert.equal(params.p_player_id,'42');
+   return { data: { playerId: '42', matches: [match] } };
+  } } },
+  './matches': { parseMatchDate: v => new Date(v), fetchPlayerMatches: () => { requested++; return legacy; } },
+ });
+ let result;
+ await api.publicHistory({ id: '42' }, rows => { result = rows; });
+ assert.equal(requested, 0);
+ assert.equal(result.past.length, 1);
+ const row = result.past[0];
+ assert.equal(row.Info.NativeRoundLabel,'Final');
+ assert.equal(row.Info.IsWinner,true);
+ assert.equal(row.Score.Score[0].Score2,6);
+ const own = await api.ownHistory(42,Promise.resolve([saved,row]));
+ assert.equal(own.length,2);
+ assert.equal(own[0].MatchId, match.id);
+ assert.equal((await api.ownHistory(42,Promise.reject(Error('Offline'))))[0].MatchId,match.id);
+ result = null;
+ const both = api.publicHistory({ id: '42', rankedin_id: 'R000000042' }, rows => { result = rows; });
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(result.past[0].MatchId,match.id);
+ finish({ upcoming: [], past: [saved] });
+ await both;
+ assert.deepEqual(Array.from(result.past, m => m.MatchId),[match.id,15]);
+});
+
+test('signed-in Home and Profile rebuild a single award from the independent ranking details', async () => {
+ const date = new Date(Date.now()+7200000).toISOString().slice(0,10);
+ const row = { org:'SAPA',age_group:'Men-Main',points:'12',rank:'1043',details:[{name:'Open',points:12}] };
+ const player = { id:42, gender:'Male', rankings:[row], points:312 };
+ const q = { select(){return this}, ilike(){return this}, maybeSingle:async () => ({data:player}) };
+ const home = load('src/lib/home.ts',{
+  '@/lib/supabase': {supabase:{from:()=>q,rpc:async()=>({data:[{date,points:300,eventName:'Cup',eventId:'5',divisionId:'6',position:'1st',division:'Open'}]})}},
+  './profile-points': {profileRanking},
+  './website/sapa-event-points':load('src/lib/website/sapa-event-points.ts',{}),
+ });
+ const profile = await home.fetchPlayer('player@example.com',true);
+ assert.equal(profile.points,312);
+ assert.equal(profile.rankings[0].points,312);
+ assert.equal(profile.rankings[0].details.length,2);
+ assert.equal(row.points,'12');
+ player.rankings=[];
+ player.points=300;
+ const unranked = await home.fetchPlayer('player@example.com',true);
+ assert.equal(unranked.points,300);
+ assert.equal(unranked.rank_label,null);
 });

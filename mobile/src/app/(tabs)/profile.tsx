@@ -52,6 +52,7 @@ import { addGalleryPhoto, MAX_PLAYER_GALLERY_PHOTOS } from '@/lib/profile-photos
 import { supabase } from '@/lib/supabase';
 import { loadingBlue, lightBrand as brand } from '@/theme/tokens';
 
+import { ownHistory } from '@/lib/profile-matches';
 import { useHomeOwner, useHomeResource, usePlayerOverview, type Owner } from '@/hooks/use-home-feed';
 import { useScreenActive } from '@/hooks/use-screen-active';
 import { fetchHomeFixtures } from '@/lib/home-fixtures';
@@ -81,8 +82,8 @@ function PlayerProfileScreen({ owner }: { owner?: Owner }) {
   const payments = useHomeResource(owner, active, 'payments', 60000, () => fetchPendingPayments(email, true), signedIn);
   const fixtures = useHomeResource(owner, active, `home-fixtures:${player?.id}`, 15000,
     () => fetchHomeFixtures(player?.id), !!player);
-  const history = useHomeResource(owner, active, `profile:matches:${player?.id}:${player?.rankedin_id}`, 300000,
-    () => player ? fetchProfileMatches(player) : Promise.resolve([]), !!player?.rankedin_id);
+  const history = useHomeResource(owner, active, `profile:matches:4m:${player?.id}:${player?.rankedin_id}`, 60000,
+    () => player ? ownHistory(player.id, fetchProfileMatches(player)) : Promise.resolve([]), !!player);
   const tx = useHomeResource(owner, active, `profile:transactions:${player?.id}`, 0,
     () => fetchProfileTransactions(email, player?.id), !!player);
   const fip = useHomeResource(owner, active, `profile:fip:${player?.id}`, 60000, async () => {
@@ -138,6 +139,7 @@ function PlayerProfileScreen({ owner }: { owner?: Owner }) {
       Challenger: { Name: fixture.teamOne.join(' & ') }, Challenged: { Name: fixture.teamTwo.join(' & ') } },
   });
   const pastMatches = history.data ?? [];
+  const archivedCount = pastMatches.filter(match => !match.Info?.NativeResultId).length;
   const pendingEventIds = useMemo(() => {
     const ids = new Set<number>();
     for (const event of upcomingEvents) {
@@ -303,8 +305,8 @@ function PlayerProfileScreen({ owner }: { owner?: Owner }) {
                 completedMatches={pastMatches}
                 historyStatus={history.error ? 'Couldn’t load match results. Pull down to retry.'
                   : history.loading ? 'Loading saved results…'
-                  : career.data && pastMatches.length < career.data.played
-                    ? `${pastMatches.length} of ${career.data.played} career results saved` : undefined}
+                  : career.data && archivedCount < career.data.played
+                    ? `${archivedCount} of ${career.data.played} historical results saved` : undefined}
                 playerId={String(player.id)}
                 rankings={rankings}
                 selectedRanking={selected}
