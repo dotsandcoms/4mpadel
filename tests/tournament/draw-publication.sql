@@ -1,7 +1,10 @@
 -- Synthetic entries and the real mobile queue functions, inside live-admin-order's rollback.
 \i :draw_worker
+-- Production stores the venue address on calendar, in scope alongside the signed-in email.
+alter table public.calendar add column if not exists address text;
 \ir ../../supabase/migrations/20261217070700_draw_publication_and_player_fixtures.sql
 \ir ../../supabase/migrations/20261217074600_quick_event_draw_publication.sql
+\ir ../../supabase/migrations/20261217114640_fix_home_draw_fixture_email.sql
 select set_config('request.jwt.claims','{}',true) as claims \gset
 -- Exercise both host and platform access to a real generated rotation.
 create function test_fixture.check_published_rotation(e bigint, draw_id uuid) returns void
