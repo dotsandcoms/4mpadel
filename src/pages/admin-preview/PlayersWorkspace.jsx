@@ -14,6 +14,7 @@ import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { findPaymentForRegistration, getRegistrationEntryFeePaid, normalizePaymentMetadata, resolveRegistrationPaymentMethod, resolveRegistrationPayer } from '../../utils/paymentRegistrationMatch.admin.js';
 import { resolveRegistrationLicenseDisplay } from '../../utils/registrationLicense';
 import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, isPublicPlayer, loadDirectory, loadMembershipPaymentDates, loadPlayerConnections, moneyLabel, playerStats, playerAccess, textValue } from './playersData';
+import { loadLatestPlayerSapaAwards } from './playerSapaAwards.js';
 import PlayerLicenceCoverage from './PlayerLicenceCoverage';
 import './PlayersWorkspace.css';
 import PlayerProfileEditDialog from './PlayerProfileEditDialog';
@@ -27,6 +28,8 @@ const eventUrl = id => `/admin/event?event=${encodeURIComponent(id)}`;
 const normalEmail = email => String(email || '').trim().toLowerCase();
 const emptyPlayers = [];
 const directoryPlayer = row => ({ ...row, category: playingLevel(row.category) });
+const publishedPoints = points => points == null ? '—' : Number(points).toLocaleString('en-ZA');
+const latestAwardLabel = ({ eventName, points }) => `${eventName} · ${points > 0 ? '+' : ''}${points.toLocaleString('en-ZA')} pts`;
 
 export function Avatar({ player, large = false }) {
   const [failed, setFailed] = useState(false);
@@ -101,7 +104,7 @@ function Distribution({ title, values, total, onPick, tone = 'payment' }) {
 
 const usesPlayerConnections = tab => tab === 'Events & teams' || tab === 'Payments';
 
-export function PlayerDrawer({ player, userId, scopeId, season, quick, registerLocation, onClose, onAction, canEditProfile, canManageAccounts, canManageLicences, onPlayer, client, initialTab }) {
+export function PlayerDrawer({ player, latestAward, userId, scopeId, season, quick, registerLocation, onClose, onAction, canEditProfile, canManageAccounts, canManageLicences, onPlayer, client, initialTab }) {
   const [tab, setTab] = useState(initialTab || 'Profile');
   const [loadConnections, setLoadConnections] = useState(() => usesPlayerConnections(initialTab));
   const [retry, setRetry] = useState(0);
@@ -124,13 +127,13 @@ export function PlayerDrawer({ player, userId, scopeId, season, quick, registerL
   const ledgerPayments = selectedPayments.map(p => ({ ...p, metadata: normalizePaymentMetadata(p.metadata) }));
   const eventName = id => connections?.events.find(e => String(e.id) === String(id))?.event_name || `Event ${id}`;
   return <Dialog tour="Player profile" title="Player profile" kicker={`Network / Players / #${player.id}`} className="pp-player-drawer" drawer onClose={onClose}>
-    <div className="pp-profile-heading"><Avatar player={player} large /><div><h3>{player.name || 'Unnamed player'}</h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Points not recorded' : `${Number(player.points).toLocaleString()} points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></div></div>
+    <div className="pp-profile-heading"><Avatar player={player} large /><div><h3>{player.name || 'Unnamed player'}</h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Published points not recorded' : `${publishedPoints(player.points)} published points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></div></div>
     <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), ...(quick ? [] : ['Payments', 'Manage'])].map(item => <button data-tour-tab={item} key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
       setTab(item);
       if (usesPlayerConnections(item)) setLoadConnections(true);
     }}>{item}</button>)}</nav>
     <div className="pp-drawer-body">
-      {tab === 'Profile' && <><section><h3><UserRound size={17} aria-hidden="true" />Contact & identity</h3><Facts entries={[["Player ID", player.id], ['Email', player.email], ['Phone', player.contact_number], ['Account type', player.account_type], ['Registered', dateLabel(player.created_at)], ['Last login', dateLabel(player.last_login)]]} /></section><section><h3><Activity size={17} aria-hidden="true" />On court</h3><Facts entries={[["Club", player.home_club], ['Club ID', player.club_id], ['Region', player.region], ['Playing level', player.category], ['Age', player.age], ['Gender', player.gender], ['Age group', player.age_group], ['Nationality', player.nationality], ['Level', player.level], ['Rank', player.rank_label], ['Points', player.points], ['Win rate', player.win_rate], ['RankedIn ID', player.rankedin_id], ['Playing hand', ({ right: 'Right-handed', left: 'Left-handed' })[player.playing_hand]], ['Court side', ({ left: 'Left', right: 'Right', either: 'Either' })[player.court_side]], ['Racket brand', player.racket_brand], ...(Object.hasOwn(player, 'player_team') ? [['Player team', ADMIN_PLAYER_TEAMS[player.player_team] || 'No team']] : []), ['Sponsors', player.sponsors]]} /></section><section><h3><BookOpen size={17} aria-hidden="true" />About</h3><p className="pp-prose">{textValue(player.bio, 'No biography recorded.')}</p></section><div className="pp-notice">Approved players appear in the public directory regardless of licence status.</div></>}
+      {tab === 'Profile' && <><section><h3><UserRound size={17} aria-hidden="true" />Contact & identity</h3><Facts entries={[["Player ID", player.id], ['Email', player.email], ['Phone', player.contact_number], ['Account type', player.account_type], ['Registered', dateLabel(player.created_at)], ['Last login', dateLabel(player.last_login)]]} /></section><section><h3><Activity size={17} aria-hidden="true" />On court</h3><Facts entries={[["Club", player.home_club], ['Club ID', player.club_id], ['Region', player.region], ['Playing level', player.category], ['Age', player.age], ['Gender', player.gender], ['Age group', player.age_group], ['Nationality', player.nationality], ['Level', player.level], ['Rank', player.rank_label], ['Published points', player.points == null ? null : publishedPoints(player.points)], ...(latestAward ? [['Latest SAPA award', latestAwardLabel(latestAward)]] : []), ['Win rate', player.win_rate], ['RankedIn ID', player.rankedin_id], ['Playing hand', ({ right: 'Right-handed', left: 'Left-handed' })[player.playing_hand]], ['Court side', ({ left: 'Left', right: 'Right', either: 'Either' })[player.court_side]], ['Racket brand', player.racket_brand], ...(Object.hasOwn(player, 'player_team') ? [['Player team', ADMIN_PLAYER_TEAMS[player.player_team] || 'No team']] : []), ['Sponsors', player.sponsors]]} /></section><section><h3><BookOpen size={17} aria-hidden="true" />About</h3><p className="pp-prose">{textValue(player.bio, 'No biography recorded.')}</p></section><div className="pp-notice">Approved players appear in the public directory regardless of licence status.</div></>}
       {usesPlayerConnections(tab) && !connections && !error && <p role="status">Reading linked registrations and payments…</p>}
       {usesPlayerConnections(tab) && error && <div role="alert" className="pp-notice">{error}<button className="ap-secondary" onClick={() => setRetry(r => r + 1)}>Retry</button></div>}
       {usesPlayerConnections(tab) && connections?.warnings.map(w => <div role="status" className="pp-notice" key={w}>{w}</div>)}
@@ -165,7 +168,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
     ['Approval', player => isPublicPlayer(player) ? 'Approved' : 'Unapproved'],
     ['Registered / last login', player => [Date.parse(player.created_at), Date.parse(player.last_login)]],
     ['Playing level / region', player => [player.category, player.region]], ['Age group', player => [player.age_group, player.age]], ['Home club', 'home_club'],
-    ['Points', player => player.points == null ? null : Number(player.points)], [''],
+    ['Published points', player => player.points == null ? null : Number(player.points)], [''],
   ], { onChange: () => update({ p: '' }) });
   const { canManageAccounts: accountAccess, canEditProfile } = playerAccess(permissions, scopeId);
   const canManageAccounts = accountAccess && !playerWorkspace?.current;
@@ -181,6 +184,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState('');
   const [membership, setMembership] = useState(null);
+  const [latestAwards, setLatestAwards] = useState(null);
   const directoryRequest = useRef(null);
   const sessionId = session?.user?.id;
   useEffect(() => { setAction(null); }, [sessionId, scopeId, client]);
@@ -221,6 +225,30 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
     navigate({ search: location.search }, { state: { ...location.state, playerTesting: true } });
   };
   const visiblePlayersKey = JSON.stringify(currentRows.map(player => String(player.id)).sort());
+  const showPlayerList = view === 'directory' || (view === 'dashboard' && recentOpen);
+  const awardPlayerIds = [];
+  if (canEditProfile && !testingActive) {
+    if (showPlayerList) awardPlayerIds.push(...JSON.parse(visiblePlayersKey));
+    if (selected && !awardPlayerIds.includes(String(selected.id))) awardPlayerIds.push(String(selected.id));
+  }
+  const awardPlayersKey = JSON.stringify(awardPlayerIds);
+  const latestAwardsResult = latestAwards?.key === awardPlayersKey && latestAwards.directory === data
+    && latestAwards.userId === sessionId && latestAwards.scopeId === scopeId && latestAwards.client === client
+    && latestAwards.request === directoryRequest.current && !latestAwards.request.signal.aborted ? latestAwards : null;
+  useEffect(() => {
+    const ids = JSON.parse(awardPlayersKey);
+    const request = directoryRequest.current;
+    if (!data || !sessionId || !request || request.signal.aborted || !ids.length) return;
+    const controller = new AbortController();
+    const publish = result => {
+      if (!controller.signal.aborted && !request.signal.aborted) {
+        setLatestAwards({ directory: data, key: awardPlayersKey, request, userId: sessionId, scopeId, client, ...result });
+      }
+    };
+    loadLatestPlayerSapaAwards(client, ids, controller.signal).then(awards => publish({ awards }))
+      .catch(() => publish({ unavailable: true }));
+    return () => controller.abort();
+  }, [data, awardPlayersKey, sessionId, scopeId, client]);
   const membershipResult = membership?.key === visiblePlayersKey && membership.directory === data
     && membership.request === directoryRequest.current && !membership.request.signal.aborted ? membership : null;
   useEffect(() => {
@@ -281,6 +309,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       <div className="pp-load-status"><span>{players.length.toLocaleString()} accessible {players.length === 1 ? 'profile' : 'profiles'} · {dateLabel(new Date())}</span><button className="ap-text-button" onClick={reload}><RefreshCw size={14} />Refresh players</button></div>
       {data?.warnings.map(w => <div className="pp-notice" key={w}>{w}</div>)}
       {membershipResult?.unavailable && <div className="pp-notice" role="status">Licence payment dates could not be read.</div>}
+      {latestAwardsResult?.unavailable && <div className="pp-notice" role="status">Latest SAPA awards could not be read.</div>}
       {notice && <div className="pp-notice" role="status">{notice}</div>}
       <div className="pp-stat-grid pp-player-stats" aria-label="Players by licence">
         {[
@@ -301,17 +330,25 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
       </div>
       {view === 'dashboard' && <><div className="pp-dashboard-grid"><Distribution title="Players by region" values={distribution(players, 'region')} total={players.length} onPick={region => filter({ region: region === 'Unassigned' ? '__unassigned' : region })} /><Distribution title="Playing level" values={distribution(players, 'category')} total={players.length} onPick={category => filter({ category: category === 'Unassigned' ? '__unassigned' : category })} tone="info" /><Distribution title="Gender" values={distribution(players, 'gender')} total={players.length} tone="info" /><Distribution title="New profiles by month" values={distribution(players.filter(p => p.created_at), 'created_at').reduce((acc, [date, count]) => { const month = date.slice(0, 7); const found = acc.find(a => a[0] === month); if (found) found[1] += count; else acc.push([month, count]); return acc; }, []).sort((a, b) => b[0].localeCompare(a[0]))} total={players.length} /></div><div className="pp-section-title"><h2><button type="button" className="ap-collapse-title" aria-expanded={recentOpen} onClick={() => setRecentOpen(open => !open)}>Recently registered <ChevronRight size={16} /></button></h2><button className="ap-text-button" onClick={() => update({ view: 'directory' })}>All players <ArrowRight size={16} /></button></div></>}
       {view === 'licences' && <section className="ap-section"><h2>Licences have moved to the register</h2><p>View annual coverage, purchase dates, temporary event licences and full change history in the dedicated module.</p><Link className="ap-primary" to="/admin/licenses">Open licence register <ArrowRight size={16}/></Link></section>}
-      {(view === 'directory' || (view === 'dashboard' && recentOpen)) && <div className="ap-section pp-directory">
+      {showPlayerList && <div className="ap-section pp-directory">
       {view === 'directory' && <div className="pp-filters"><label className="pp-search"><Search size={17} /><span className="ap-visually-hidden">Search players</span><input placeholder="Name, email, phone, club or player ID…" value={filters.q} onChange={e => update({ q: e.target.value, p: '' }, true)} /></label><label>Licence<SearchableDropdown value={filters.licence} onChange={e => update({ licence: e.target.value, p: '' })}><option value="">All licences</option><option value="full">Full</option><option value="temporary">Temporary</option><option value="unpaid">Unpaid / none</option><option value="unknown">Needs checking</option></SearchableDropdown></label><label>Approval<SearchableDropdown value={filters.visibility} onChange={e => update({ visibility: e.target.value, p: '' })}><option value="">All profiles</option><option value="visible">Approved</option><option value="hidden">Unapproved</option></SearchableDropdown></label>{['region', 'category'].map(field => <label key={field}>{field === 'region' ? 'Region' : 'Playing level'}<SearchableDropdown value={filters[field]} onChange={e => update({ [field]: e.target.value, p: '' })}><option value="">All {field === 'region' ? 'regions' : 'playing levels'}</option><option value="__unassigned">Unassigned</option>{distribution(players, field).filter(([name]) => name !== 'Unassigned').sort((a, b) => a[0].localeCompare(b[0])).map(([name]) => <option key={name}>{name}</option>)}</SearchableDropdown></label>)}<label>Sort<SearchableDropdown value={table.label ? 'column' : filters.sort} onChange={e => { table.reset(); update({ sort: e.target.value, p: '' }); }}>{table.label && <option value="column" disabled>{table.description}</option>}<option value="">Newest first</option><option value="name">Name A–Z</option><option value="points">Points: highest</option></SearchableDropdown></label><button className="ap-text-button" onClick={() => { table.reset(); update({ q: '', licence: '', visibility: '', category: '', region: '', sort: '', p: '' }); }}>Clear filters</button></div>}
-      <div className="pp-table-wrap" role="region" aria-label="Player list" tabIndex={0}><RecordTable sort={table} className="pp-table">{currentRows.map(player => { const licence = directoryLicense(player); const paidAt = membershipResult?.dates?.get(String(player.id)); return <tr key={player.id} className="pp-player-row" onClick={event => {
+      <div className="pp-table-wrap" role="region" aria-label="Player list" tabIndex={0}><RecordTable sort={table} className="pp-table">{currentRows.map(player => {
+        const licence = directoryLicense(player);
+        const paidAt = membershipResult?.dates?.get(String(player.id));
+        const latestAward = latestAwardsResult?.awards?.get(String(player.id));
+        return <tr key={player.id} className="pp-player-row" onClick={event => {
         if (event.target.closest('button, a, input, select, textarea')) return;
         if (window.getSelection()?.toString()) return;
         update({ player: player.id, detail: '' });
-      }}><td><button className="pp-person" onClick={() => update({ player: player.id })}><Avatar player={player} /><span><b>{player.name || 'Unnamed player'}</b><small>{player.email || `ID ${player.id}`}</small></span></button></td><td><Badge tone={licence.tone}>{licence.label}</Badge>{player.license_type === 'temporary' && <small>{player.temporary_licenses?.length || 0} event licence records</small>}{paidAt && <small>Paid {dateLabel(paidAt)}</small>}</td><td><Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></td><td>{dateLabel(player.created_at)}<small>Login: {dateLabel(player.last_login)}</small></td><td>{textValue(player.category, '—')}<small>{textValue(player.region, '—')}</small></td><td>{textValue(player.age_group, '—')}{player.age != null && <small>Age {player.age}</small>}</td><td>{textValue(player.home_club, '—')}</td><td className="pp-points">{player.points == null ? '—' : Number(player.points).toLocaleString()}</td><td><button className="ap-icon-button" aria-label={`View ${player.name || 'player'}`} onClick={() => update({ player: player.id })}><ChevronRight size={18} /></button></td></tr>; })}</RecordTable>{(view === 'dashboard' ? !players.length : !filtered.length) && <div className="pp-gate"><h3>No players found</h3><p>{players.length ? 'Try clearing the filters or searching another name.' : 'Your current permissions returned no player records.'}</p></div>}</div>
+      }}><td><button className="pp-person" onClick={() => update({ player: player.id })}><Avatar player={player} /><span><b>{player.name || 'Unnamed player'}</b><small>{player.email || `ID ${player.id}`}</small></span></button></td><td><Badge tone={licence.tone}>{licence.label}</Badge>{player.license_type === 'temporary' && <small>{player.temporary_licenses?.length || 0} event licence records</small>}{paidAt && <small>Paid {dateLabel(paidAt)}</small>}</td><td><Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></td><td>{dateLabel(player.created_at)}<small>Login: {dateLabel(player.last_login)}</small></td><td>{textValue(player.category, '—')}<small>{textValue(player.region, '—')}</small></td><td>{textValue(player.age_group, '—')}{player.age != null && <small>Age {player.age}</small>}</td><td>{textValue(player.home_club, '—')}</td>
+        <td className="pp-points">{publishedPoints(player.points)}
+          {latestAward && <small className="pp-latest-award"><strong>Latest SAPA award</strong>{latestAwardLabel(latestAward)}</small>}
+        </td><td><button className="ap-icon-button" aria-label={`View ${player.name || 'player'}`} onClick={() => update({ player: player.id })}><ChevronRight size={18} /></button></td></tr>;
+      })}</RecordTable>{(view === 'dashboard' ? !players.length : !filtered.length) && <div className="pp-gate"><h3>No players found</h3><p>{players.length ? 'Try clearing the filters or searching another name.' : 'Your current permissions returned no player records.'}</p></div>}</div>
       {view === 'directory' && <nav className="ap-pagination" aria-label="Player pages"><span>{filtered.length ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filtered.length)}` : '0'} of {filtered.length.toLocaleString()} {filtered.length === 1 ? 'player' : 'players'} · 50 per page</span><div><button className="ap-secondary" disabled={page === 1} onClick={() => update({ p: page - 1 })}><ChevronLeft size={16} />Previous</button><span>Page {page} of {pageCount}</span><button className="ap-secondary" disabled={page >= pageCount} onClick={() => update({ p: page + 1 })}>Next<ChevronRight size={16} /></button></div></nav>}
       </div>}
       {params.has('player') && !selected && <div className="pp-notice">This player is not available to the current account.<button className="ap-text-button" onClick={() => update({ player: '' })}>Dismiss</button></div>}
-      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={location.state?.managePlayer && canManageAccounts ? 'Manage' : canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={openAction} />}
+      {selected && <PlayerDrawer userId={sessionId} scopeId={scopeId} canEditProfile={canEditProfile} canManageAccounts={canManageAccounts} canManageLicences={canManageLicences} initialTab={location.state?.managePlayer && canManageAccounts ? 'Manage' : canManageLicences && params.get('detail') === 'Licences' ? 'Licences' : 'Profile'} client={client} key={selected.id} player={selected} latestAward={latestAwardsResult?.awards?.get(String(selected.id))} onClose={() => update({ player: '', detail: '' })} onPlayer={id => update({ player: id })} onAction={openAction} />}
     </>}
     {testingActive && <PlayerTestingMode onOpenAdmin={playerWorkspace?.open} player={selected} client={client} userId={sessionId} scopeId={scopeId}
       canManageLicences={canManageLicences} onPlayerSaved={changes => {

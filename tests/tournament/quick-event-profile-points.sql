@@ -112,3 +112,4 @@ begin
   assert not (public.sapa_profile_event_points(960001) @> '[{"eventId":"960115"}]');
 end $$;
 \echo Quick Event profile award publication and ordinary tournament sign-off passed.
+\ir admin-player-awards.sql
