@@ -1,6 +1,8 @@
 import type { PlayerRow } from './profile';
 import { eventPromotionFilter, southAfricanEventDay } from './event-publication';
-import { withSapaMainRanking } from './sapa-main-ranking';
+import { rankingRows, resolveSapaMainRanking, withSapaMainRanking } from './sapa-main-ranking';
+import { loadProfilePoints } from './website/sapa-event-points';
+import { profileRanking } from './profile-points';
 import { joinedOne } from './query-result';
 import type { PlayerMatch } from '@/lib/matches';
 import { supabase } from '@/lib/supabase';
@@ -355,7 +357,19 @@ export async function fetchPlayer(email: string, strict = false): Promise<Omit<P
       .maybeSingle();
     if (error && strict) throw error;
     if (error || !data) return null;
-    return withSapaMainRanking(data) as Omit<ProfilePlayer, 'winLoss'>;
+    const profile = withSapaMainRanking(data) as Omit<ProfilePlayer, 'winLoss'>;
+    if (!data.id) return profile;
+    const awards = await loadProfilePoints(supabase, String(data.id)).catch(() => []);
+    if (!awards.length) return profile;
+    // players.points already includes confirmed awards. Rebuild the breakdown
+    // from the independent provider row so an award is never counted twice.
+    const base = resolveSapaMainRanking(data)?.row ?? null;
+    const published = profileRanking(base, awards, Date.now());
+    if (!published || published === base) return profile;
+    const rows = rankingRows(data.rankings);
+    const rankings = base ? rows.map(row => row === base ? published : row)
+      : [{ org: 'SAPA ranking', ...published }, ...rows];
+    return { ...profile, points: Number(published.points), rankings } as Omit<ProfilePlayer, 'winLoss'>;
   } catch (error) {
     if (strict) throw error;
     return null;
