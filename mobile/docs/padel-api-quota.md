@@ -10,7 +10,8 @@ Every provider response records X-RateLimit-Limit and X-RateLimit-Remaining. At 
 
 | Data | Shared expiry |
 | --- | --- |
-| Live list and match point feed | 2 minutes |
+| Live match list | 1 minute with active matches or incomplete status, 5 minutes when the complete list is quiet |
+| Match point feed | 1 minute |
 | Match details | 5 minutes |
 | Tournament match pages | 10 minutes |
 | Tournament/season directory | 6 hours |
