@@ -136,6 +136,8 @@
   box-shadow:0 0 0 4px var(--ap-surface), 0 2px 8px #1e3f601f;
 }
 .pp-points { font-size:14px; font-weight:800; font-variant-numeric:tabular-nums; }
+.pp-latest-award { overflow-wrap:anywhere; }
+.pp-latest-award strong { display:block; color:var(--ap-accent); }
 :is(.pp-directory,.em-directory) .pp-table { min-width:970px; font-size:13px; }
 :is(.pp-directory,.em-directory) .pp-table th {
   color:var(--ap-muted); background:#f6f9fc; padding:12px 10px;
