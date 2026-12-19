@@ -4,7 +4,10 @@ const fs = require('node:fs');
 const ts = require('typescript');
 const vm = require('node:vm');
 function load(file, modules) {
- const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+ const source = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+  fileName: file,
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+ }).outputText;
  const exports = {}; vm.runInNewContext(source, { exports, require: name => name === './sapa-main-ranking' ? load('src/lib/sapa-main-ranking.ts', {}) : modules[name], URL }); return exports;
 }
 const players = load('src/lib/players.ts', { '@/lib/supabase': { supabase: {} } });
@@ -83,6 +86,89 @@ test('player profile defaults rank and points to the SAPA main doubles ranking',
   { org: 'SAPA ranking', age_group: 'Women-Main', match_type: 'Women-Doubles', rank: '2', points: 1200 },
  ] }).rank, '2');
  assert.equal(players.sapaMainRanking({ category: "Men's Open", rankings: aidan.rankings.slice(0, 1) }), null);
+});
+test('public profile shows the latest SAPA award separately from published points and opens the award history', async () => {
+ const React = require('react');
+ const { create, act } = require('react-test-renderer');
+ const native = Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View']
+  .map(name => [name, name]));
+ const latest = { eventId: '612', eventName: 'The Invitational', divisionId: 'intermediate', division: 'Intermediate', date: '2026-12-19', position: '1st', points: 300 };
+ const earlier = { ...latest, eventId: '610', eventName: 'Winter Open', date: '2026-12-05', position: '2nd', points: 180 };
+ let awards = [latest, earlier];
+ let refreshKey = Date.parse('2026-12-19T12:00:00Z');
+ const requests = [];
+ const player = { id: '42', name: 'Fixture Player', category: "Men's Open", rankings: [
+  { org: 'SAPA ranking', ranking_id: 15809, age_group: 'Men-Main', match_type: 'Men-Doubles', rank: '6', points: 7672 },
+ ] };
+ const modules = {
+  react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
+  '@/lib/supabase': { supabase: { rpc: async (name, { p_player_id }) => {
+   requests.push([name, p_player_id]);
+   return { data: awards };
+  } } },
+  '@/lib/website/sapa-event-points': load('src/lib/website/sapa-event-points.ts', {}),
+  '@/theme/tokens': { lightBrand: { elevated: '#ffffff', edge: '#dddddd' } },
+ };
+ const awardComponent = load('src/components/players/sapa-event-points.tsx', modules);
+ const { default: Screen } = load('src/app/players/[id].tsx', {
+  ...modules,
+  '@/components/players/sapa-event-points': awardComponent,
+  '@/components/players/player-team-badge': { PlayerTeamBadge: 'PlayerTeamBadge' },
+  '@/components/messaging/entry-buttons': { PlayerMessageButton: 'PlayerMessageButton' },
+  '@/components/players/local-follow-button': { LocalFollowButton: 'LocalFollowButton' },
+  '@/components/players/player-follower-count': { PlayerFollowerCount: 'PlayerFollowerCount' },
+  '@/components/players/profile-sections': { PlayerOverview: () => React.createElement('Text', null, 'Profile overview') },
+  '@/components/players/player-trophy-shelf': { PlayerTrophyShelf: 'PlayerTrophyShelf' },
+  'expo-router': { Stack: { Screen: 'StackScreen' }, useRouter: () => ({}), useLocalSearchParams: () => ({ id: player.id }) },
+  'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
+  '@expo/vector-icons': { Ionicons: 'Ionicons' },
+  '@/lib/players': { ...players, fetchPublicPlayer: async () => player },
+  '@/lib/player-results': { fetchPlayerRankingSnapshot: async ranking => ranking, trophySeason: () => 2026 },
+  '@/hooks/use-foreground-clock': { useForegroundClock: () => refreshKey },
+  '@/hooks/use-player-trophies': { usePlayerTrophies: () => [] },
+  '@/lib/player-fip-link': { fetchMyFipLink: async () => null },
+  '@/lib/player-hub': { localPlayerCountryFlag: () => '' },
+ });
+ let profile;
+ const previousActEnvironment = global.IS_REACT_ACT_ENVIRONMENT;
+ global.IS_REACT_ACT_ENVIRONMENT = true;
+ try {
+  await act(async () => { profile = create(React.createElement(Screen)); });
+  const text = () => profile.root.findAllByType('Text').map(node => node.children.join(''));
+  const viewAll = () => profile.root.findAllByType('Pressable').find(node =>
+   /view all/i.test(node.props.accessibilityLabel || node.findAllByType('Text').map(label => label.children.join('')).join(' ')));
+  const overview = text();
+  assert.ok(overview.includes('Published points'));
+  assert.ok(overview.includes(players.playerPoints(7672)));
+  assert.ok(overview.includes('LATEST SAPA AWARD'));
+  assert.ok(overview.includes('300 pts'));
+  assert.ok(overview.includes('Intermediate · 1st · 2026-12-19'));
+  assert.ok(overview.includes(latest.eventName));
+  assert.ok(overview.indexOf(latest.eventName) < overview.indexOf('Profile overview'));
+  assert.ok(!overview.includes(earlier.eventName));
+  assert.deepEqual(requests, [['sapa_profile_event_points', '42']]);
+
+  await act(async () => viewAll().props.onPress());
+  const tabs = () => profile.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'tab');
+  const tab = label => tabs().find(node => node.findByType('Text').children[0] === label);
+  assert.equal(tab('Rankings').props.accessibilityState.selected, true);
+  assert.ok(text().includes('SAPA EVENT POINTS'));
+  assert.ok(text().includes(latest.eventName));
+  assert.ok(text().includes(earlier.eventName));
+  assert.ok(text().includes('180 pts'));
+  assert.ok(!viewAll());
+  assert.equal(requests.length, 1);
+
+  awards = [latest];
+  refreshKey += 300_000;
+  await act(async () => tab('Overview').props.onPress());
+  assert.ok(text().includes(latest.eventName));
+  assert.ok(!viewAll());
+  assert.equal(requests.length, 2);
+ } finally {
+  if (profile) await act(async () => profile.unmount());
+  global.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+ }
 });
 test('directory reads only public columns and loads beyond the Supabase row cap', async () => {
  const ranges = []; const fields = [];

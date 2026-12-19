@@ -2,8 +2,16 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { supabase } from '@/lib/supabase';
 import { awardDetails, loadProfilePoints, type EventAward } from '@/lib/website/sapa-event-points';
+import { lightBrand } from '@/theme/tokens';
 
-export function SapaEventPoints({ playerId, refreshing }: { playerId: string; refreshing: boolean }) {
+type Props = {
+  playerId: string;
+  refreshing: boolean;
+  refreshKey?: number;
+  onViewAll?: () => void;
+};
+
+export function SapaEventPoints({ playerId, refreshing, refreshKey, onViewAll }: Props) {
   const [result, setResult] = useState<{ playerId: string; rows?: EventAward[] }>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -14,7 +22,7 @@ export function SapaEventPoints({ playerId, refreshing }: { playerId: string; re
       () => { if (active) setResult({ playerId }); },
     );
     return () => { active = false; };
-  }, [playerId, refreshing, retry]);
+  }, [playerId, refreshing, refreshKey, retry]);
   if (result?.playerId !== playerId) return <ActivityIndicator accessibilityLabel="Loading SAPA event points" />;
   if (!result.rows) return (
     <Pressable accessibilityRole="button" className="py-4" onPress={() => { setResult(undefined); setRetry(value => value + 1); }}>
@@ -22,11 +30,16 @@ export function SapaEventPoints({ playerId, refreshing }: { playerId: string; re
     </Pressable>
   );
   if (!result.rows.length) return null;
+  const compact = Boolean(onViewAll);
+  const rows = compact ? result.rows.slice(0, 1) : result.rows;
   return (
-    <View className="mb-4 gap-2">
-      <Text accessibilityRole="header" className="text-[12px] font-bold text-court-ink">SAPA EVENT POINTS</Text>
-      <Text className="text-[12px] text-court-muted">Finalised awards. Leaderboard totals are published separately.</Text>
-      {result.rows.map(row => (
+    <View className={compact ? 'gap-2 rounded-2xl border px-4 py-3' : 'mb-4 gap-2'}
+      style={compact ? { backgroundColor: lightBrand.elevated, borderColor: lightBrand.edge } : undefined}>
+      <Text accessibilityRole="header" className="text-[12px] font-bold text-court-ink">
+        {compact ? 'LATEST SAPA AWARD' : 'SAPA EVENT POINTS'}
+      </Text>
+      {!compact && <Text className="text-[12px] text-court-muted">Finalised awards. Leaderboard totals are published separately.</Text>}
+      {rows.map(row => (
         <View key={row.eventId + '/' + row.divisionId} className="flex-row items-center gap-3 py-2">
           <View className="flex-1 gap-1">
             <Text className="font-bold text-court-ink">{row.eventName}</Text>
@@ -35,6 +48,11 @@ export function SapaEventPoints({ playerId, refreshing }: { playerId: string; re
           <Text className="font-bold text-court-ink">{row.points} pts</Text>
         </View>
       ))}
+      {onViewAll && result.rows.length > 1 && (
+        <Pressable accessibilityRole="button" className="min-h-11 justify-center self-start" onPress={onViewAll}>
+          <Text className="font-semibold text-court-ink">View all SAPA awards</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
