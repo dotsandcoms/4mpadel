@@ -35,14 +35,14 @@ function App({ snapshot }) {
 }
 const root = createRoot(document.getElementById('root'));
 root.render(<App snapshot={data} />);
-window.showHistory = (status, finishedAt, stale = true) => {
+window.showHistory = (status, finishedAt, stale = true, matchStatus = 'completed') => {
     const snapshot = { ...data, tournamentFinish: { finishedAt },
-        matches: [{ ...data.matches[0], status: 'completed' }],
-        draws: [{ ...data.draws[0], status: 'completed' }],
+        matches: [{ ...data.matches[0], ...data.schedule.assignments.final, status: matchStatus }],
+        draws: [{ ...data.draws[0], status: finishedAt ? 'completed' : 'published' }],
         schedule: status ? { ...data.schedule, status, source_fingerprint: stale ? 'previous' : 'test',
             published_assignments: data.schedule.assignments } : null,
     };
-    root.render(<App key={status + finishedAt + stale} snapshot={snapshot} />);
+    root.render(<App key={status + finishedAt + stale + matchStatus} snapshot={snapshot} />);
 };
 window.showLongNames = () => {
     const entries = data.entries.map((entry, i) => ({...entry, team_name: 'Fictional Review Player ' + i + ' / Fictional Review Player ' + (i+2)}));
@@ -295,6 +295,20 @@ test('phone timetables keep results, exit and match times visible with long name
     assert.match(await page.$eval('.tm-schedule-booking h3', n => n.textContent), /Player 0 .* vs .*Player 3/);
 });
 
+test('the schedule warning follows outstanding matches even before the event is formally finished', async t => {
+    const page = await openSchedule(t);
+    for (const status of ['scheduled', 'in_progress', 'completed', 'pending']) {
+        const previous = await page.$('.tm-screen-toggle');
+        await page.evaluate(state => window.showHistory('published', null, true, state), status);
+        await page.waitForFunction(button => !button.isConnected, {}, previous);
+        const text = await page.$eval('body', body => body.innerText);
+        assert.equal(text.includes('availability changed'), status !== 'completed');
+        assert.equal(text.includes('Rebuild schedule draft'), status !== 'completed');
+        assert.match(text, /Open results/);
+        assert.doesNotMatch(text, /Tournament finished/);
+    }
+});
+
 test('only a verified tournament finish locks the timetable and removes draft instructions', async t => {
     const page = await openSchedule(t);
     await page.setViewport({ width: 768, height: 1024 });
@@ -307,10 +321,11 @@ test('only a verified tournament finish locks the timetable and removes draft in
         assert.equal(await page.$('button.tm-slot, .tm-match-card[draggable="true"], .tm-schedule-booking form'), null);
     };
 
-    // A resolved draw alone is not a tournament finish.
+    // A resolved draw hides the stale notice without locking the timetable or enabling stale publication.
     await page.evaluate(() => window.showHistory('draft', 'bad timestamp'));
-    await waitForText('Rebuild schedule draft');
     await waitForText('Publish schedule');
+    assert.doesNotMatch(await page.$eval('body', body => body.innerText), /Rebuild schedule draft|availability changed|Tournament finished/);
+    assert.equal(await page.$eval('.tm-schedule-heading .primary', button => button.disabled), true);
     await page.evaluate(() => window.showHistory('draft', null, false));
     await waitForText('Shift bookings');
     for (const status of ['published', 'draft']) {

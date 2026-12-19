@@ -181,7 +181,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const corrections = data.capabilities.includes('corrections');
     const finished = workflow.phase === 'Complete';
     const canFinish = canReviewTournamentFinish(data, client, host) && (finished || data.tournamentFinish?.finishedAt === null);
-    const canFinalise = host ? canFinish : corrections;
+    const canFinalise = (host || data.event.is_quick_event) ? canFinish : corrections;
     const finalisedCount = workflow.rows.filter(row => row.finalised).length;
     const hidesUnfinalised = workflow.rows.some(row => !row.finalised && !includesDivision(row.division.id));
     const canFindMatch = host || canEnter || corrections;
@@ -250,7 +250,7 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                     onClick={() => setSelected({ draw, match: f, liveOnly: true })}>Update live score</button>}
                 {canScore && <button className={correct ? 'tm-button quiet' : 'tm-button'} disabled={busy}
                     onClick={() => setSelected({ draw, match: f, reviewedFixedPair, lockOutcome: !host && completedCorrection })}>
-                    {!correct && <Plus size={13} />}{correct ? 'Correct result' : 'Enter result'}</button>}
+                    {!correct && <Plus size={13} />}{correct ? 'Edit result' : 'Enter result'}</button>}
                 {canOpenControls && <button type="button" className="tm-button quiet" disabled={busy}
                     onClick={() => setMatchControls({ draw, match: f })}><SlidersHorizontal size={13} />Match controls</button>}
                 {f.americano_fixture_key && rotationButton(draw)}
@@ -785,7 +785,7 @@ function ResultDialog({ data, match, busy, saving, error, onClose, onSubmit }) {
     const correcting = RESOLVED.includes(match.status);
     useEffect(() => { const dialog = ref.current; const before = document.activeElement; dialog.showModal(); return () => { dialog.close(); before?.focus(); }; }, []);
     return <dialog ref={ref} className="tm-dialog" onCancel={event => { if (saving) event.preventDefault(); else onClose(); }} aria-labelledby="result-title"><form className="tm-stack" onSubmit={async e => { e.preventDefault(); setFailed(false); await onSubmit(rotation ? { kind: 'played', score: score.map(Number), reason } : { kind, winner, reason, sets: sets.filter(s => s.some(v => v !== '')).map(s => s.map(v => v === '' ? null : Number(v))) }); setFailed(true); }}>
-        <div className="tm-between"><h2 id="result-title">{correcting ? 'Correct result' : 'Enter result'}</h2><button type="button" className="tm-button quiet" disabled={saving} onClick={onClose}>Close</button></div><p>{match.label}</p>
+        <div className="tm-between"><h2 id="result-title">{correcting ? 'Edit result' : 'Enter result'}</h2><button type="button" className="tm-button quiet" disabled={saving} onClick={onClose}>Close</button></div><p>{match.label}</p>
         {rotation ? <><p className="muted">Both scores must total {rotation.points} rally points.</p><div className="tm-score-fields">{[0, 1].map(i => <label key={i} className="tm-field">Pair {i + 1}<input className="tm-input" required type="number" min={0} max={rotation.points} value={score[i]} onChange={e => setScore(s => s.map((v, j) => j === i ? e.target.value : v))} /></label>)}</div></> : <>
             <p className="muted">{scoring.label}{scoring.timedGames && ' · If tied, leave games level and choose the golden point winner.'}</p>
             <label className="tm-field">Result type<SearchableDropdown className="tm-input" value={kind} onChange={e => setKind(e.target.value)}><option value="played">Played</option><option value="walkover">Walkover / no-show</option><option value="retirement">Retirement</option></SearchableDropdown></label>

@@ -472,7 +472,8 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
     const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });
     const stale = Boolean(data.schedule && !scheduleMatchesSource(data));
     const canShift = canReviewShift(data, fixtures);
-    const pinsForReview = stale ? Object.entries(data.schedule.assignments || {}).filter(([, booking]) => booking.pinned) : [];
+    const showScheduleWarning = !finished && stale && workflow.rows.some(row => !row.complete);
+    const pinsForReview = showScheduleWarning ? Object.entries(data.schedule.assignments || {}).filter(([, booking]) => booking.pinned) : [];
     const hasPublicEvent = eventAllowsPublication(data);
     const settingsChanged = Boolean(data.schedule) && JSON.stringify(settings) !== JSON.stringify(savedScheduleSettings(data));
     const cleanPlan = !dirty && !issues.length && !stale && !settingsChanged && !hasRoundPlan;
@@ -741,7 +742,7 @@ export default function Schedule({ data: source, client, act, busy, error, go, h
                 ? <DrawReleaseReview key={data.sourceFingerprint} {...{ data, client, busy, act, go }} rows={workflow.rows} />
                 : <p className="tm-notice info">The schedule is private. A draw manager can now review and publish the draws.</p>)}
         {!finished && workflow.ready && !hasPublicEvent && <p className="tm-notice">Make the event public before publishing its schedule.</p>}
-        {!finished && stale && <div className="tm-notice tm-stack">
+        {showScheduleWarning && <div className="tm-notice tm-stack">
             <p role="status">{canShift
                 ? 'Draws, results or court availability changed. Review upcoming booking moves against the current timetable.'
                 : 'Draws, results or court availability changed. Rebuild the draft before publishing.'}</p>

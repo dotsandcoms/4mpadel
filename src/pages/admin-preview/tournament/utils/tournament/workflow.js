@@ -3,7 +3,7 @@ export const PUBLISHED = ['published', 'in_progress', 'completed'];
 export const FORMATS = { knockout: 'Knockout', group_only: 'Round robin', group_knockout: 'Groups + knockout', americano: 'Americano', team_americano: 'Team Americano' };
 export const activeDivisions = divisions => divisions.filter(d => d.is_active !== false && !['cancelled', 'archived'].includes(d.status));
 export const canReviewTournamentFinish = (data, client, host) => data?.event?.is_visible === true
-    && !data.event.is_league && !data.event.is_weekly && !data.event.is_quick_event
+    && !data.event.is_league && !data.event.is_weekly
     && (host || data.capabilities.includes('corrections')) && typeof client.reviewTournamentFinish === 'function';
 const PRIVATE_SCHEDULE_ACTIONS = {
     'missing-draw': 'create and save a draw',

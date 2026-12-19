@@ -170,7 +170,7 @@ export default function NativeDrawOperationsDialog({ client, session, scopeId, e
               ? <NativeMatchResult draw={selected.draw} match={match} entries={selected.entries} previous={scoreDraft.draft}
                 onCancel={() => setScoreDraft(null)} onReview={setReview} />
               : <button type="button" className="ap-secondary" onClick={() => setScoreDraft({})}>
-                {hasNativeMatchResult(match) ? 'Correct result' : 'Enter result'}
+                {hasNativeMatchResult(match) ? 'Edit result' : 'Enter result'}
               </button>)}
             {!assigned && canUpdateNativeMatches(selected.draw) && !selected.featuredAvailable && <p>Featured-match controls are unavailable on this connection.</p>}
           </>}

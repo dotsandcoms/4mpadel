@@ -111,6 +111,17 @@ if (window.flowPhase) {
     event.event_status = phase === 'finished' ? 'finished' : 'active';
     event.is_visible = phase !== 'private-event';
 }
+if (window.quickConfirmation) {
+    Object.assign(event, { is_quick_event: true, event_status: 'active' });
+    snapshot.matches = [{ id: 'final', draw_id: drawId, entry_one_id: 'one', entry_two_id: 'two', stage: 'knockout',
+        status: 'completed', result_type: 'played', winner_entry_id: 'one', loser_entry_id: 'two', result_summary: [1, 0],
+        round_code: 'r1', round_label: 'Final', round_number: 1, bracket_position: 1 }];
+    snapshot.entries = [{ id: 'one', team_name: 'Pair A' }, { id: 'two', team_name: 'Pair B' }];
+    snapshot.finalisations = [];
+    snapshot.draws = [{ ...draw, status: 'published' }];
+    if (isHost || window.quickConfirmation === 'legacy') delete snapshot.tournamentFinish;
+    else snapshot.tournamentFinish = { finishedAt: null };
+}
 if (window.rankingSetupScenario) {
     const rankingTierId = '20999999-0000-4000-8000-000000000009';
     const missing = ['missing', 'unranked'].includes(window.rankingSetupScenario);
@@ -152,7 +163,34 @@ const client = {
     },
     rpc(name, args) {
         window.calls.push([name, args]);
-        if (name === 'tm_host_schedule' || name === 'tm_snapshot') return { data: snapshot };
+        if (name === 'tm_host_schedule' || name === 'tm_snapshot') return { data: structuredClone(snapshot) };
+        if (window.quickConfirmation) {
+            const scope = { eventId: String(eventId), organisationId: isHost ? organisationId : null };
+            const fingerprint = 'e'.repeat(32);
+            const token = 'b'.repeat(64);
+            if (name === 'tm_review_tournament_finish' || name === 'tm_finish_reviewed_tournament') {
+                if (window.quickConfirmation === 'legacy') return { error: { code: '42501', message: 'Choose the exact public 4M tournament' } };
+                const finalised = snapshot.finalisations.length > 0;
+                if (name === 'tm_finish_reviewed_tournament') {
+                    if (!finalised || args.p_expected !== token) throw Error('Finish without review');
+                    if (isPlatform) snapshot.tournamentFinish = { finishedAt };
+                    window.confirmedFinish = true;
+                }
+                const state = window.confirmedFinish ? 'finished' : finalised ? 'ready' : 'needs-finalisation';
+                return reply({ ...scope, state, finishedAt: window.confirmedFinish ? finishedAt : null, endDate: event.end_date,
+                    divisions: [{ divisionId, name: division.name, finalised }],
+                    reviewToken: state === 'ready' || name === 'tm_finish_reviewed_tournament' ? token : null });
+            }
+            if (['tm_host_division_finalisation', 'tm_review_division_finalisation', 'tm_finalise_reviewed_division'].includes(name)) {
+                if (args.p_division !== divisionId || (isHost && args.p_organisation !== organisationId)) throw Error('Wrong division');
+                if (args.p_expected) {
+                    if (args.p_expected !== fingerprint) throw Error('Wrong review');
+                    snapshot.finalisations = [{ division_id: divisionId, valid: true, fingerprint }];
+                    snapshot.draws[0].status = 'completed';
+                }
+                return reply({ ...scope, divisionId, fingerprint });
+            }
+        }
         if (name === 'tm_list_events') return { data: [] };
         if (name === 'list_admin_rankings_handoffs' && isPlatform) return { data: { rows: [], nextCursor: null } };
         if (isPlatform && ['account_is_active', 'is_super_admin', 'can_manage_event'].includes(name)) return reply(true);
@@ -236,6 +274,35 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
             await verify(page);
         } finally { await page.close(); }
     }
+
+    for (const role of ['organiser', 'platform']) {
+        await t.test(role + ' confirms a Quick Event division and then its finish without editing the score', () =>
+            withRole(role, { quickConfirmation: true }, async page => {
+                await waitForText(page, 'Finalise division');
+                const results = await page.$eval('.tm-results', el => el.innerText);
+                assert.doesNotMatch(results, /Mark draw complete|Correct result/);
+                assert.match(results, /Edit result/);
+                await click(page, 'Finalise division');
+                await page.waitForSelector('dialog[open] button[type=submit]:enabled');
+                await click(page, 'Confirm finalisation');
+                await waitForText(page, '1 of 1 division finalised');
+                await click(page, 'Finish tournament');
+                await waitForText(page, 'Confirming queues a thank-you email');
+                assert.equal((await requests(page)).some(([name]) => name === 'tm_finish_reviewed_tournament'), false);
+                await click(page, 'Confirm tournament finish');
+                await page.waitForSelector('.tm-results-summary.is-finished');
+                const seen = (await requests(page)).map(([name]) => name);
+                assert.equal(seen.filter(name => name === 'tm_finish_reviewed_tournament').length, 1);
+                assert.ok(seen.includes(role === 'organiser' ? 'tm_host_division_finalisation' : 'tm_finalise_reviewed_division'));
+                assert.ok(!seen.some(name => /record_result|record_reviewed_result|confirm_admin_native_ranking_awards/.test(name)));
+            }));
+    }
+
+    await t.test('older Quick Event backends do not show an unsupported platform finalisation action', () =>
+        withRole('platform', { quickConfirmation: 'legacy' }, async page => {
+            await waitForText(page, 'Edit result');
+            assert.doesNotMatch(await page.$eval('.tm-results', el => el.innerText), /Finalise division|Finish tournament/);
+        }));
 
     await t.test('setup shows exactly which divisions need ranking settings before play', async () => {
         const options = { rankingSetupScenario: 'missing', testRoute: testEventPath.replace('workspace=results', 'workspace=overview') };
