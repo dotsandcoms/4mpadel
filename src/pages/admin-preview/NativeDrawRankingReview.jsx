@@ -10,6 +10,7 @@ import './EventPaymentDialog.css';
 import './NativeDrawRankingReview.css';
 
 const countAwards = count => `${count} ${count === 1 ? 'player' : 'players'}`;
+const hasLinkedPlayer = row => row.players.some(player => player.id !== null);
 const sameChoices = (left, right) => Object.keys(left).length === Object.keys(right).length
   && Object.entries(left).every(([entryId, rule]) => right[entryId] === rule);
 
@@ -78,7 +79,7 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
   const reviewButton = useRef(null);
   const userId = session?.user?.id;
 
-  const load = useCallback(async (choices, showReview) => {
+  const load = useCallback(async (choices, showReview, skipUnlinked = false) => {
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller;
@@ -86,8 +87,13 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
     setError('');
     setBusy(true);
     try {
-      const proposal = await loadNativeDrawRanking({ client, event, draw, overrides: choices, expectedUserId: userId, scopeId, signal: controller.signal, isCurrent });
+      const proposal = await loadNativeDrawRanking({ client, event, draw, overrides: choices, skipUnlinked,
+        expectedUserId: userId, scopeId, signal: controller.signal, isCurrent });
       if (!isCurrent()) return;
+      if (skipUnlinked && proposal.state !== 'ready') {
+        setGroupNotice(proposal.issue || 'No linked players are waiting for ranking points.');
+        return;
+      }
       setStored({ proposal, choices });
       if (proposal.state === 'ready') showReview?.(proposal);
     } catch (issue) {
@@ -111,21 +117,32 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
   const proposal = stored?.proposal;
   const missingProfiles = useMemo(() => missingNativeAwardProfiles(proposal?.rows), [proposal?.rows]);
   const canLinkProfiles = scopeId === 'all' && Boolean(userId) && missingProfiles.length > 0;
+  const offerLinkedAwards = canLinkProfiles && proposal.rows.some(hasLinkedPlayer);
   const manual = proposal?.rows.filter(row => row.requiresManualPlacement) || [];
   const choices = Object.fromEntries(manual.filter(row => row.overrideRules.some(rule => rule.round_code === overrides[row.entry_id]))
     .map(row => [row.entry_id, overrides[row.entry_id]]));
   const groups = groupUnselectedAwardRules(manual, choices);
+  const linkedManual = manual.filter(hasLinkedPlayer);
+  const linkedChoices = Object.fromEntries(linkedManual.filter(row => choices[row.entry_id])
+    .map(row => [row.entry_id, choices[row.entry_id]]));
   const manualChoicesComplete = Object.keys(choices).length === manual.length;
   const canReview = missingProfiles.length === 0 && manualChoicesComplete && (proposal?.state === 'ready'
     || manual.length > 0 && !sameChoices(choices, stored.choices));
   const openReview = proposal => {
     const count = reviewedAwardDetails(proposal.rows).length;
-    onReview({ type: 'rank', proposal, heading: 'Review ranking awards', summary: `${countAwards(count)} will receive points.` });
+    const skipped = proposal.skippedProfiles?.length || 0;
+    const summary = `${countAwards(count)} will receive points.`
+      + (skipped ? ` ${countAwards(skipped)} will be skipped because they don’t have a linked 4M profile.` : '');
+    onReview({ type: 'rank', proposal, heading: 'Review ranking awards', summary });
   };
   const review = () => {
     if (busy || error || !canReview) return;
     if (proposal.state === 'ready' && sameChoices(choices, stored.choices)) openReview(proposal);
     else void load(choices, openReview);
+  };
+  const reviewLinked = () => {
+    setGroupNotice('');
+    void load(linkedChoices, openReview, true);
   };
   const reload = () => {
     setStored(null);
@@ -147,9 +164,14 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
     requestAnimationFrame(() => (reviewButton.current || section.current)?.focus());
   };
 
-  const action = canReview && <button type="button" ref={reviewButton} className="ap-primary" disabled={busy || Boolean(error)} onClick={review}>
-    Review points to award <ArrowRight size={16} aria-hidden="true" />
+  const action = (canReview || offerLinkedAwards) && <button type="button" ref={reviewButton} className="ap-primary"
+    disabled={busy || Boolean(error) || (offerLinkedAwards && Object.keys(linkedChoices).length !== linkedManual.length)}
+    onClick={offerLinkedAwards ? reviewLinked : review}>
+    {offerLinkedAwards ? 'Award points to linked players' : 'Review points to award'} <ArrowRight size={16} aria-hidden="true" />
   </button>;
+  const missingIssue = canLinkProfiles && proposal.issue?.startsWith('Link the 4M profiles before awarding points for ');
+  const issue = missingIssue ? (offerLinkedAwards ? 'Players without a linked 4M profile will be skipped when you award points to linked players.'
+    : 'Link a 4M profile to award points to any remaining players.') : proposal?.issue;
   return <>
     <section className="ap-awards" aria-label="Final placements and points" ref={section} tabIndex={onClose ? 0 : -1}>
       {busy && <p role="status">Checking final placements and recorded points…</p>}
@@ -174,7 +196,7 @@ export default function NativeDrawRankingReview({ client, event, draw, session, 
             setOverrides(old => ({ ...old, [row.entry_id]: value }));
           }} />)}
       </AwardTable>}
-      {proposal?.issue && <p role="status">{proposal.issue}</p>}
+      {issue && <p role="status">{issue}</p>}
       {canLinkProfiles && !error && !busy && <NativeAwardProfileLink key={JSON.stringify([event.id, draw.id, draw.division_id, userId, missingProfiles])}
         client={client} event={event} draw={draw} userId={userId} scopeId={scopeId} missing={missingProfiles}
         onLinked={() => refreshAfterLink(true)} onReload={() => refreshAfterLink(false)} />}

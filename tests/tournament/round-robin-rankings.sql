@@ -3,6 +3,7 @@
 savepoint rankings_check;
 reset role;
 \ir ../../supabase/migrations/20261218091517_sapa_ranking_event_limits.sql
+\ir ../../supabase/migrations/20261219112200_skip_unlinked_native_ranking_awards.sql
 select test_fixture.claims(6,6) as claims \gset
 insert into public.players(id,name,email,approved,notification_prefs)
   select n,'Fixture '||n,'fixture-'||n||'@example.invalid',true,
@@ -32,7 +33,7 @@ begin
   -- Cover the prior Advanced schedule, revised Bronze 3, and a revised-date
   -- tournament with explicit per-place points agreed before the cutoff.
   -- Repeat the fixed awards so the cutoff falls inside a tie in both years.
-  for scenario in 1..12 loop
+  for scenario in 1..13 loop
     event:=960100+scenario;
     update public.ranking_tiers set revised_from=date '2026-12-10'+case when scenario=1 then 1 else 0 end where code='bronze';
     division:=gen_random_uuid();
@@ -101,6 +102,40 @@ begin
     assert not exists(select from public.player_ranking_points where event_id=event);
     perform test_fixture.expect_state(format('select public.review_admin_native_ranking_awards(%s,%L,%L)',event,division,draw),'42501');
     perform test_fixture.claims(6,6);
+    if scenario=13 then
+      update public.draw_entries set player_two_id=null where id=teams[1];
+      update public.draw_entries set player_one_id=null,player_two_id=null where id=teams[4];
+      assert private.tm_rankings_handoff_state(event,division,draw)='needs_review';
+      plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+      assert plan->>'state'='ready' and jsonb_array_length(plan->'skippedProfiles')=3,plan::text;
+      receipt:=public.confirm_admin_native_ranking_awards(event,division,draw,(plan->>'reviewToken')::uuid);
+      assert receipt->>'awardCount'='5' and receipt->'skippedProfiles'=plan->'skippedProfiles';
+      assert private.tm_rankings_handoff_state(event,division,draw)='recorded';
+      sheet:=public.get_event_points_sheet(event);
+      assert jsonb_array_length(sheet#>'{divisions,0,rows}')=5,sheet::text;
+      plan:=private.native_sapa_award_division('men',date '2026-12-10',division);
+      assert plan#>>'{summary,awardCount}' is not distinct from '5',plan::text;
+      assert (select array_agg(a->>'playerId' order by a->>'playerId')
+        =array['960001','960003','960004','960005','960006'] from jsonb_array_elements(plan->'awards') a);
+
+      update public.draw_entries set player_two_name='Unreviewed player' where id=teams[1];
+      assert private.tm_rankings_handoff_state(event,division,draw)='needs_review';
+      plan:=private.native_sapa_award_division('men',date '2026-12-10',division);
+      assert plan ? 'issue',plan::text;
+
+      update public.draw_entries set player_two_id=960002,player_two_name='B1' where id=teams[1];
+      assert private.tm_rankings_handoff_state(event,division,draw)='awaiting_review';
+      assert not exists(select from public.player_ranking_points where event_id=event and player_id=960002);
+      plan:=private.native_sapa_award_division('men',date '2026-12-10',division);
+      assert plan ? 'issue',plan::text;
+      plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+      receipt:=public.confirm_admin_native_ranking_awards(event,division,draw,(plan->>'reviewToken')::uuid);
+      assert receipt->>'awardCount'='1' and receipt#>>'{awards,0,playerId}'='960002';
+      assert private.tm_rankings_handoff_state(event,division,draw)='recorded';
+      plan:=private.native_sapa_award_division('men',date '2026-12-10',division);
+      assert plan#>>'{summary,awardCount}' is not distinct from '6',plan::text;
+      continue;
+    end if;
     assert public.list_admin_rankings_handoffs()->'rows' @> jsonb_build_array(jsonb_build_object(
       'divisionId',division,'format','group_only','state','awaiting_review'));
     plan:=public.review_admin_native_ranking_awards(event,division,draw);

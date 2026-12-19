@@ -43,6 +43,18 @@ const mixedAwards = { ...proposal, existing: [
         players: [{ id: '5502', name: 'Sam Jacobs' }, { id: '5503', name: 'Cleo Smith' }], placement: '5th–8th',
         pointsRule: { ...pointsRule, round_label: '5th–8th', points: 0 } },
 ] };
+const linkedPartner = { id: '5502', name: 'Linked Partner' };
+const partialSlot = { ...linkSlot, teamName: linkedPartner.name + ' / ' + linkSlot.playerName.trim() };
+const partialRow = { ...proposal.rows[0], entry_id: partialSlot.entryId,
+    entry: { id: partialSlot.entryId, team_name: partialSlot.teamName },
+    players: [linkedPartner, { id: null, name: partialSlot.playerName.trim() }] };
+const partialBlocked = { ...missingProfile, existing: mixedAwards.existing, rows: [partialRow] };
+const partialToken = '83000000-0000-4000-8000-000000000568';
+const partialReview = { ...proposal, reviewToken: partialToken, existing: mixedAwards.existing,
+    skippedProfiles: [{ entryId: partialSlot.entryId, slot: partialSlot.side, name: partialSlot.playerName.trim() }],
+    rows: [{ ...partialRow, players: [linkedPartner] }] };
+const partialReceipt = { ...receipt, reviewToken: partialToken, skippedProfiles: partialReview.skippedProfiles,
+    awards: [{ ...receipt.awards[0], playerId: linkedPartner.id }] };
 const awaitingRow = { ...identity, eventName: 'Fixture Nationals', divisionName: 'Mixed Open',
     state: 'awaiting_review', finishedAt, format: 'group_only' };
 const repairRow = { eventId: '940052', divisionId: repairDivisionId, drawId,
@@ -64,6 +76,7 @@ const fixture = `
     let failed = false;
     let linked = false;
     const linking = window.scenario.startsWith('profile-');
+    const partial = window.scenario === 'profile-partial';
     const expectedEvent = ${JSON.stringify(eventId)};
     const reply = envelope => Object.assign(Promise.resolve(envelope), { abortSignal: signal => {
         if (!(signal instanceof AbortSignal)) throw new Error('Missing cancellation signal');
@@ -94,7 +107,7 @@ const fixture = `
                     return reply({ error: { code: 'PGRST202' } });
                 }
                 return authorised(args.p_before_division ? { rows: [${JSON.stringify(repairRow)}], nextCursor: null } : {
-                    rows: [{ ...${JSON.stringify(awaitingRow)}, state: awarded ? 'recorded' : 'awaiting_review' }],
+                    rows: [{ ...${JSON.stringify(awaitingRow)}, state: awarded ? 'recorded' : partial ? 'needs_review' : 'awaiting_review' }],
                     nextCursor: ${JSON.stringify(cursor)},
                 });
             }
@@ -102,12 +115,15 @@ const fixture = `
             if (['account_is_active', 'can_manage_event'].includes(name)) return authorised(true);
             if (name === 'review_admin_native_ranking_awards') {
                 if (window.scenario === 'mixed') return authorised(${JSON.stringify(mixedAwards)});
+                if (partial) {
+                    return authorised(args.p_skip_unlinked ? ${JSON.stringify(partialReview)} : ${JSON.stringify(partialBlocked)});
+                }
                 if (!linking) return authorised(${JSON.stringify(proposal)});
                 return authorised(linked ? ${JSON.stringify(repairedProposal)} : ${JSON.stringify(missingProfile)});
             }
             if (name === 'list_admin_native_award_profile_slots') {
                 return window.scenario === 'profile-unavailable' ? reply({ error: { code: 'PGRST202' } })
-                    : authorised({ ...${JSON.stringify(linkScope)}, slots: [${JSON.stringify(linkSlot)}] });
+                    : authorised({ ...${JSON.stringify(linkScope)}, slots: [partial ? ${JSON.stringify(partialSlot)} : ${JSON.stringify(linkSlot)}] });
             }
             if (name === 'search_admin_native_award_profile_players') {
                 return authorised({ ...${JSON.stringify(linkScope)}, entryId: '${linkSlot.entryId}', side: 2,
@@ -127,7 +143,7 @@ const fixture = `
             if (name === 'confirm_admin_native_ranking_awards') {
                 if (awarded) throw new Error('Duplicate award attempt');
                 awarded = true;
-                return authorised(${JSON.stringify(receipt)});
+                return authorised(partial ? ${JSON.stringify(partialReceipt)} : ${JSON.stringify(receipt)});
             }
             throw new Error('Unexpected RPC ' + name);
         },
@@ -281,6 +297,39 @@ test('platform ranking queue uses the existing exact award review', async t => {
         await activate(page, 'Link profile', 'dialog[open]');
         await page.waitForSelector('dialog[open] .ap-event-player-search input[type="search"]');
     }
+
+    await t.test('a platform admin can review and award only linked players', () => withPage('profile-partial', async page => {
+        await page.waitForSelector(reviewButton);
+        await page.click(reviewButton);
+        const dialog = 'dialog[open]';
+        const linkButton = button('Link profile for ' + partialSlot.playerName + ', ' + partialSlot.teamName + ', player 2');
+        const strictRequest = ['review_admin_native_ranking_awards', { ...awardScope, p_overrides: {} }];
+        const partialRequest = ['review_admin_native_ranking_awards', { ...awardScope, p_overrides: {}, p_skip_unlinked: true }];
+        await page.waitForSelector(linkButton);
+        await contains(page, 'table[aria-label="Proposed awards"]', partialSlot.playerName.trim());
+        assert.deepEqual(await awardLog(page), [strictRequest]);
+
+        await activate(page, 'Award points to linked players', dialog);
+        await contains(page, dialog, '1 player will receive points.');
+        await contains(page, dialog, '1 player will be skipped');
+        assert.deepEqual(await page.$$eval('table[aria-label="Proposed awards"] tbody strong',
+            names => names.map(name => name.innerText)), [linkedPartner.name]);
+        assert.deepEqual(await awardLog(page), [strictRequest, partialRequest]);
+
+        await activate(page, 'Award ranking points', dialog);
+        await contains(page, dialog + ' [role="status"]', '1 player award recorded');
+        assert.deepEqual(await page.$$eval('table[aria-label="Recorded awards"] tbody strong',
+            names => names.map(name => name.innerText)), [linkedPartner.name]);
+        const confirmation = ['confirm_admin_native_ranking_awards', { ...awardScope, p_review_token: partialToken }];
+        assert.deepEqual(await awardLog(page), [strictRequest, partialRequest, confirmation]);
+        assert.deepEqual(await linkLog(page), [['list_admin_native_award_profile_slots', awardScope]]);
+
+        await activate(page, 'Done', dialog);
+        await page.waitForSelector(dialog, { hidden: true });
+        await contains(page, '.tm-status', 'Points recorded');
+        assert.equal(await page.$(reviewButton), null);
+        assert.deepEqual(await awardLog(page), [strictRequest, partialRequest, confirmation]);
+    }));
 
     await t.test('a platform admin links the exact missing slot and returns to points with the selected rule', () => withPage('profile-link', async page => {
         await openProfileRepair(page);

@@ -90,10 +90,17 @@ async function rankingRequest({ client, expectedUserId, isCurrent, signal }, met
   return data;
 }
 
-export async function reviewServerNativeAwards({ event, draw, overrides = {}, ...access }) {
+export async function reviewServerNativeAwards({ event, draw, overrides = {}, skipUnlinked = false, ...access }) {
   const scope = awardScope(event, draw);
-  const data = await rankingRequest(access, 'review_admin_native_ranking_awards', { ...scope, p_overrides: overrides });
-  return verifiedReview(data, scope, overrides);
+  const data = await rankingRequest(access, 'review_admin_native_ranking_awards', {
+    ...scope, p_overrides: overrides, ...(skipUnlinked ? { p_skip_unlinked: true } : {}),
+  });
+  const review = verifiedReview(data, scope, overrides);
+  if (skipUnlinked && review.state === 'ready' && (!Array.isArray(review.skippedProfiles)
+      || !review.skippedProfiles.every(slot => hasText(slot?.entryId) && [1, 2].includes(slot.slot) && hasText(slot.name)))) {
+    throw new Error('Could not verify which unlinked players will be skipped.');
+  }
+  return review;
 }
 
 export async function confirmServerNativeAwards({ event, draw, operation, onAttempt, ...access }) {
