@@ -86,6 +86,7 @@ create temp table previous_quick as select public.admin_quick_event_standings(5)
 \endif
 
 \ir ../../supabase/migrations/20261217191511_revised_sapa_ranking_points.sql
+\ir ../../supabase/migrations/20261219112200_skip_unlinked_native_ranking_awards.sql
 
 do $$
 declare original record; upcoming jsonb;
@@ -123,6 +124,73 @@ begin
   assert (select round_code from private.native_award_placement(11,12,false,'major',false))='r16_11_12';
   assert (select round_code from private.native_award_placement(17,32,true,'major',true))='r32';
   assert not has_function_privilege('authenticated','private.native_award_placement(integer,integer,boolean,text,boolean)','execute');
+end $$;
+
+-- A missing player is skipped only for a reviewed opt-in. Preserve awards for
+-- linked partners, and require a fresh review when the recipient list changes.
+do $$
+declare
+  event constant bigint:=4;
+  division uuid;
+  draw uuid;
+  mixed_pair uuid;
+  unlinked_team uuid;
+  plan jsonb;
+  receipt jsonb;
+begin
+  assert has_function_privilege('authenticated','public.review_admin_native_ranking_awards(bigint,uuid,uuid,jsonb,boolean)','execute');
+  assert not has_function_privilege('anon','public.review_admin_native_ranking_awards(bigint,uuid,uuid,jsonb,boolean)','execute');
+  assert not has_function_privilege('authenticated','private.confirmed_native_award_skips(bigint,uuid,uuid)','execute');
+  select id,division_id into strict draw,division from draws where event_id=event;
+  update draw_entries set player_two_name='Unlinked partner' where draw_id=draw and player_one_id=1
+    returning id into strict mixed_pair;
+  update draw_entries set player_one_id=null where draw_id=draw and player_one_id=4
+    returning id into strict unlinked_team;
+
+  plan:=pg_temp.review_draw(event);
+  assert plan->>'state'='blocked' and plan->>'reviewToken' is null,plan::text;
+  assert plan=public.review_admin_native_ranking_awards(event,division,draw,'{}',false);
+
+  plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+  assert plan->>'state'='ready' and plan->>'reviewToken' is not null,plan::text;
+  assert jsonb_array_length(plan->'skippedProfiles')=2
+    and plan->'skippedProfiles' @> jsonb_build_array(
+      jsonb_build_object('entryId',mixed_pair,'slot',2,'name','Unlinked partner'),
+      jsonb_build_object('entryId',unlinked_team,'slot',1,'name','Player 4'));
+  assert (select array_agg(p->>'id' order by p->>'id')=array['1','2','3']
+    from jsonb_array_elements(plan->'rows') r cross join lateral jsonb_array_elements(r->'players') p);
+
+  update draw_entries set player_one_id=4 where id=unlinked_team;
+  begin
+    perform pg_temp.award_draw(event,plan);
+    raise exception 'A review predating a new profile link was accepted';
+  exception when serialization_failure then null;
+  end;
+  assert not exists(select from player_ranking_points where event_id=event);
+  update draw_entries set player_one_id=null where id=unlinked_team;
+
+  plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+  receipt:=pg_temp.award_draw(event,plan);
+  assert receipt->>'awardCount'='3';
+  assert receipt->'skippedProfiles'=plan->'skippedProfiles';
+  assert receipt=pg_temp.award_draw(event,plan);
+  assert (select array_agg(player_id order by player_id)=array[1,2,3]::bigint[]
+    from player_ranking_points where event_id=event);
+
+  plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+  assert plan->>'state'='recorded' and plan->>'reviewToken' is null,plan::text;
+  assert jsonb_array_length(plan->'rows')=0 and jsonb_array_length(plan->'existing')=3;
+  update draw_entries set player_two_name='Another unlinked partner' where id=mixed_pair;
+  plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+  assert plan->>'state'='blocked' and plan->>'reviewToken' is null,plan::text;
+  update draw_entries set player_two_name='Unlinked partner' where id=mixed_pair;
+
+  update draw_entries set player_one_id=4 where id=unlinked_team;
+  plan:=public.review_admin_native_ranking_awards(event,division,draw,'{}',true);
+  receipt:=pg_temp.award_draw(event,plan);
+  assert receipt->>'awardCount'='1' and receipt#>>'{awards,0,playerId}'='4';
+  assert (select array_agg(player_id order by player_id)=array[1,2,3,4]::bigint[]
+    from player_ranking_points where event_id=event);
 end $$;
 
 -- Compare every database award with the same schedule that drives the website and app.

@@ -307,9 +307,9 @@ export async function saveNativeEventCalendarPlan({ client, event, operation, on
   return data ? 'Playing hours and courts saved.' : 'Playing hours and courts are already current.';
 }
 
-export async function loadNativeDrawRanking({ client, event, draw, overrides, ...access }) {
+export async function loadNativeDrawRanking({ client, event, draw, overrides, skipUnlinked, ...access }) {
   await verifyPlatformNativeEvent({ client, event, ...access });
-  return reviewServerNativeAwards({ client, event, draw, overrides, ...access });
+  return reviewServerNativeAwards({ client, event, draw, overrides, skipUnlinked, ...access });
 }
 
 export async function saveNativeDrawRanking(context, onStale) {
