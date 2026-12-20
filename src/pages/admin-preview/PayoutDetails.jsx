@@ -1,8 +1,25 @@
 import { RecordTour } from './AdminTour.jsx';
-import React, { useEffect, useId, useRef } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
-export default function PayoutDetails({ row, onClose }) {
+export default function PayoutDetails({ client, row, onClose }) {
+  const [reference, setReference] = useState(null);
+  useEffect(() => {
+    if (!row.historical) return;
+    let current = true;
+    async function loadReference() {
+      try {
+        const { data, error } = await client.rpc('historical_payment_reference', {
+          p_event_id: Number(row.eventId), p_record_id: row.recordId,
+        });
+        if (current) setReference(!error && data ? data : 'Reference unavailable');
+      } catch {
+        if (current) setReference('Reference unavailable');
+      }
+    }
+    loadReference();
+    return () => { current = false; };
+  }, [client, row]);
   const dialogRef = useRef(null), heading = useRef(null), titleId = useId();
   useEffect(() => {
     const dialog = dialogRef.current, trigger = document.activeElement, overflow = document.body.style.overflow;
@@ -30,6 +47,7 @@ export default function PayoutDetails({ row, onClose }) {
         ['Event', row.eventName], ['Event ID', row.eventId], ['Organiser', row.organiserName], ['Record ID', row.recordId || 'Unavailable'],
         ['Payment date', row.paidAt || 'Unavailable'], ['Recorded amount', row.amountCents == null ? 'Unavailable — review required' : new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(row.amountCents / 100)],
       ].map(([label, value]) => <React.Fragment key={label}><dt>{label}</dt><dd style={{ margin: 0 }}>{value}</dd></React.Fragment>)}</dl>
+      {row.historical && <section data-private="true"><h3>Transfer reference</h3><p style={{ overflowWrap: 'anywhere' }}>{reference ?? 'Loading…'}</p></section>}
       <section><h3>Recorded note</h3><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.note || 'No note recorded.'}</p></section>
       <section><h3>Record quality</h3>{row.warnings.length ? <ul>{row.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul> : <p>No structural warnings were found in this record. Bank verification is still not established.</p>}</section>
     </div>

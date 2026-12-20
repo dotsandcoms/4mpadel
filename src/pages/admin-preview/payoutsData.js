@@ -40,7 +40,7 @@ export function normalizeRecordedPayouts(events) {
       if (!validDate(record.paid_at)) warnings.push('Invalid or missing payment date');
       if (record.id == null || String(record.id).trim() === '') warnings.push('Missing record ID');
       else if (ids.get(String(record.id)) > 1) warnings.push('Duplicate record ID within event');
-      rows.push({ key: `${event.id}:${index}`, eventId: event.id, eventName: event.event_name || 'Event name unavailable',
+      rows.push({ historical: record.source === 'historical', key: `${event.id}:${index}`, eventId: event.id, eventName: event.event_name || 'Event name unavailable',
         organiserName: event.organiser_name || 'Organiser name unavailable', recordId: record.id == null ? null : String(record.id),
         amountCents: cents, paidAt: validDate(record.paid_at) ? record.paid_at : null,
         note: typeof record.note === 'string' ? record.note : '', warnings });

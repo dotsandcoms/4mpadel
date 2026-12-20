@@ -181,6 +181,13 @@ create table public.organisations(id uuid primary key, status text);
 create table public.organisation_members(organisation_id uuid, user_email text, role text);
 insert into public.organisations select organisation_id,'approved' from public.calendar where id=1;
 insert into public.organisation_members select id,'host','owner' from public.organisations;
+-- Existing tournament from before the SAPA review workflow.
+insert into public.calendar(id,event_name,sapa_status,is_manual,license_required_default)
+    values(505,'Past Open','Gold',true,true),(506,'Future Open',null,true,false);
+update public.calendar set end_date=current_date+2 where id=506;
+update public.calendar set is_manual=true where id=2;
+insert into public.event_management_completion values(505,current_date-5);
+insert into banking_private.payout_requests(event_id,status) values(505,'cancelled');
 \ir ../supabase/migrations/20261218052550_sapa_event_lifecycle.sql
 update public.tournament_divisions set ranking_category=null;
 select pg_temp.check_true(public.event_settlement_status('{1}')->0 @> '{"hold":"rankings","missing_setup":1,"review_key":null}','missing ranking category');
@@ -243,4 +250,6 @@ update public.payment_refunds set status='processing' where amount=120;
 select pg_temp.check_true((select cancellation_refund_status='processing' from public.calendar where id=3),'retry underway');
 update public.payment_refunds set status='processed' where amount=120;
 select pg_temp.check_true((select event_status='cancelled' and cancellation_refund_status='complete' from public.calendar where id=3),'all cleared, can archive');
+\ir ../supabase/migrations/20261220122151_historical_organiser_payment.sql
+\ir historicalOrganiserPayment.sql
 rollback;
