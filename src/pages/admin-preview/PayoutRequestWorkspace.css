@@ -137,3 +137,10 @@
   .po-history tr { grid-template-columns: minmax(0,1fr); }
   .po-history td:nth-child(even) { text-align: left; }
 }
+
+.po-historical :is(header, .ap-payment-person) { overflow-wrap: anywhere; }
+.po-historical .ap-fee-fields > label { min-width: 0; }
+.po-historical input { font-size: 16px; }
+@media (max-width: 480px) {
+  .po-historical footer button { width: 100%; }
+}

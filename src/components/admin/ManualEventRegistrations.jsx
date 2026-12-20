@@ -437,8 +437,8 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const handleRemoveInterimPayment = async (paymentId) => {
         const target = interimPayments.find((p) => p.id === paymentId);
         if (!target) return;
-        if (target.request_id || String(target.note || '').startsWith('Manual payout request ')) {
-            toast.error('This completed payout is linked to a payout request and cannot be removed here.');
+        if (target.source === 'historical' || target.request_id || String(target.note || '').startsWith('Manual payout request ')) {
+            toast.error('This recorded payout cannot be removed here.');
             return;
         }
         if (!window.confirm(`Remove interim payment of ${fmtR(target.amount)}?`)) return;
@@ -3487,7 +3487,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => handleRemoveInterimPayment(p.id)}
-                                                                    disabled={savingInterim || Boolean(p.request_id) || String(p.note || '').startsWith('Manual payout request ')}
+                                                                    disabled={savingInterim || p.source === 'historical' || Boolean(p.request_id) || String(p.note || '').startsWith('Manual payout request ')}
                                                                     className="p-1 rounded-md text-gray-500 hover:text-red-400 hover:bg-red-500/10 disabled:opacity-40"
                                                                     title="Remove interim payment"
                                                                 >

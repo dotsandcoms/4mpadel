@@ -12,6 +12,16 @@ Open **Event Manager → Financial view** in the Super Admin workspace. The view
 - **Pay organiser** opens the existing payout workspace for a linked manual event, or the event statement for an imported or unlinked event. Reconcile outstanding entries, refunds and exceptions before paying. Bank transfers happen outside the app. Record a transfer once, either against its pending request or as a recorded payment.
 - The database checks pending requests, marking paid, and ledger additions or revisions. A blocked request can still be cancelled. Unranked advance requests retain the existing first-request cap. SAPA events cannot use advance requests or automatic subaccount splits.
 
+## Historical organiser payments
+
+For an external transfer already made for a past event, open **Payouts → Payout requests**, select the organisation and event, and choose **Record historical payment**. Enter the amount, actual date paid and a unique transfer reference. Check the resulting balance before confirming. A warning appears if the payment would exceed the balance or matches a recorded date and amount.
+
+Only active Super Admins can record these transfers. The action applies to finance-managed manual events after the last playing day in South Africa, with no active 4M draw or pending or approved request. It can record a transfer while external results or sign-off are outstanding. It leaves completion, ranking points, SAPA approvals and every request unchanged. It sends no money, emails or notifications.
+
+The record counts once in **Paid out**. The calendar holds the amount, date and a historical label. The reference stays in a private receipt and is visible to Super Admins in **Recorded payouts** when they open the record. Historical entries are protected against edits and removal. If a save times out, check the history before trying again. The database rejects a duplicate reference for the same event or a stale payment list.
+
+Deploy the historical payment migration before releasing the Admin control. The settlement SQL test below includes the historical payment tests.
+
 ## Release checks
 
 The forward migration depends on the existing banking, split routing, tournament finish, ranking handoff, RankedIn cache and activity services. Check for active SAPA subaccount routes on the authorised target before rollout.

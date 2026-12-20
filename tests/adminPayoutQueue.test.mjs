@@ -198,7 +198,8 @@ test('platform admin approves a request and records the actual payment in separa
   ]);
 
   await page.evaluate(() => window.show('super_admin','reloaded'));
-  await page.waitForSelector(tab('Settled payouts'));
+  // Wait for the new root. The outgoing Pending view has a Settled tab too.
+  await page.waitForSelector(tab('Recorded payouts') + '[aria-pressed="true"]');
   await page.click(tab('Settled payouts'));
   await page.waitForSelector(`${settled} li:nth-child(2)`);
   const settledQueue = await page.$eval(settled, node => node.innerText);

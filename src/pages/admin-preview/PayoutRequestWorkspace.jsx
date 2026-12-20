@@ -7,10 +7,11 @@ import { isActivePayoutRequest, MAX_PAYOUT_PAID_AMOUNT } from '../../utils/organ
 import { southAfricanToday } from '../../utils/licenseReporting';
 import { FreshPreviewVerification } from './PreviewAuthenticator';
 import { financeDate } from './financeOverviewData';
-import { checkPayoutRequest, loadPayoutSettlement, loadPayoutWorkspace, payoutScope, PayoutSubmissionUnconfirmed, submitPayoutAction, verifyPayoutIdentity, verifyPayoutRetry } from './payoutOperations';
+import { canRemoveRecordedPayout, checkPayoutRequest, loadPayoutSettlement, loadPayoutWorkspace, payoutScope, PayoutSubmissionUnconfirmed, submitPayoutAction, verifyPayoutIdentity, verifyPayoutRetry } from './payoutOperations';
 import RecordLoading from './RecordLoading';
 import { Banknote, History, Landmark, LockKeyhole, RefreshCw } from 'lucide-react';
 import { payoutHold } from './settlementReview.js';
+import HistoricalPaymentDialog from './HistoricalPaymentDialog.jsx';
 import PayoutStageQueue from './PayoutStageQueue.jsx';
 import './PayoutRequestWorkspace.css';
 
@@ -55,8 +56,9 @@ function BankingEditor({ summary, onReview, onCancel }) {
   </form>;
 }
 
-function EventPayoutForm({ client, organisationId, data, onReview, selectedEventId, onEventChange, amount, onAmountChange, uncertain, locked }) {
+function EventPayoutForm({ client, session, platform, onHistoricalChange, organisationId, data, onReview, selectedEventId, onEventChange, amount, onAmountChange, uncertain, locked }) {
   const eventId = data.events.some(event => String(event.id) === String(selectedEventId)) ? String(selectedEventId) : '';
+  const [historicalOpen, setHistoricalOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [manual, setManual] = useState({ amount:'', note:'', paidAt:southAfricanToday() });
   const [snapshot, setSnapshot] = useState(null);
@@ -76,6 +78,7 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
   const requested = Number(amount);
   const activeRequest = data.requests.find(request => String(request.event_id) === eventId && isActivePayoutRequest(request.status));
   const pending = Boolean(activeRequest);
+  const canRecordHistorical = platform && data.canProcess && reply?.result?.historical && !pending && !uncertain;
   const canEnterAmount = data.banking.saved && !pending && rules?.canRequest
     && Number.isFinite(rules.maxRequestable) && rules.maxRequestable > 0;
   const canSubmit = !uncertain && !locked && confirmed && canEnterAmount && requested > 0 && requested <= rules.maxRequestable;
@@ -100,7 +103,7 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
           <div key={field} data-field={field} data-overpaid={field === 'dueToOrg' && settlement[field] < 0}><dt>{title}</dt><dd>{rand(settlement[field])}</dd></div>)}
       </dl>
       <div className="po-guidance" data-blocked={pending || !data.banking.saved || Boolean(rules.blockedReason)}>
-        <p>{reply.result.hold || (pending
+        <p>{canRecordHistorical && reply.result.hold && 'New payout requests are on hold. '}{reply.result.hold || (pending
           ? activeRequest.status === 'approved' ? 'An approved request is awaiting payment for this event.' : 'A payout request is awaiting approval for this event.'
           : rules.blockedReason || rules.helperText)}</p>
         {!data.banking.saved && !pending && <p>Add banking details before requesting a payout.</p>}
@@ -112,11 +115,23 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
         <button type="submit" className="ap-primary" disabled={!canSubmit}>Review payout request</button>
       </>}
     </form>}
+    {canRecordHistorical && <>
+      <div className="po-section-header">
+        <p>Already paid the organiser? Record a past transfer without completing the event or changing rankings.</p>
+        <button type="button" className="ap-secondary" disabled={locked} onClick={() => setHistoricalOpen(true)}>Record historical payment</button>
+      </div>
+      {historicalOpen && <HistoricalPaymentDialog key={eventId} client={client} session={session}
+        event={reply.result.event} balance={settlement.dueToOrg}
+        onClose={({ refresh }) => {
+          setHistoricalOpen(false);
+          if (refresh) onHistoricalChange();
+        }} />}
+    </>}
     {data.canProcess && reply?.result?.event && <details>
       <summary>Recorded interim payments ({reply.result.event.organiser_interim_payments?.length ?? 0})</summary>
       {(reply.result.event.organiser_interim_payments || []).map(row => <div className="lw-actions" key={row.id}>
         <p>{row.paid_at} · {rand(row.amount)} {row.note && `· ${row.note}`}</p>
-        {row.id && !row.request_id && !String(row.note || '').startsWith('Manual payout request ') && <button type="button" className="ap-secondary" onClick={()=>onReview({
+        {canRemoveRecordedPayout(row) && <button type="button" className="ap-secondary" onClick={()=>onReview({
           kind:'remove_interim', purpose:'remove this interim payment record', input:{eventId:Number(eventId), recordId:row.id, amount:Number(row.amount)},
         })}>Remove recorded payment</button>}
       </div>)}
@@ -418,7 +433,12 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         <button type="button" className="ap-secondary" disabled={busy || !sameAttempt} onClick={() => recheck(true)}>Retry same payout request</button>
       </div>
     </section>}
-    {showRequestTools && !editing && !action && !paymentRequest && <EventPayoutForm client={client} organisationId={organisationId} data={data} onReview={review}
+    {showRequestTools && !editing && !action && !paymentRequest && <EventPayoutForm client={client} session={session} platform={platform}
+      organisationId={organisationId} data={data} onReview={review} onHistoricalChange={() => {
+        onAmountChange('');
+        setRefresh(n => n + 1);
+        onPayoutChange?.('historical');
+      }}
       selectedEventId={selectedEventId} amount={amount} onAmountChange={onAmountChange} onEventChange={onEventChange}
       uncertain={uncertain} locked={busy} />}
     <section className="lw-editor po-history" ref={historyPanel} tabIndex={-1} aria-label="Payout request history">

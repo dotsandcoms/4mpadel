@@ -53,7 +53,7 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
   const id = Number(eventId);
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Select an event.');
   const eventPromise = client.from('calendar')
-    .select('id, organisation_id, is_manual, event_name, start_date, end_date, entry_fee, category_fees, early_bird_fee, early_bird_ends_at, organiser_interim_payments, organiser_settlement_confirmation')
+    .select('id, organisation_id, is_manual, finance_managed, event_name, start_date, end_date, entry_fee, category_fees, early_bird_fee, early_bird_ends_at, organiser_interim_payments, organiser_settlement_confirmation')
     .eq('organisation_id', organisationId).eq('is_manual', true).eq('id', id).single();
   const { data: event, error: eventError } = await eventPromise;
   signal?.throwIfAborted();
@@ -73,12 +73,42 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
   const snapshot = { ...event, ...recorded.events[0] };
   const settlement = calculateEventSettlement({ ...recorded, event: snapshot, verification });
   const rules = eventPayoutRequestLimit(snapshot, settlement);
-  const hold = payoutHold(checks.get(id));
-  return { event: snapshot, settlement, hold, rules: hold
+  const state = checks.get(id);
+  const hold = payoutHold(state);
+  const historical = snapshot.finance_managed === true && state?.stage === 'Complete' && state.days > 0
+    && state.draws === 0 && !state.finished_at && [null, 'results', 'rankedin', 'signoff'].includes(state.hold);
+  return { event: snapshot, settlement, hold, historical, rules: hold
     ? { ...rules, blockedReason: hold, helperText: '', maxRequestable: 0, canRequest: false } : rules };
 }
 
-export const canRemoveRecordedPayout = row => Boolean(row?.id)
+// A historical transfer is a ledger entry only. Never route it through
+// organisation_banking or the payout request email handler.
+export async function saveHistoricalPayment({ client, session, event, amount, paidAt, reference, isCurrent, onAttempt }) {
+  await verifyPayoutIdentity(client, session);
+  if (!isCurrent()) throw new Error('The selected event changed.');
+  const previous = event.organiser_interim_payments ?? [];
+  onAttempt();
+  clearOverviewCache();
+  const { data, error } = await client.rpc('record_historical_organiser_payment', {
+    p_event_id: Number(event.id), p_organisation_id: event.organisation_id, p_amount: amount,
+    p_paid_at: paidAt, p_reference: reference, p_expected_payments: previous,
+  });
+  if (error) {
+    if (error.code === '42501') throw new Error('Active Super Admin access is required.');
+    if (error.code === '40001') throw new Error('Payout history changed. Check the latest payments.');
+    if (error.code === 'P0001' && /^(This event |This transfer reference |Enter a valid )/.test(error.message)) {
+      throw new Error(error.message);
+    }
+  }
+  if (error || !data?.id || data.source !== 'historical' || Number(data.amount) !== amount
+      || data.paid_at !== paidAt || previous.some(row => row.id === data.id)) {
+    throw new Error('Payment could not be confirmed. Check Recorded payouts before trying again.');
+  }
+  clearOverviewCache();
+  return data;
+}
+
+export const canRemoveRecordedPayout = row => Boolean(row?.id) && row.source !== 'historical'
   && !row.request_id && !String(row.note || '').startsWith('Manual payout request ');
 
 export function canRecordEventPayout(event) {
