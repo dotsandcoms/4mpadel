@@ -2,7 +2,7 @@
 export type SapaPlayer = { rankings?: unknown; gender?: unknown; category?: unknown };
 type Row = Record<string, unknown>;
 type SapaMainCategory = 'men' | 'women';
-type SapaMainPosition = { category: SapaMainCategory; rank: number; points: number };
+export type SapaMainPosition = { category: SapaMainCategory; rank: number; points: number };
 export type SapaMainRanking = { row: Row; label: 'SAPA Men-Main' | 'SAPA Women-Main'; gender: SapaMainCategory; rank: number | null; points: number | null };
 const text = (value: unknown) => String(value ?? '').trim().toLowerCase();
 const genderOf = (value: unknown): 'men' | 'women' | null => {
@@ -92,6 +92,29 @@ export function publishedSapaMainPosition(playerId: string, category: SapaMainCa
   const { row } = edition;
   if (row === null) return null;
   return rankingPosition(playerId, category, row);
+}
+
+/** A reviewed edition takes priority, even when the player is explicitly unranked. */
+export async function fetchSapaMainPosition(
+  client: { rpc(name: string, args: Record<string, string>): PromiseLike<{ data: unknown; error: unknown }> },
+  player: SapaPlayer & { id: number | string },
+): Promise<SapaMainPosition | null | undefined> {
+  const category = sapaMainCategory(player);
+  const playerId = String(player.id);
+  if (!category || !/^[1-9]\d{0,18}$/.test(playerId) || (typeof player.id === 'number' && !Number.isSafeInteger(player.id))) return undefined;
+  const read = async (name: string, params: Record<string, string>) => {
+    try {
+      const response = await client.rpc(name, params);
+      return response.error ? null : response.data;
+    } catch {
+      return null;
+    }
+  };
+  const reviewed = await read('get_public_native_sapa_main_ranking_player', { p_player_id: playerId });
+  const published = publishedSapaMainPosition(playerId, category, reviewed);
+  if (published !== undefined) return published;
+  const recalculated = await read('get_public_sapa_profile_position', { p_player_id: playerId, p_category: category });
+  return recalculatedSapaMainPosition(playerId, category, recalculated);
 }
 
 export function recalculatedSapaMainPosition(playerId: string, category: SapaMainCategory, response: unknown) {

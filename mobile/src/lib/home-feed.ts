@@ -68,7 +68,7 @@ export function isRecentlyFinishedSpotlight(event: SpotlightDates, now: number) 
 }
 
 export function spotlightCountdown(event: SpotlightDates & Pick<CalendarEvent, 'registration_opens_at' | 'registration_closes_at' | 'sapa_rules_status'>, now: number) {
-  if (event.sapa_rules_status === 'pending') return { label: 'Awaiting organiser confirmation', target: null };
+  if (event.sapa_rules_status === 'pending') return { label: 'Pending approval', target: null };
   const phase = spotlightEventPhase(event, now);
   if (phase === 'finished') return { label: 'Event finished', target: null };
   if (phase === 'live') return { label: 'Event in progress', target: null };

@@ -73,7 +73,7 @@ test('Spotlight shows event details while the organiser agreement is pending', (
   assert.deepEqual(Array.from(selectSpotlightEvents([event], now), row => row.id), [event.id]);
   assert.equal(resolveFeaturedCta(event, now).action, 'view');
   assert.equal(resolveFeaturedCta({ ...event, hasEntryBalance: true }, now).action, 'view');
-  assert.equal(homeFeed.spotlightCountdown(event, now).label, 'Awaiting organiser confirmation');
+  assert.equal(homeFeed.spotlightCountdown(event, now).label, 'Pending approval');
   assert.equal(homeFeed.spotlightCountdown(event, now).target, null);
   assert.equal(selectSpotlightEvents([event], Date.parse('2027-02-08T07:00:00Z')).length, 0);
 });
