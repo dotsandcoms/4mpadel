@@ -24,6 +24,19 @@ test('female identity selects Women-Main even when a male row has more points', 
   assert.equal(result.label, 'SAPA Women-Main'); assert.equal(result.rank, 2); assert.equal(result.points, 10444);
  }
 });
+test('Profile uses SAPA positions only for the correct player and category', () => {
+ const row = { playerId: '2483', rank: 187, points: 312, category: 'men', edition: '2026-12-20' };
+ const receipt = { men: { edition: row.edition, row }, women: { edition: row.edition, row: { ...row, rank: 20 } } };
+ assert.equal(main.publishedSapaMainPosition('2483', 'men', receipt).rank, 187);
+ assert.equal(main.publishedSapaMainPosition('2483', 'men', { ...receipt, men: null }), undefined);
+ assert.equal(main.publishedSapaMainPosition('2483', 'men', { ...receipt, men: { edition: row.edition, row: null } }), null);
+ assert.equal(main.publishedSapaMainPosition('1', 'men', receipt), undefined);
+ assert.equal(main.recalculatedSapaMainPosition('2483', 'men', row).points, 312);
+ for (const change of [{ playerId: 2483 }, { playerId: '1' }, { category: 'women' }, { rank: 0 }, { rank: 1.5 },
+  { points: -1 }, { points: '312' }, { edition: '2026-02-30' }]) {
+  assert.equal(main.recalculatedSapaMainPosition('2483', 'men', { ...row, ...change }), undefined);
+ }
+});
 test('an absent matching main row stays unknown rather than showing another circuit or gender', () => {
  for (const rankings of [[grand], [row('women')], [row('men', { age_group: 'Men Over 35', age_group_id: 2 })], []]) {
   const result = main.withSapaMainRanking({ gender: 'Male', rankings, points: 99999, rank_label: '1' });

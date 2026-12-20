@@ -4,25 +4,32 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as results from '../scripts/lib/rankedin-results.mjs';
 import * as links from '../scripts/lib/rankedin-player-links.mjs';
+import { cacheCompleteSapaMainLeaderboard } from '../scripts/lib/rankedin-sapa-leaderboard.mjs';
 import { findPreferredRanking } from '../src/utils/playerRankingSelection.js';
 
 const hit = { Name:'Adam Van Harte', RankedinId:'R000258011', Standing:1, Participant:{Id:201351}, ParticipantPoints:{Points:14320, RankingDate:'2026-10-19'} };
 const old = { org:'SAPA ranking', ranking_id:15809, age_group:'Men-Main', age_group_id:82, ranking_type:3, ranking_participant_id:201351, points:'12620', details:[{name:'Old edition',points:12620}], ranking_date:'2026-10-12', synced_at:new Date().toISOString() };
 const other = { org:'Club ranking', details:[{name:'Club win',place:1}] };
 
-function syncHarness({fail=false,linked=undefined,remote=hit,changed=false}={}) {
-    const updates=[], invalidations=[];
+function syncHarness({fail=false,linked=undefined,remote=hit,changed=false,tail=[]}={}) {
+    const updates=[], invalidations=[], cached=[], requested=[], warnings=[];
     const player={id:293, name:hit.Name, rankedin_id:hit.RankedinId, rankings:[old,other]};
     const writeFilters = [];
-    const query={select(){return this;},eq(...args){writeFilters.push(args);return this;},async maybeSingle(){return {data:changed ? null : player};},async upsert(){return {};},delete(){return {in:async(...args)=>{invalidations.push(args);return {};}};},update(patch){updates.push(patch);return this;}};
+    const query={select(){return this;},eq(...args){writeFilters.push(args);return this;},async maybeSingle(){return {data:changed ? null : player};},async upsert(row){cached.push(row);return {};},delete(){return {in:async(...args)=>{invalidations.push(args);return {};}};},update(patch){updates.push(patch);return this;}};
     const source=fs.readFileSync(new URL('../scripts/syncRankedinRankings.js',import.meta.url),'utf8');
     const code=source.slice(source.indexOf('async function syncCategory('),source.indexOf('async function run()'));
-    const context={...results,...links,syncFailures:0,supabase:{from:()=>query},shouldWriteFlatPoints:()=>true,rankedInAgeGroupLabel:()=> 'Men-Main',fetch:async()=>({ok:true,json:async()=>({Payload:[remote]})}),console:{log(){},error(){}},Date,
+    const context={...results,...links,cacheCompleteSapaMainLeaderboard,syncFailures:0,supabase:{from:()=>query},shouldWriteFlatPoints:()=>true,rankedInAgeGroupLabel:()=> 'Men-Main',
+        fetch:async url=>{
+            const offset=Number(new URL(url).searchParams.get('skip'));
+            requested.push(offset);
+            if (offset && tail.includes(null)) return {ok:false,status:503};
+            return {ok:true,json:async()=>({Payload:offset?tail:[remote],TotalCount:1+tail.length})};
+        },console:{log(){},error(){},warn(...message){warnings.push(message.join(' '));}},Date,
         fetchCountedResults:async()=>{if(fail)throw new Error('Provider unavailable');return [{name:'Nationals',points:2600},{name:'Other counted events',points:11720}];},
     };
     vm.createContext(context);vm.runInContext(code,context);
     const players = links.uniqueRankedinPlayerLinks(linked ?? [player]).players;
-    return {updates,invalidations,writeFilters,players,context,run:()=>context.syncCategory(players,15809,3,82,'SAPA Main')};
+    return {updates,invalidations,writeFilters,players,context,cached,requested,warnings,run:()=>context.syncCategory(players,15809,3,82,'SAPA Main')};
 }
 
 test('interday sync updates headline and saved Best 8 in the same player write',async()=>{
@@ -36,6 +43,41 @@ test('interday sync updates headline and saved Best 8 in the same player write',
 
 test('a failed results fetch preserves the existing player snapshot and fails the job',async()=>{
     const h=syncHarness({fail:true});await h.run();assert.equal(h.updates.length,0);assert.equal(h.invalidations.length,0);assert.equal(h.context.syncFailures,1);
+});
+
+test('SAPA Main caches every page together and refreshes verified players beyond the first page', async () => {
+    const remoteTail={...hit,Name:'Tail player',RankedinId:'R000000001',Standing:2,Participant:{Id:10},ParticipantPoints:{...hit.ParticipantPoints,Points:12}};
+    const linked=[{id:15,name:remoteTail.Name,rankedin_id:remoteTail.RankedinId,rankings:[]}];
+    const h=syncHarness({tail:[remoteTail],linked});
+    h.context.fetchCountedResults=async()=>[{name:'Tail event',points:12}];
+    await h.run();
+    assert.deepEqual(h.requested,[0,1]);
+    assert.equal(h.cached.length,2);
+    assert.match(h.cached[0].url,/skip=0&take=1000$/);
+    assert.match(h.cached[1].url,/skip=0&take=10000$/);
+    assert.equal(h.cached[0].payload.Payload.length,1);
+    assert.equal(h.cached[1].payload.Edition,'2026-10-19');
+    assert.equal(h.cached[1].payload.Complete,true);
+    assert.equal(h.cached[1].payload.TotalCount,2);
+    assert.equal(h.cached[1].payload.Payload[1].Participant.Id,'10');
+    assert.equal(h.updates.length,1);
+    assert.equal(h.updates[0].rank_label,'2');
+    assert.equal(h.updates[0].rankings[0].ranking_participant_id,10);
+});
+
+test('failed, mixed-edition, or duplicate pages leave the last complete SAPA snapshot available', async () => {
+    const second={...hit,RankedinId:'R000000002',Standing:2,Participant:{Id:11},ParticipantPoints:{...hit.ParticipantPoints,Points:12}};
+    for (const tail of [null,{...second,RankedinId:hit.RankedinId},{...second,Participant:{Id:hit.Participant.Id}},
+        {...second,ParticipantPoints:{...second.ParticipantPoints,RankingDate:'2026-10-26'}}]) {
+        const h=syncHarness({tail:[tail]});
+        await h.run();
+        assert.deepEqual(h.requested,[0,1]);
+        assert.equal(h.cached.length,1);
+        assert.match(h.cached[0].url,/take=1000$/);
+        assert.equal(h.updates.length,1);
+        assert.equal(h.warnings.length,1);
+        assert.equal(h.context.syncFailures,0);
+    }
 });
 
 test('SAPA sync keeps the last good rank and points when the counted breakdown disagrees', async () => {

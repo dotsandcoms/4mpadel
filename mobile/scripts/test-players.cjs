@@ -304,19 +304,69 @@ test('signed-in Home and Profile rebuild a single award from the independent ran
  const row = { org:'SAPA',age_group:'Men-Main',points:'12',rank:'1043',details:[{name:'Open',points:12}] };
  const player = { id:42, gender:'Male', rankings:[row], points:312 };
  const q = { select(){return this}, ilike(){return this}, maybeSingle:async () => ({data:player}) };
+ let edition = null, position = null, positionReads = 0;
  const home = load('src/lib/home.ts',{
-  '@/lib/supabase': {supabase:{from:()=>q,rpc:async()=>({data:[{date,points:300,eventName:'Cup',eventId:'5',divisionId:'6',position:'1st',division:'Open'}]})}},
+  '@/lib/supabase': {supabase:{from:()=>q,rpc:async (name, args) => {
+   if (name === 'get_public_native_sapa_main_ranking_player') return {data: edition};
+   if (name === 'get_public_sapa_profile_position') {
+    assert.equal(args.p_player_id, '42');
+    assert.equal(args.p_category, 'men');
+    positionReads++;
+    return {data: position};
+   }
+   return {data: [{date,points:300,eventName:'Cup',eventId:'5',divisionId:'6',position:'1st',division:'Open'}]};
+  }}},
   './profile-points': {profileRanking},
   './website/sapa-event-points':load('src/lib/website/sapa-event-points.ts',{}),
  });
  const profile = await home.fetchPlayer('player@example.com',true);
+ assert.equal(profile.rank_label,'1043');
  assert.equal(profile.points,312);
  assert.equal(profile.rankings[0].points,312);
  assert.equal(profile.rankings[0].details.length,2);
  assert.equal(row.points,'12');
+ const dateOfEdition = '2026-12-20';
+ position = { playerId: '42', rank: 187, points: 312, edition: dateOfEdition, category: 'men' };
+ player.rankings=JSON.stringify([row]);
+ const recalculated = await home.fetchPlayer('player@example.com',true);
+ assert.equal(recalculated.rank_label,'187');
+ assert.equal(recalculated.rankings[0].rank,187);
+ assert.equal(recalculated.rankings[0].details.length,2);
+ assert.equal(recalculated.points,312);
+ assert.equal(positionReads,2);
+ edition = { men: { edition: dateOfEdition, row: { playerId: '42', rank: 400, points: 310 } }, women: null };
+ const ranked = await home.fetchPlayer('player@example.com',true);
+ assert.equal(ranked.rank_label, '400');
+ assert.equal(ranked.points, 310);
+ assert.equal(positionReads,2);
+ edition.men.row = null;
+ assert.equal((await home.fetchPlayer('player@example.com',true)).rank_label,null);
+ assert.equal(positionReads,2);
+ edition = null;
+ position = { ...position, playerId: '43' };
+ assert.equal((await home.fetchPlayer('player@example.com',true)).rank_label,'1043');
  player.rankings=[];
  player.points=300;
  const unranked = await home.fetchPlayer('player@example.com',true);
  assert.equal(unranked.points,300);
  assert.equal(unranked.rank_label,null);
+ position = { ...position, playerId: '42', rank: 200, points: 300 };
+ const newcomer = await home.fetchPlayer('player@example.com',true);
+ assert.equal(newcomer.rank_label,'200');
+ assert.equal(newcomer.points,300);
+ assert.equal(newcomer.sapa_main_label,'SAPA Men-Main');
+});
+
+test('native career totals are independent of the capped results list', async () => {
+ const { readPlayerNativeCareer } = load('src/lib/player-completed-matches.ts', {});
+ const career = { wins: 19, losses: 6, lastFive: ['W', 'L', 'W', 'W', 'W'],
+  playedAt: '2026-12-19T20:00:00Z', oldestRecentAt: '2026-12-19T15:00:00Z' };
+ const read = (reply) => readPlayerNativeCareer({ rpc(name, args) {
+  assert.equal(name, 'get_public_player_competition_results');
+  assert.equal(args.p_player_id, '42');
+  return { data: { playerId: '42', matches: [], ...reply } };
+ } }, 42);
+ assert.equal((await read({ career })).wins, 19);
+ assert.equal(await read({}), null);
+ await assert.rejects(read({ career: { ...career, wins: -1 } }), /Invalid 4M career record/);
 });

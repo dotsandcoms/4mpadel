@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import { rankedInAgeGroupLabel } from '../src/utils/playerRankingSelection.js';
 import { fetchCountedResults, findResultRanking, needsResultsRefresh, mergeResultRanking, pointsDetailsUrl, verifySapaCountedResults } from './lib/rankedin-results.mjs';
 import { loadUniqueRankedinPlayers, rankedinLeaderboardPlayerId, updateLinkedRankedinPlayer } from './lib/rankedin-player-links.mjs';
+import { cacheCompleteSapaMainLeaderboard } from './lib/rankedin-sapa-leaderboard.mjs';
 let syncFailures = 0;
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -139,7 +140,7 @@ async function syncCategory(linkedPlayers, rankingId, type, ageGroup, categoryNa
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP error! status: ${res.status}`);
         const data = await res.json();
-        const players = data.Payload || [];
+        let players = data.Payload || [];
 
         console.log(`Found ${players.length} players in ${categoryName} on Rankedin.`);
 
@@ -157,6 +158,15 @@ async function syncCategory(linkedPlayers, rankingId, type, ageGroup, categoryNa
             console.error(`Failed to cache rankings in DB:`, cacheError.message);
         } else {
             console.log(`✓ Cached raw rankings in Supabase: ${url}`);
+        }
+
+        if (rankingId === 15809 && ((type === 3 && ageGroup === 82) || (type === 4 && ageGroup === 83))) {
+            try {
+                players = await cacheCompleteSapaMainLeaderboard(supabase, url, data, fetch);
+                console.log(`✓ Cached all ${players.length} players in ${categoryName}.`);
+            } catch (error) {
+                console.warn(`Complete ${categoryName} leaderboard could not be refreshed:`, error.message);
+            }
         }
 
         let updateCount = 0;

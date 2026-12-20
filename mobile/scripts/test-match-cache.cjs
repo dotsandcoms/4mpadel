@@ -88,7 +88,7 @@ test('participated event pagination follows TotalCount even when RankedIn return
  assert.deepEqual(h.calls.filter(url=>url.includes('ParticipatedEvents')).map(url=>new URL(url).searchParams.get('skip')),['0','1']);
 });
 
-function profileReader(reply) {
+function profileReader(reply, career) {
   const code = ts.transpileModule(fs.readFileSync('src/lib/profile.ts', 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
@@ -101,6 +101,7 @@ function profileReader(reply) {
   } };
   vm.runInNewContext(code, { module, exports: module.exports, Date,
     require: name => name.includes('supabase') ? { supabase }
+      : name === './player-completed-matches' ? { readPlayerNativeCareer: async () => career }
       : name.includes('matches') ? { parseMatchDate: value => new Date(value) } : {},
   });
   return { ...module.exports, calls };
@@ -123,6 +124,23 @@ test('Profile loads only the database summary and keeps partial results separate
   assert.equal(stats.lastFive.join(''), 'WLWWL');
   assert.equal((await reader.fetchProfileMatches(owner)).length, 1);
   assert.deepEqual(reader.calls, [false, true]);
+});
+test('Profile adds all native-only results to the archived career and preserves the archive coverage total', async () => {
+  const archive = { ...summary, wins: 1, losses: 4, savedAt: '2026-12-18T08:00:00Z' };
+  const career = { wins: 6, losses: 0, lastFive: ['W', 'W', 'W', 'W', 'W'],
+    playedAt: '2026-12-19T21:00:00Z', oldestRecentAt: '2026-12-19T15:00:00Z' };
+  const reader = profileReader(archive, career);
+  const stats = await reader.fetchProfileStats(owner);
+  assert.equal(stats.archivedPlayed, 5);
+  assert.equal(stats.matchCount, 11);
+  assert.equal(stats.wins, 7);
+  assert.equal(stats.losses, 4);
+  assert.equal(stats.winRatio, 63.6);
+  assert.equal(stats.savedAt, career.playedAt);
+  assert.equal(stats.lastFive.join(''), 'WWWWW');
+  assert.equal((await reader.fetchProfileStats({ ...owner, rankedin_id: null })).matchCount, 6);
+  assert.equal((await profileReader({ ...archive, savedAt: '2026-12-20T08:00:00Z' }, career)
+    .fetchProfileStats(owner)).lastFive.length, 0);
 });
 test('Profile distinguishes unavailable and zero records and rejects mismatched or corrupt totals', async () => {
   const reader = profileReader(null);

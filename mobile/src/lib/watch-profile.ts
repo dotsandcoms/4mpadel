@@ -38,7 +38,7 @@ export function watchProfile(player: Player, career: ProfileStats | null, matche
     side: courtSideLabel(player.court_side), racket: label(player.racket_brand),
     rating: typeof player.skill_rating === 'number' && Number.isFinite(player.skill_rating) ? player.skill_rating : undefined,
     rank: ranking?.rank, points: ranking?.points, division: ranking?.label, awards,
-    career: career ? { wins: career.wins, losses: career.losses, form: career.lastFive.join(''), at: Date.parse(career.savedAt) } : undefined,
+    career: career ? { wins: career.wins, losses: career.losses, form: career.lastFive.join(''), at: career.savedAt ? Date.parse(career.savedAt) : undefined } : undefined,
     results: matches.slice(0, 5).map(watchResult),
   };
 }
