@@ -130,7 +130,7 @@ export function SpotlightRail({ events, onOpen, onAction, active, now }: { event
           {!!event.sapa_status && event.sapa_status !== 'None' && <Text style={s.meta}>{event.sapa_status}{!event.is_sapa_pro_tour && ' · SAPA'}</Text>}
         </View>
         <View style={s.spotlightBadge}><SymbolView name={{ ios: 'star.fill', android: 'star', web: 'star' }} size={12} tintColor="#775316" /><Text style={{ fontSize: 11, fontWeight: '600', color: '#775316' }}>Spotlight</Text></View>
-        <EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} />
+        {event.sapa_rules_status !== 'pending' && <EventNotificationBell eventId={event.id} eventName={event.event_name || 'Tournament'} />}
       </View>
       <Pressable accessibilityRole="button" accessibilityLabel={[`View ${event.event_name}`, pointsLabel, ...tags].filter(Boolean).join(', ')} onPress={() => onOpen(event)} style={[s.spotlightBody, { paddingTop: 4, paddingBottom: 12, gap: 12 }]}>
         <EventArtwork uri={artwork(event)} event={event} style={{ width: 64, height: 96, borderRadius: 8 }} />

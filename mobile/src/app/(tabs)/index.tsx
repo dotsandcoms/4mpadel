@@ -147,6 +147,7 @@ export default function HomeScreen() {
   const openEvent = (event: CalendarEvent, targetTab?: 'Matches' | 'Results') => router.push({ pathname: '/events/[id]', params: { id: event.slug || String(event.id), ...(targetTab ? { tab: targetTab } : {}) } });
   const openAction = (event: CalendarEvent, schedule = false) => {
     const cta = schedule ? resolveScheduleEntryCta(event) : resolveFeaturedCta(event, now.getTime());
+    if (cta.action === 'view') { openEvent(event); return; }
     if (cta.action === 'matches' || cta.action === 'results') {
       openEvent(event, cta.action === 'matches' ? 'Matches' : 'Results');
       return;
