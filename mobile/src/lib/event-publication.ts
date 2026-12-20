@@ -1,4 +1,4 @@
-// Public event discovery and details may show a pending host invitation.
+// Only calendar listings and their details may show a pending host invitation.
 // Checkout, draws and rankings keep their normal approval requirements.
 export const calendarPublicationFilter = [
   'sanction_status.eq.approved',
