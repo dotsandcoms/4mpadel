@@ -80,7 +80,7 @@ export function usePlayerOverview(owner: Owner | undefined, screenActive: boolea
   }, signedIn);
   const player = profile.data;
   const career = useHomeResource(owner, screenActive, `profile:career:${player?.id}:${player?.rankedin_id}`, 60000,
-    () => player ? fetchProfileStats(player) : Promise.resolve(null), !!player?.rankedin_id);
+    () => player ? fetchProfileStats(player) : Promise.resolve(null), !!player);
   return { email, userId, signedIn, profile, career };
 }
 

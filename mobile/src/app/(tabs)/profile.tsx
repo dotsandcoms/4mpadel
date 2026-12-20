@@ -305,8 +305,8 @@ function PlayerProfileScreen({ owner }: { owner?: Owner }) {
                 completedMatches={pastMatches}
                 historyStatus={history.error ? 'Couldn’t load match results. Pull down to retry.'
                   : history.loading ? 'Loading saved results…'
-                  : career.data && archivedCount < career.data.played
-                    ? `${archivedCount} of ${career.data.played} historical results saved` : undefined}
+                  : career.data && archivedCount < career.data.archivedPlayed
+                    ? `${archivedCount} of ${career.data.archivedPlayed} historical results saved` : undefined}
                 playerId={String(player.id)}
                 rankings={rankings}
                 selectedRanking={selected}
