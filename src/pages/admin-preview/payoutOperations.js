@@ -1,6 +1,7 @@
 import { calculateEventSettlement, eventPayoutRequestLimit, loadEventCashVerification } from '../../utils/eventSettlement.admin.js';
 import { clearOverviewCache } from '../../utils/eventFinanceOverviewCache.js';
 import { fetchAllRows } from '../../utils/fetchAllRows.js';
+import { isActivePayoutRequest } from '../../utils/organisationBanking.js';
 import { organisationBanking } from './reviewOrganisationBanking.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
@@ -41,7 +42,7 @@ export async function loadPayoutWorkspace(client, session, organisationId, signa
   signal?.throwIfAborted();
   if (!Array.isArray(requests?.requests)) throw new Error('Payout requests could not be verified.');
   const canProcess = requests.can_process === true;
-  const pendingIds = canProcess ? [...new Set(requests.requests.filter(row => row.status === 'pending').map(row => Number(row.event_id)))] : [];
+  const pendingIds = canProcess ? [...new Set(requests.requests.filter(row => isActivePayoutRequest(row.status)).map(row => Number(row.event_id)))] : [];
   // Keep cancellation and the recorded history available if a check fails.
   const checks = await loadSettlementStates(client, pendingIds, signal).catch(() => new Map());
   signal?.throwIfAborted();
@@ -203,7 +204,7 @@ export async function checkPayoutRequest(client, session, organisationId, action
   if (saved && (Number(saved.amount) !== amount || saved.last_four !== action.lastFour)) {
     throw new Error('The saved request does not match the original review. Check payout requests.');
   }
-  return { saved, pending:reply.requests.some(row => row.status === 'pending') };
+  return { saved, pending:reply.requests.some(row => isActivePayoutRequest(row.status)) };
 }
 
 export async function verifyPayoutRetry(client, session, organisationId, action, signal) {
@@ -241,8 +242,20 @@ export async function submitPayoutAction(client, session, organisationId, action
     return details;
   }
   if (action.kind !== 'request') {
-    if (!['save','remove','reveal','resolve'].includes(action.kind)) throw new Error('Choose a supported payout action.');
-    return await organisationBanking(action.kind, organisationId, action.input, client);
+    if (!['save','remove','reveal','resolve','approve','settle'].includes(action.kind)) throw new Error('Choose a supported payout action.');
+    const result = await organisationBanking(action.kind, organisationId, action.input, client);
+    if (action.kind === 'approve' && (result?.status !== 'approved' || result.request_id !== action.input.request_id
+        || !Number.isFinite(Date.parse(result.approved_at)))) {
+      throw new Error('Approval could not be confirmed. Check the payout’s current stage before retrying.');
+    }
+    if (action.kind === 'settle') {
+      clearOverviewCache();
+      if (result?.status !== 'paid' || result.request_id !== action.input.request_id
+          || Number(result.paid_amount) !== action.input.amount) {
+        throw new Error('Settlement could not be confirmed. Check the payout’s current stage before retrying.');
+      }
+    }
+    return result;
   }
   const { event_id: eventId, amount } = action.input;
   const checked = action.retry ? await verifyPayoutRetry(client, session, organisationId, action, signal)
