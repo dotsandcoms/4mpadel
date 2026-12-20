@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import SearchableDropdown from '../../components/SearchableDropdown';
 import { fetchAllRows } from '../../utils/fetchAllRows';
 import { formatBankingDestination } from './reviewOrganisationBanking.js';
+import { isActivePayoutRequest, MAX_PAYOUT_PAID_AMOUNT } from '../../utils/organisationBanking';
 import { southAfricanToday } from '../../utils/licenseReporting';
 import { FreshPreviewVerification } from './PreviewAuthenticator';
 import { financeDate } from './financeOverviewData';
@@ -10,7 +11,7 @@ import { checkPayoutRequest, loadPayoutSettlement, loadPayoutWorkspace, payoutSc
 import RecordLoading from './RecordLoading';
 import { Banknote, History, Landmark, LockKeyhole, RefreshCw } from 'lucide-react';
 import { payoutHold } from './settlementReview.js';
-import PendingPayouts from './PendingPayouts.jsx';
+import PayoutStageQueue from './PayoutStageQueue.jsx';
 import './PayoutRequestWorkspace.css';
 
 const rand = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
@@ -73,7 +74,8 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
   const settlement = reply?.result?.settlement;
   const rules = reply?.result?.rules;
   const requested = Number(amount);
-  const pending = data.requests.some(request => String(request.event_id) === eventId && request.status === 'pending');
+  const activeRequest = data.requests.find(request => String(request.event_id) === eventId && isActivePayoutRequest(request.status));
+  const pending = Boolean(activeRequest);
   const canEnterAmount = data.banking.saved && !pending && rules?.canRequest
     && Number.isFinite(rules.maxRequestable) && rules.maxRequestable > 0;
   const canSubmit = !uncertain && !locked && confirmed && canEnterAmount && requested > 0 && requested <= rules.maxRequestable;
@@ -98,7 +100,9 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
           <div key={field} data-field={field} data-overpaid={field === 'dueToOrg' && settlement[field] < 0}><dt>{title}</dt><dd>{rand(settlement[field])}</dd></div>)}
       </dl>
       <div className="po-guidance" data-blocked={pending || !data.banking.saved || Boolean(rules.blockedReason)}>
-        <p>{reply.result.hold || (pending ? 'This event already has a pending payout request.' : rules.blockedReason || rules.helperText)}</p>
+        <p>{reply.result.hold || (pending
+          ? activeRequest.status === 'approved' ? 'An approved request is awaiting payment for this event.' : 'A payout request is awaiting approval for this event.'
+          : rules.blockedReason || rules.helperText)}</p>
         {!data.banking.saved && !pending && <p>Add banking details before requesting a payout.</p>}
       </div>
       {canEnterAmount && <>
@@ -116,7 +120,7 @@ function EventPayoutForm({ client, organisationId, data, onReview, selectedEvent
           kind:'remove_interim', purpose:'remove this interim payment record', input:{eventId:Number(eventId), recordId:row.id, amount:Number(row.amount)},
         })}>Remove recorded payment</button>}
       </div>)}
-      {!reply.result.hold && <form onSubmit={event=>{
+      {!reply.result.hold && !pending && <form onSubmit={event=>{
         event.preventDefault();
         onReview({kind:'record_interim', purpose:'record this interim payment', input:{...manual, amount:Number(manual.amount), eventId:Number(eventId)}});
       }}>
@@ -143,16 +147,46 @@ function ConfidentialBankingDetails({ title, details, description, focusPanel, o
   </div>;
 }
 
+const payoutState = {
+  pending: { label: 'Awaiting approval', tone: 'warning' },
+  approved: { label: 'Awaiting payment', tone: 'warning' },
+  paid: { label: 'Settled', tone: 'positive' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' },
+};
+const viewStatus = { requests: 'pending', pending: 'approved', settled: 'paid' };
+const displayedAmount = request => request.status === 'paid' ? request.paid_amount ?? request.amount : request.amount;
+
+function PayoutPaymentForm({ request, onReview, onCancel, focusPanel }) {
+  function reviewPayment(event) {
+    event.preventDefault();
+    const paid = event.currentTarget.elements.amount.valueAsNumber;
+    if (!Number.isFinite(paid) || paid <= 0 || paid > MAX_PAYOUT_PAID_AMOUNT || Math.round(paid * 100) / 100 !== paid) return;
+    onReview({ kind: 'settle', purpose: 'record this payout', request, input: { request_id: request.id, amount: paid } });
+  }
+  return <form className="lw-review" aria-label="Record payout" ref={focusPanel} tabIndex={-1} onSubmit={reviewPayment}>
+    <h3>Record payout</h3>
+    <p>{request.event_name} · Approved amount {rand(request.amount)}. Enter the amount you transferred to the organiser.</p>
+    <div className="lw-fields"><label className="lw-field"><span>Amount paid (R)</span>
+      <input name="amount" type="number" inputMode="decimal" min="0.01" max={MAX_PAYOUT_PAID_AMOUNT} step="0.01" required />
+    </label></div>
+    <div className="lw-actions">
+      <button type="submit" className="ap-primary">Review payment</button>
+      <button type="button" className="ap-secondary" onClick={onCancel}>Cancel</button>
+    </div>
+  </form>;
+}
+
 function OrganisationPayouts({ client, session, organisationId, platform, revision, selectedEventId, onEventChange, amount, onAmountChange,
-  uncertain: unconfirmedAttempt, onAttemptChange, reviewTarget, onPayoutChange }) {
+  uncertain: unconfirmedAttempt, onAttemptChange, reviewTarget, onPayoutChange, view }) {
   const table = useTableSort([
-    ['Event / requested', row => [row.event_name, Date.parse(row.created_at)]], ['Amount', 'amount'],
+    ['Event / requested', row => [row.event_name, Date.parse(row.created_at)]], ['Amount', row => Number(displayedAmount(row))],
     ['Destination', 'last_four'], ['Status', 'status'],
   ]);
   const [reply, setReply] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [editing, setEditing] = useState(false);
   const [action, setAction] = useState(null);
+  const [paymentRequestId, setPaymentRequestId] = useState(null);
   const [revealed, setRevealed] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -167,10 +201,24 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
     }
   }, []);
   const focusSavedPanel = useCallback(panel => panel?.focus(), []);
+  const restoreRefreshFocus = useRef(false);
+  const focusRefreshButton = useCallback(button => {
+    if (!button || !restoreRefreshFocus.current) return;
+    restoreRefreshFocus.current = false;
+    button.focus({ preventScroll: true });
+  }, []);
   const running = useRef(false);
   const requestKey = `${revision}:${refresh}`;
   const answer = reply?.requestKey === requestKey ? reply : null;
   const data = answer?.data;
+  const visibleStatus = viewStatus[view];
+  const rows = data?.requests.filter(request => !visibleStatus || request.status === visibleStatus
+    || (view === 'requests' && !reviewTarget && request.status === 'cancelled'));
+  const paymentRequest = rows?.find(request => request.id === paymentRequestId && request.status === 'approved');
+  const showRequestTools = !view || view === 'requests';
+  const showRowActions = data?.canProcess && view !== 'settled';
+  const isRequestAction = Boolean(action?.input.request_id && action.kind !== 'request');
+  const isSelected = request => reviewTarget?.id === request.id && (!reviewTarget.status || request.status === reviewTarget.status);
   const historyPanel = useRef(null);
   const lastReview = useRef(null);
   useEffect(() => {
@@ -182,7 +230,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   }, [data, reviewTarget]);
   const canRevealSaved = platform && data?.canProcess && data.banking.can_process === true && data.banking.saved && data.banking.version;
   const revealedSaved = canRevealSaved && revealed?.accountVersion === data.banking.version ? revealed.details : null;
-  const revealedRequest = data?.requests.find(request => request.id === revealed?.requestId && request.status === 'pending');
+  const revealedRequest = rows?.find(request => request.id === revealed?.requestId && isActivePayoutRequest(request.status));
   const uncertain = data?.events.some(event => String(event.id) === String(selectedEventId)) ? unconfirmedAttempt : null;
   useEffect(() => {
     const controller = new AbortController();
@@ -191,7 +239,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
       if (!document.hidden) return;
       revealEpoch.current++;
       setRevealed(null);
-      setAction(current => current?.kind === 'reveal_saved_account' ? null : current);
+      setAction(current => ['reveal_saved_account', 'reveal'].includes(current?.kind) ? null : current);
     };
     document.addEventListener('visibilitychange', hideBank);
     const authSubscription = client.auth.onAuthStateChange?.(event => {
@@ -200,6 +248,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
       revealEpoch.current++;
       setRevealed(null);
       setAction(null);
+      setPaymentRequestId(null);
       setEditing(false);
     })?.data?.subscription;
     return () => {
@@ -211,6 +260,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   useEffect(() => {
     revealEpoch.current++;
     setRevealed(null);
+    setPaymentRequestId(null);
   }, [requestKey]);
   useEffect(() => {
     const controller = new AbortController();
@@ -227,6 +277,14 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   function review(next) {
     if (running.current) return;
     setAction(next); setEditing(false); setNotice(''); setError(''); setRevealed(null);
+    setPaymentRequestId(null);
+  }
+  function recordPayment(request) {
+    setPaymentRequestId(request.id);
+    setEditing(false);
+    setNotice('');
+    setError('');
+    setRevealed(null);
   }
   function hideSavedAccount() {
     restoreSavedRevealFocus.current = true;
@@ -266,7 +324,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   async function confirm() {
     if (!action || running.current || lifetime.current?.aborted) return;
     const revealSaved = action.kind === 'reveal_saved_account';
-    if (revealSaved && document.hidden) return;
+    if ((action.kind === 'reveal' || revealSaved) && document.hidden) return;
     running.current = true;
     setBusy(true);
     const signal = lifetime.current;
@@ -284,11 +342,13 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
           onAttemptChange(action.input.event_id, null);
           onAmountChange('');
         }
-        if (action.kind === 'resolve' || action.kind === 'request') onPayoutChange?.();
+        if (['resolve', 'request', 'approve', 'settle'].includes(action.kind)) onPayoutChange?.(action.kind);
         setNotice(action.kind === 'request'
           ? (result.recovered ? 'The original payout request was found in payout history.'
             : result.notified ? 'Payout request saved and sent to 4M admin.' : 'Payout request saved. 4M can view it in payout requests.')
-          : action.kind === 'resolve' ? 'Payout status updated.' : action.kind === 'record_interim' ? 'Interim payment recorded.'
+          : action.kind === 'approve' ? 'Payout approved and awaiting payment.'
+          : action.kind === 'settle' ? 'Payout settled.'
+          : action.kind === 'resolve' ? 'Payout request cancelled.' : action.kind === 'record_interim' ? 'Interim payment recorded.'
           : action.kind === 'remove_interim' ? 'Interim payment removed.' : 'Banking details updated.');
         setRefresh(n => n + 1);
       }
@@ -296,6 +356,10 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
     } catch (failure) {
       if (!signal.aborted) {
         if (failure instanceof PayoutSubmissionUnconfirmed) onAttemptChange(action.input.event_id, action);
+        if (['approve', 'settle'].includes(action.kind)) {
+          setRefresh(n => n + 1);
+          onPayoutChange?.();
+        }
         setError(failure.message || 'The secure action could not be completed.');
         setAction(null);
       }
@@ -307,11 +371,30 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
 
   if (!answer) return <RecordLoading label="Loading secure payout details…" />;
   if (!data) return <section role="alert"><p>{answer.error}</p><button className="ap-secondary" onClick={() => setRefresh(n => n + 1)}>Retry secure payouts</button></section>;
+  const recordedEdit = ['record_interim', 'remove_interim'].includes(action?.kind);
+  const locked = Boolean(action) || Boolean(paymentRequest) || busy;
+  const verification = action && <div className="lw-review" ref={focusSavedPanel} tabIndex={-1}>
+    <h3>{recordedEdit ? 'Review recorded payout' : `Verify to ${action.purpose}`}</h3>
+    {action.kind === 'approve' && <p>Approve {rand(action.request.amount)} for {action.request.event_name}. The request will move to Pending payouts.</p>}
+    {action.kind === 'settle' && <p>Record the completed transfer of {rand(action.input.amount)} for {action.request.event_name} and settle the request.</p>}
+    {action.kind === 'request' && <p>Request {rand(action.input.amount)} to {action.destination} for manual processing.</p>}
+    {recordedEdit ? <>
+      <p>{action.kind === 'record_interim' ? 'Record this completed bank payment' : 'Remove this recorded payment'} · {rand(action.input.amount)}</p>
+      <div className="lw-actions"><button className="ap-primary" disabled={busy} onClick={confirm}>{busy ? 'Saving…' : 'Confirm recorded payout change'}</button>
+        <button className="ap-secondary" disabled={busy} onClick={() => setAction(null)}>Cancel</button></div>
+    </> : <FreshPreviewVerification key={action.purpose} client={client} actorId={session.user.id} purpose={action.purpose}
+      onVerified={confirm} onCancel={() => {
+        if (running.current) return;
+        if (action.kind === 'reveal_saved_account') hideSavedAccount();
+        else setAction(null);
+      }} allowEnrollment />}
+  </div>;
+
   return <div className="po-details">
     {notice && <p role="status">{notice}</p>}{error && <p role="alert">{error}</p>}
-    <section className="lw-editor po-banking" data-private="true">
+    {showRequestTools && <section className="lw-editor po-banking" data-private="true">
       <header className="po-section-header"><div><h2><Landmark size={19} />Payout banking details</h2><p>{formatBankingDestination(data.banking)}</p></div>
-        {!editing && !action && !busy && <div className="lw-actions">
+        {!editing && !locked && <div className="lw-actions">
           {canRevealSaved && !revealedSaved && <button ref={focusSavedRevealTrigger} type="button" className="ap-secondary" onClick={() => review({
             kind: 'reveal_saved_account', purpose: 'view saved banking details', lastFour: data.banking.last_four,
             input: { expected_version: data.banking.version },
@@ -324,23 +407,9 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
       {!editing && !action && <p className="po-private"><LockKeyhole size={14} />Existing requests keep the bank account confirmed at submission.</p>}
       {revealedSaved && <ConfidentialBankingDetails title="Confidential saved banking details" details={revealedSaved}
         focusPanel={focusSavedPanel} onHide={hideSavedAccount} />}
-      {action && <div className="lw-review" ref={focusSavedPanel} tabIndex={-1}>
-        <h3>{['record_interim','remove_interim'].includes(action.kind) ? 'Review recorded payout' : `Verify to ${action.purpose}`}</h3>
-        {action.kind === 'resolve' && action.input.status === 'paid' && <p>Continue once the bank transfer has completed. This records {rand(action.request.amount)} in the payout ledger for {action.request.event_name}. Use this request as the payout record for the transfer.</p>}
-        {action.kind === 'request' && <p>Request {rand(action.input.amount)} to {action.destination} for manual processing.</p>}
-        {['record_interim','remove_interim'].includes(action.kind) ? <>
-          <p>{action.kind === 'record_interim' ? 'Record this completed bank payment' : 'Remove this recorded payment'} · {rand(action.input.amount)}</p>
-          <div className="lw-actions"><button className="ap-primary" disabled={busy} onClick={confirm}>{busy ? 'Saving…' : 'Confirm recorded payout change'}</button>
-            <button className="ap-secondary" disabled={busy} onClick={()=>setAction(null)}>Cancel</button></div>
-        </> : <FreshPreviewVerification key={action.purpose} client={client} actorId={session.user.id} purpose={action.purpose}
-          onVerified={confirm} onCancel={() => {
-            if (running.current) return;
-            if (action.kind === 'reveal_saved_account') hideSavedAccount();
-            else setAction(null);
-          }} allowEnrollment />}
-      </div>}
-    </section>
-    {uncertain && !action && !editing && <section className="lw-editor" aria-label="Previous payout request">
+      {!isRequestAction && verification}
+    </section>}
+    {showRequestTools && uncertain && !action && !editing && <section className="lw-editor" aria-label="Previous payout request">
       <h2>Previous payout request</h2>
       <p>Reviewed amount {rand(uncertain.input.amount)} to {uncertain.destination}.</p>
       {!sameAttempt && <p>Enter the original amount to retry this request.</p>}
@@ -349,37 +418,60 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         <button type="button" className="ap-secondary" disabled={busy || !sameAttempt} onClick={() => recheck(true)}>Retry same payout request</button>
       </div>
     </section>}
-    {!editing && !action && <EventPayoutForm client={client} organisationId={organisationId} data={data} onReview={review}
+    {showRequestTools && !editing && !action && !paymentRequest && <EventPayoutForm client={client} organisationId={organisationId} data={data} onReview={review}
       selectedEventId={selectedEventId} amount={amount} onAmountChange={onAmountChange} onEventChange={onEventChange}
       uncertain={uncertain} locked={busy} />}
     <section className="lw-editor po-history" ref={historyPanel} tabIndex={-1} aria-label="Payout request history">
-      <header className="po-section-header"><div><h2><History size={19} />Request history</h2><p>4M processes bank transfers manually.</p></div>
-      <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => { setRevealed(null); setRefresh(n => n + 1); onPayoutChange?.(); }}><RefreshCw size={15} />Refresh requests</button></header>
-      {reviewTarget && !data.requests.some(row => row.id === reviewTarget.id && row.status === 'pending') && <p role="status">This request is no longer pending. Refresh the pending list to see any changes.</p>}
+      <header className="po-section-header"><div><h2><History size={19} />{view === 'pending' ? 'Approved requests' : view === 'settled' ? 'Payment details' : 'Request history'}</h2>
+        {view !== 'settled' && <p>4M processes bank transfers manually.</p>}</div>
+      <button className="ap-secondary" ref={focusRefreshButton} disabled={locked} onClick={() => {
+        restoreRefreshFocus.current = true;
+        setRevealed(null);
+        setRefresh(n => n + 1);
+        onPayoutChange?.();
+      }}><RefreshCw size={15} />Refresh requests</button></header>
+      {reviewTarget && !rows.some(isSelected) && <p role="status">This request has changed status. Check the payout tabs for its current stage.</p>}
+      {isRequestAction && verification}
+      {paymentRequest && <PayoutPaymentForm request={paymentRequest} onReview={review} onCancel={() => setPaymentRequestId(null)} focusPanel={focusSavedPanel} />}
       {revealedRequest && <ConfidentialBankingDetails title="Confidential payout destination" details={revealed.details}
         description={`${revealedRequest.event_name} · ${rand(revealedRequest.amount)} · Account ending ${revealedRequest.last_four}`}
         onHide={() => setRevealed(null)} />}
-      {data.requests.length > 0 && <div className="po-scroll"><table aria-label="Organiser payout requests">
-        <thead><tr>{table.headers}{data.canProcess && <th scope="col">Actions</th>}</tr></thead>
-        <tbody>{table.order(data.requests).map(request => <tr key={request.id} tabIndex={-1} data-highlighted={reviewTarget?.id === request.id && request.status === 'pending'}>
-          <td><strong>{request.event_name}</strong><small>{financeDate(request.created_at)}</small></td>
-          <td><strong>{rand(request.amount)}</strong></td>
-          <td>Ending {request.last_four}{request.account_changed && request.status === 'pending' && <small>The saved account changed or was removed. This request still uses its original banking details. Confirm the account with the organisation before paying, or cancel the request and ask the organisation to submit it again.</small>}</td>
-          <td><span className={"ap-status ap-status--" + (request.status === 'pending' ? 'warning' : request.status === 'paid' ? 'positive' : 'neutral')}>{request.status}</span></td>
-          {data.canProcess && <td>{request.status === 'pending' && <div className="fo-report-actions">
-            <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'reveal', purpose: 'view banking details', input: { request_id: request.id } })}>Reveal</button>
-            {payoutHold(data.checks.get(Number(request.event_id))) ? <small>{payoutHold(data.checks.get(Number(request.event_id)))}</small>
-              : <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'mark this payout paid', request, input: { request_id: request.id, status: 'paid' } })}>Mark paid</button>}
-            <button className="ap-secondary" disabled={Boolean(action) || busy} onClick={() => review({ kind: 'resolve', purpose: 'cancel this payout request', input: { request_id: request.id, status: 'cancelled' } })}>Cancel request</button>
-          </div>}</td>}</tr>)}</tbody></table></div>}
-      {!data.requests.length && <p>No payout requests yet.</p>}
+      {rows.length > 0 && <div className="po-scroll"><table aria-label="Organiser payout requests">
+        <thead><tr>{table.headers}{showRowActions && <th scope="col">Actions</th>}</tr></thead>
+        <tbody>{table.order(rows).map(request => {
+          const active = isActivePayoutRequest(request.status);
+          const hold = active && payoutHold(data.checks.get(Number(request.event_id)));
+          const status = payoutState[request.status];
+          return <tr key={request.id} tabIndex={-1} data-highlighted={isSelected(request)}>
+            <td><strong>{request.event_name}</strong><small>Requested {financeDate(request.created_at)}</small></td>
+            <td><strong>{rand(displayedAmount(request))}</strong>{request.status === 'paid' && <small>Requested {rand(request.amount)}</small>}</td>
+            <td>Ending {request.last_four}{request.account_changed && active && <small>The saved account changed or was removed. Confirm the original account with the organisation before paying, or cancel the request and ask for a new one.</small>}</td>
+            <td><span className={`ap-status ap-status--${status?.tone || 'neutral'}`}>{status?.label || request.status}</span>
+              {request.status === 'approved' && request.approved_at && <small>Approved {financeDate(request.approved_at)}</small>}
+              {request.status === 'paid' && request.resolved_at && <small>Paid {financeDate(request.resolved_at)}</small>}</td>
+            {showRowActions && <td>{active && <>
+              <div className="fo-report-actions">
+                {request.status === 'pending'
+                  ? <button type="button" className="ap-primary" disabled={locked || Boolean(hold)} onClick={() => review({
+                    kind: 'approve', purpose: 'approve this payout', request, input: { request_id: request.id },
+                  })}>Approve payout</button>
+                  : <button type="button" className="ap-primary" disabled={locked || Boolean(hold)} onClick={() => recordPayment(request)}>Record payout</button>}
+                <button type="button" className="ap-secondary" disabled={locked} onClick={() => review({ kind: 'reveal', purpose: 'view banking details', input: { request_id: request.id } })}>Reveal</button>
+                <button type="button" className="ap-secondary" disabled={locked} onClick={() => review({ kind: 'resolve', purpose: 'cancel this payout request', input: { request_id: request.id, status: 'cancelled' } })}>Cancel request</button>
+              </div>
+              {hold && <small>{hold}</small>}
+            </>}</td>}
+          </tr>;
+        })}</tbody></table></div>}
+      {!rows.length && <p>No payout requests {visibleStatus ? 'in this stage.' : 'yet.'}</p>}
     </section>
   </div>;
 }
 
 export default function PayoutRequestWorkspace({ client, session, permissions, scopeId, refreshRevision = 0, initialEventId, initialOrganisationId,
-  pendingCount, pendingRevision, onPayoutChange }) {
+  view, queue, onPayoutChange }) {
   const [reviewTarget, setReviewTarget] = useState(null);
+  const [stageNotice, setStageNotice] = useState('');
   const scope = payoutScope(session, permissions, scopeId);
   const [reply, setReply] = useState(null);
   const [organisation, setOrganisation] = useState(() => String(initialOrganisationId || ''));
@@ -387,25 +479,38 @@ export default function PayoutRequestWorkspace({ client, session, permissions, s
   const [attempts, setAttempts] = useState(() => new Map());
   const [retry, setRetry] = useState(0);
   const platformPicker = scope?.platform && !scope.organisationId;
+  const showPicker = platformPicker && view === 'requests';
   const userId = session?.user?.id;
   const requestKey = `${userId}:${retry}:${refreshRevision}`;
   const replyForScope = reply?.key === requestKey ? reply : null;
   useEffect(() => {
-    if (!platformPicker) return;
+    if (!showPicker) return;
     const controller = new AbortController();
     verifyPayoutIdentity(client, { user: { id: userId } }, controller.signal)
       .then(() => fetchAllRows(() => client.from('organisations').select('id,name').eq('status','approved').order('name').order('id')))
       .then(rows => { if (!controller.signal.aborted) setReply({ key: requestKey, rows }); })
       .catch(error => { if (!controller.signal.aborted) setReply({ key: requestKey, error: error.message }); });
     return () => controller.abort();
-  }, [client, platformPicker, requestKey, userId]);
+  }, [client, showPicker, requestKey, userId]);
   if (!scope) return <section className="ap-section"><h1>Payouts</h1><p>Select an organisation you own or administer.</p></section>;
-  const selected = scope.organisationId || replyForScope?.rows?.find(row => row.id === organisation)?.id;
+  const selected = scope.organisationId || reviewTarget?.organisationId
+    || (showPicker ? replyForScope?.rows?.find(row => row.id === organisation)?.id : null);
   const linkedEvent = reviewTarget?.eventId ?? (!initialOrganisationId || selected === initialOrganisationId ? initialEventId : null);
   function reviewRequest(row) {
-    setOrganisation(row.organisationId);
+    setStageNotice('');
+    setOrganisation(row.organisation_id);
     setEventDraft(null);
-    setReviewTarget({ id: row.id, eventId: row.eventId });
+    setReviewTarget({ id: row.id, eventId: row.event_id, organisationId: row.organisation_id, status: row.status });
+  }
+  function payoutChanged(action) {
+    if (platformPicker && action === 'approve') {
+      setStageNotice('Payout approved. It is now in Pending payouts.');
+      setReviewTarget(null);
+    } else if (platformPicker && action === 'settle') {
+      setStageNotice('Payment recorded. The payout is now in Settled payouts.');
+      setReviewTarget(null);
+    }
+    onPayoutChange?.();
   }
   const draftKey = JSON.stringify([userId, selected, linkedEvent]);
   const draft = eventDraft?.key === draftKey ? eventDraft : null;
@@ -421,9 +526,9 @@ export default function PayoutRequestWorkspace({ client, session, permissions, s
   }
   return <section className="fo-root po-workspace">
     <header className="fo-heading"><div><p className="ap-kicker">Money / Payouts</p><h1>Organiser payouts</h1></div></header>
-    {platformPicker && replyForScope?.rows && <PendingPayouts key={pendingCount ?? 'unavailable'} client={client} userId={userId} organisations={replyForScope.rows}
-      count={pendingCount} requestIds={pendingRevision} onReview={reviewRequest} onRefresh={onPayoutChange} />}
-    {platformPicker && <div className="po-picker">
+    {stageNotice && <p role="status">{stageNotice}</p>}
+    {platformPicker && view && <PayoutStageQueue view={view} queue={queue} onReview={reviewRequest} onRefresh={payoutChanged} />}
+    {showPicker && <div className="po-picker">
       <div><h2>Organisation</h2><p>Manage banking, event balances and payout history.</p></div>
       <label className="lw-field"><span className="ap-visually-hidden">Organisation</span>
         <SearchableDropdown value={organisation} onChange={event => { setReviewTarget(null); setEventDraft(null); setOrganisation(event.target.value); }} disabled={!replyForScope?.rows}>
@@ -431,11 +536,11 @@ export default function PayoutRequestWorkspace({ client, session, permissions, s
         </SearchableDropdown>
       </label>
     </div>}
-    {platformPicker && !replyForScope && <p role="status">Loading organisations…</p>}
-    {platformPicker && replyForScope?.error && <p role="alert">{replyForScope.error} <button className="ap-secondary" onClick={() => setRetry(n => n + 1)}>Retry organisations</button></p>}
+    {showPicker && !replyForScope && <p role="status">Loading organisations…</p>}
+    {showPicker && replyForScope?.error && <p role="alert">{replyForScope.error} <button className="ap-secondary" onClick={() => setRetry(n => n + 1)}>Retry organisations</button></p>}
     {selected && <OrganisationPayouts key={`${userId}:${scopeId}:${scope.platform}:${selected}:${reviewTarget?.id || ''}`} client={client} session={session}
-      organisationId={selected} platform={scope.platform} revision={refreshRevision}
-      reviewTarget={String(reviewTarget?.eventId) === String(eventId) ? reviewTarget : null} onPayoutChange={onPayoutChange}
+      organisationId={selected} platform={scope.platform} revision={refreshRevision} view={view}
+      reviewTarget={String(reviewTarget?.eventId) === String(eventId) ? reviewTarget : null} onPayoutChange={payoutChanged}
       selectedEventId={eventId} amount={draft?.amount || ''} uncertain={attempts.get(attemptKey(eventId))}
       onEventChange={id => setEventDraft({ key:draftKey, eventId:id, amount:'' })}
       onAmountChange={value => setEventDraft({ key:draftKey, eventId, amount:value })} onAttemptChange={updateAttempt} />}

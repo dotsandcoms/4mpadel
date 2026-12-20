@@ -124,6 +124,7 @@ select pg_temp.check_true((select count(*)=1 from activity where actor='admin'),
 insert into banking_private.payout_requests(event_id) values(1);
 update public.player_ranking_points set points=60;
 select pg_temp.denied(format('select public.sign_off_event_settlement(1,%L)',:'token'),'review changed');
+select pg_temp.denied($q$update banking_private.payout_requests set status='approved' where event_id=1$q$,'on hold');
 select pg_temp.denied($q$update banking_private.payout_requests set status='paid' where event_id=1$q$,'on hold');
 update banking_private.payout_requests set status='cancelled' where event_id=1;
 select public.sign_off_event_settlement(1,public.event_settlement_status('{1}')->0->>'review_key');
@@ -144,6 +145,7 @@ select pg_temp.check_true(public.event_settlement_status('{2}')->0->>'hold'='ran
 update public.rankedin_results_cache set rankedin_id='12' where event_id=2;
 select public.sign_off_event_settlement(2,public.event_settlement_status('{2}')->0->>'review_key');
 insert into banking_private.payout_requests(event_id) values(2);
+update banking_private.payout_requests set status='approved' where event_id=2;
 update public.rankedin_results_cache set winners='[{"resultSource":"rankedin-standings","winners":"B"}]' where event_id=2;
 select pg_temp.check_true(public.event_settlement_status('{2}')->0->>'hold'='signoff','changed winners require a new review');
 select public.sign_off_event_settlement(2,public.event_settlement_status('{2}')->0->>'review_key');

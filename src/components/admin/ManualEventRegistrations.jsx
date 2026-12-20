@@ -45,7 +45,7 @@ import { downloadEventFinanceWorkbook } from '../../utils/eventFinanceExport';
 import { eventFeeBps, eventRefundFeeBps, eventFeeLedgerRows, formatEventFee, registrationFinanceAmounts } from '../../utils/registrationFinance';
 import { buildEventReceiptReport } from '../../utils/eventReceiptReport';
 import { useAdminPermissions } from '../../hooks/useAdminPermissions';
-import { organisationBanking, formatBankingDestination } from '../../utils/organisationBanking';
+import { formatBankingDestination, isActivePayoutRequest, organisationBanking } from '../../utils/organisationBanking';
 import BankingVerification from './BankingVerification';
 import OrganisationBankingDetails from './OrganisationBankingDetails';
 import OrganisationPayoutRequests from './OrganisationPayoutRequests';
@@ -258,6 +258,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [payoutRequestAmount, setPayoutRequestAmount] = useState('');
     const [payoutBanking, setPayoutBanking] = useState(null);
     const [payoutBankingError, setPayoutBankingError] = useState('');
+    const [payoutRequestBlocked, setPayoutRequestBlocked] = useState('');
     const [payoutBankingConfirmed, setPayoutBankingConfirmed] = useState(false);
     const [payoutVerification, setPayoutVerification] = useState(false);
     const [payoutRequestId, setPayoutRequestId] = useState(null);
@@ -294,11 +295,19 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     useEffect(() => {
         if (!payoutModalOpen || !event?.organisation_id) return;
         let active = true;
-        organisationBanking('summary', event.organisation_id).then(data => {
-            if (active) setPayoutBanking(data);
+        Promise.all([
+            organisationBanking('summary', event.organisation_id),
+            organisationBanking('list', event.organisation_id, { event_id: event.id }),
+        ]).then(([banking, history]) => {
+            if (!active) return;
+            if (!Array.isArray(history?.requests)) throw new Error('Payout request status could not be verified.');
+            const existing = history.requests.find(row => row.id !== payoutRequestId && isActivePayoutRequest(row.status));
+            setPayoutRequestBlocked(existing?.status === 'approved' ? 'This event already has an approved payout awaiting payment.'
+                : existing ? 'This event already has a payout request awaiting approval.' : '');
+            setPayoutBanking(banking);
         }).catch(error => { if (active) setPayoutBankingError(error.message); });
         return () => { active = false; };
-    }, [payoutModalOpen, event?.organisation_id]);
+    }, [payoutModalOpen, event?.organisation_id, event?.id, payoutRequestId]);
     const [statementSearch, setStatementSearch] = useState('');
     const [exportingFinance, setExportingFinance] = useState(false);
     const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -2713,6 +2722,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         setPayoutRequestAmount(String(maxPayoutRequest));
         setPayoutBanking(null);
         setPayoutBankingError('');
+        setPayoutRequestBlocked('');
         setPayoutBankingConfirmed(false);
         setPayoutVerification(false);
         setPayoutRequestId(crypto.randomUUID());
@@ -2729,6 +2739,11 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
 
     const handleRequestPayout = async () => {
         if (requestingPayout) return;
+        if (payoutRequestBlocked) {
+            toast.error(payoutRequestBlocked);
+            setPayoutVerification(false);
+            return;
+        }
         if (overviewStats.dueToOrg <= 0) {
             toast.error('Nothing due to organiser yet');
             return;
@@ -4288,6 +4303,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                 <div className="mb-4 space-y-3">
                                     {!event?.organisation_id ? <p role="alert" className="text-sm text-amber-300">Link this event to an organisation before requesting a payout.</p>
                                         : payoutBankingError ? <p role="alert" className="text-sm text-red-300">{payoutBankingError}</p>
+                                        : payoutRequestBlocked ? <p role="status" className="text-sm text-amber-300">{payoutRequestBlocked}</p>
                                         : !payoutBanking ? <p role="status" className="text-sm text-gray-400">Loading payout account…</p>
                                         : !payoutBanking.saved ? <OrganisationBankingDetails compact organisationId={event.organisation_id} onSaved={data => { setPayoutBanking(data); setPayoutBankingConfirmed(false); }} />
                                         : <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 space-y-2">
@@ -4302,7 +4318,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                     <button
                                         type="button"
                                         onClick={() => setPayoutVerification(true)}
-                                        disabled={requestingPayout || payoutVerification || !payoutBanking?.saved || !payoutBankingConfirmed}
+                                        disabled={requestingPayout || payoutVerification || Boolean(payoutRequestBlocked) || !payoutBanking?.saved || !payoutBankingConfirmed}
                                         className="w-full py-2.5 rounded-lg text-sm font-bold bg-padel-green text-black hover:bg-white disabled:opacity-40 inline-flex items-center justify-center gap-2"
                                     >
                                         {requestingPayout ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}
