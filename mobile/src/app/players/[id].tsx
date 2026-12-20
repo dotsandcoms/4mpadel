@@ -1,5 +1,7 @@
 import { SapaAwardList, useSapaAwards } from '@/components/players/sapa-event-points';
 import { profileRanking } from '@/lib/profile-points';
+import { fetchSapaMainPosition, type SapaMainPosition } from '@/lib/sapa-main-ranking';
+import { supabase } from '@/lib/supabase';
 import { PlayerTeamBadge } from '@/components/players/player-team-badge';
 import { PlayerMessageButton } from '@/components/messaging/entry-buttons';
 import { trackEvent } from '@/lib/analytics';
@@ -37,6 +39,7 @@ export default function PlayerProfile() {
   const [officialFip, setOfficialFip] = useState<OfficialFipProfile | null>(null);
   const [followerRefresh, setFollowerRefresh] = useState(0);
   const [liveRanking, setLiveRanking] = useState<PublicRanking | null>(null);
+  const [standing, setStanding] = useState<{ player: PublicPlayer; position: SapaMainPosition | null | undefined }>();
   const [rankingRefreshError, setRankingRefreshError] = useState(false);
   const refreshKey = useForegroundClock(5 * 60 * 1000);
   const trophies = usePlayerTrophies(player, refreshKey);
@@ -61,6 +64,14 @@ export default function PlayerProfile() {
   const gallery = [...new Set([player?.image_url, ...(player?.additional_images || [])].filter((url): url is string => !!url))];
   const savedSapaRanking = player ? sapaMainRanking(player) : null;
   useEffect(() => {
+    if (!player) return;
+    let active = true;
+    void fetchSapaMainPosition(supabase, player).then(position => {
+      if (active) setStanding({ player, position });
+    });
+    return () => { active = false; };
+  }, [player, refreshKey]);
+  useEffect(() => {
     let active = true;
     if (savedSapaRanking) void fetchPlayerRankingSnapshot(savedSapaRanking, player?.rankedin_id)
       .then(value => { if (active) { setLiveRanking(value); setRankingRefreshError(false); } })
@@ -68,8 +79,11 @@ export default function PlayerProfile() {
     return () => { active = false; };
   }, [savedSapaRanking, player?.rankedin_id, refreshKey]);
   const awards = useSapaAwards(player?.id, loading, refreshKey);
-  const sapaRanking = useMemo(() => profileRanking(awards.rows?.length ? savedSapaRanking : liveRanking || savedSapaRanking, awards.rows, refreshKey),
-    [liveRanking, savedSapaRanking, awards.rows, refreshKey]);
+  const sapaRanking = useMemo(() => {
+    if (!standing || standing.player !== player) return null;
+    // Use Career's saved baseline even if a separate provider snapshot arrives for Results.
+    return profileRanking(savedSapaRanking, awards.rows, refreshKey, standing.position);
+  }, [standing, player, savedSapaRanking, awards.rows, refreshKey]);
   const points = sapaRanking?.points;
   const displayedRanking = tab === 'Rankings' ? sapaRanking : liveRanking;
   const displayedPlayer = useMemo(() => player && displayedRanking ? {
@@ -80,7 +94,7 @@ export default function PlayerProfile() {
   const currentFipRank = fipLive?.rank || officialFip?.rank || fipLink?.fip_rank || null;
   const share = async () => { if (!player) return; try { setShareError(''); const result = await Share.share({ title: player.name, message: `${player.name} on 4M Padel\n${siteUrl(`/players?id=${player.id}`)}` }); if (result.action === Share.sharedAction) void trackEvent('share', { content_type: 'local_player', method: 'native' }); } catch { setShareError('Could not open sharing. Please try again.'); } };
   return <View style={{ flex: 1, backgroundColor: b.page }}>
-    <Stack.Screen options={{ headerShown: true, headerBackButtonDisplayMode: 'minimal', title: 'Player profile', headerTintColor: b.premium, headerStyle: { backgroundColor: b.page }, headerShadowVisible: false, headerRight: () => <Pressable accessibilityRole="button" accessibilityLabel="Share player profile" disabled={!player} onPress={share} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="share-outline" size={23} color={b.premium} /></Pressable> }} />
+    <Stack.Screen options={{ headerBackButtonDisplayMode: 'minimal', title: 'Player profile', headerTintColor: b.premium, headerStyle: { backgroundColor: b.page }, headerShadowVisible: false, headerRight: () => <Pressable accessibilityRole="button" accessibilityLabel="Share player profile" disabled={!player} onPress={share} style={{ minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' }}><Ionicons name="share-outline" size={23} color={b.premium} /></Pressable> }} />
     <ScrollView refreshControl={<RefreshControl colors={[loadingBlue]} refreshing={loading} onRefresh={load} tintColor={loadingBlue} />} contentContainerStyle={{ padding: 16, paddingBottom: safe.bottom + 24, gap: 16 }}>
       {loading && !player && <ActivityIndicator color={loadingBlue} />}
       {!!error && <View style={card}><Text accessibilityRole="alert" style={{ color: b.danger }}>{error}</Text><Pressable accessibilityRole="button" onPress={load} style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: b.accent }}>Try again</Text></Pressable></View>}
@@ -110,7 +124,7 @@ export default function PlayerProfile() {
           const skill = label === 'Skill rating';
           return <View key={label} style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 64, borderRadius: 12, backgroundColor: skill ? '#2449D8' : undefined, padding: skill ? 8 : 0 }}><Text style={{ color: skill ? '#FFFFFF' : b.premium, fontSize: 17, fontWeight: '700' }}>{value}</Text><Text style={{ color: skill ? '#FFFFFF' : b.muted, fontSize: 12, textAlign: 'center' }}>{label}</Text></View>;
         })}</View>
-        {rankingRefreshError && <Text style={{color:b.muted,fontSize:12}}>Showing saved ranking data. Pull down to refresh.</Text>}
+        {rankingRefreshError && standing?.position === undefined && <Text style={{color:b.muted,fontSize:12}}>Showing saved ranking data. Pull down to refresh.</Text>}
         {fipLink && <View style={{ ...card, backgroundColor: '#EAF0FF', borderColor: '#B7C9FF', borderWidth: 1.5, gap: 14 }}>
           <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}><Text style={{ color: '#173FB8', fontSize: 13, fontWeight: '800', letterSpacing: 1 }}>FIP PROFILE</Text><Text style={{ color: '#173FB8', fontSize: 11, fontWeight: '700', backgroundColor: '#D7E2FF', borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 }}>{fipLink.status === 'verified' ? 'Record verified' : 'Link pending'}</Text></View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

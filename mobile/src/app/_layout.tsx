@@ -241,10 +241,13 @@ function RootLayout() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="(auth)" />
         <Stack.Screen name="events/register" />
+        {/* On iOS a player link can inherit a presented sheet. Changing header visibility remounts it. */}
+        <Stack.Screen name="players/[id]" options={{ headerShown: true }} />
         <Stack.Screen name="notification-settings" options={{ headerShown: false }} />
         <Stack.Screen
           name="search"
           options={{
+            headerShown: Platform.OS !== 'web',
             presentation: 'formSheet',
             sheetAllowedDetents: [0.62, 1],
             sheetGrabberVisible: true,

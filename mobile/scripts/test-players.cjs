@@ -109,7 +109,7 @@ test('profile totals count current confirmed awards once and preserve the publis
  assert.equal(profilePoints(base, [award, other], now), 362);
  assert.equal(profilePoints(base, [award, other], Date.parse('2027-01-01T12:00:00Z')), 312);
 });
-test('public profile combines SAPA awards with standings, keeps rank and opens award history', async () => {
+test('public profile uses Career standings in the summary and Rankings while counting each award once', async () => {
  const React = require('react');
  const { create, act } = require('react-test-renderer');
  const native = Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View']
@@ -118,6 +118,10 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
  const earlier = { ...latest, eventId: '610', eventName: 'Winter Open', date: '2026-12-05', position: '2nd', points: 180 };
  let awards = [latest, earlier];
  let refreshKey = Date.parse('2026-12-19T12:00:00Z');
+ const edition = '2026-12-14';
+ let reviewed = null;
+ let position = { playerId: '42', edition, category: 'men', rank: 116, points: 492 };
+ const positions = [];
  const requests = [];
  const player = { id: '42', name: 'Fixture Player', category: "Men's Open", rankings: [
   { org: 'SAPA ranking', ranking_id: 15809, age_group: 'Men-Main', match_type: 'Men-Doubles', rank: '1043', points: '12',
@@ -125,7 +129,13 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
  ] };
  const modules = {
   react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'react-native': native,
-  '@/lib/supabase': { supabase: { rpc: async (name, { p_player_id }) => {
+  '@/lib/sapa-main-ranking': load('src/lib/sapa-main-ranking.ts', {}),
+  '@/lib/supabase': { supabase: { rpc: async (name, { p_player_id, p_category }) => {
+   if (name === 'get_public_native_sapa_main_ranking_player') return { data: reviewed };
+   if (name === 'get_public_sapa_profile_position') {
+    positions.push([p_player_id, p_category]);
+    return { data: await position };
+   }
    requests.push([name, p_player_id]);
    return { data: awards };
   } } },
@@ -148,7 +158,7 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0 }) },
   '@expo/vector-icons': { Ionicons: 'Ionicons' },
   '@/lib/players': { ...players, fetchPublicPlayer: async () => player },
-  '@/lib/player-results': { fetchPlayerRankingSnapshot: async ranking => ranking, trophySeason: () => 2026 },
+  '@/lib/player-results': { fetchPlayerRankingSnapshot: async ranking => ({ ...ranking, rank: 900, points: 75 }), trophySeason: () => 2026 },
   '@/hooks/use-foreground-clock': { useForegroundClock: () => refreshKey },
   '@/hooks/use-player-trophies': { usePlayerTrophies: () => [] },
   '@/lib/player-fip-link': { fetchMyFipLink: async () => null },
@@ -165,7 +175,9 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   const overview = text();
   assert.ok(overview.includes('SAPA points'));
   assert.ok(overview.includes('492'));
-  assert.ok(overview.includes('#1043'));
+  assert.ok(overview.includes('#116'));
+  assert.ok(!overview.includes('#1043'));
+  assert.deepEqual(positions, [['42', 'men']]);
   assert.ok(overview.includes('LATEST SAPA AWARD'));
   assert.ok(overview.includes('300 pts'));
   assert.ok(overview.includes('Intermediate · 1st · 2026-12-19'));
@@ -184,21 +196,25 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   assert.ok(text().includes('+180 pts'));
   assert.ok(text().includes('492'));
   assert.ok(text().includes('492 pts'));
+  assert.equal(text().filter(value => value === '#116').length, 2);
   assert.ok(!viewAll());
   assert.equal(requests.length, 1);
 
   awards = [latest];
+  position = { ...position, rank: 187, points: 312 };
   refreshKey += 300_000;
   await act(async () => tab('Overview').props.onPress());
   assert.ok(text().includes(latest.eventName));
   assert.ok(text().includes('312'));
-  assert.ok(text().includes('#1043'));
+  assert.ok(text().includes('#187'));
+  assert.ok(!text().includes('#1043'));
   assert.ok(!viewAll());
   assert.equal(requests.length, 2);
   await act(async () => tab('Rankings').props.onPress());
   const expand = profile.root.findAllByType('Pressable').find(node => node.props.accessibilityState?.expanded === false);
   await act(async () => expand.props.onPress());
   const expanded = text();
+  assert.equal(expanded.filter(value => value === '#187').length, 2);
   assert.ok(expanded.includes('312 pts'));
   assert.ok(expanded.includes('+300 pts'));
   const results = expanded.slice(expanded.indexOf('TOURNAMENT RESULTS') + 1, expanded.indexOf('Done'));
@@ -207,11 +223,29 @@ test('public profile combines SAPA awards with standings, keeps rank and opens a
   await act(async () => tab('Gallery').props.onPress());
   assert.ok(text().includes('312'));
   awards = [];
+  position = null;
   refreshKey += 300_000;
   await act(async () => tab('Overview').props.onPress());
   assert.ok(text().includes('12'));
   assert.ok(!text().includes('312'));
   assert.ok(!text().includes(latest.eventName));
+  assert.ok(text().includes('#1043'));
+  let finish;
+  position = new Promise(resolve => { finish = resolve; });
+  refreshKey += 300_000;
+  await act(async () => tab('Gallery').props.onPress());
+  reviewed = { men: { edition, row: { playerId: '42', rank: 91, points: 515 } } };
+  refreshKey += 300_000;
+  await act(async () => tab('Overview').props.onPress());
+  await act(async () => finish({ playerId: '42', edition, category: 'men', rank: 187, points: 312 }));
+  assert.ok(text().includes('#91'));
+  assert.ok(text().includes('515'));
+  reviewed.men.row = null;
+  refreshKey += 300_000;
+  await act(async () => tab('Rankings').props.onPress());
+  assert.ok(text().includes('Unranked'));
+  assert.ok(!text().includes('#1043'));
+  assert.equal(positions.length, 4);
  } finally {
   if (profile) await act(async () => profile.unmount());
   global.IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;

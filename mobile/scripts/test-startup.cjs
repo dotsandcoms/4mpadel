@@ -106,6 +106,13 @@ test('session restoration preserves first-install onboarding and unsigned users 
   assert.equal(await app.resolve(true, null), '/(auth)/sign-in'); assert.equal(app.calls.length, 0);
 });
 
+test('search and player links start with visible native headers before a sheet can remount', () => {
+  const layout = fs.readFileSync('src/app/_layout.tsx', 'utf8');
+  assert.match(layout, /name="search"\s+options=\{\{\s*headerShown: Platform\.OS !== 'web'/);
+  assert.match(layout, /name="players\/\[id\]"\s+options=\{\{\s*headerShown: true/);
+  assert.doesNotMatch(fs.readFileSync('src/app/players/[id].tsx', 'utf8'), /headerShown:/);
+});
+
 test('the root shows retry when session restoration never completes', async () => {
   const h = boot(new Promise(() => {}));
   h.start(); await flush(); [...h.timers.values()][0](); await flush();

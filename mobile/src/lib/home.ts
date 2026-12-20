@@ -1,8 +1,7 @@
 import type { PlayerRow } from './profile';
 import { calendarPublicationFilter, eventPromotionFilter, southAfricanEventDay } from './event-publication';
 import {
-  publishedSapaMainPosition, rankingRows, recalculatedSapaMainPosition, resolveSapaMainRanking,
-  sapaMainCategory, withSapaMainRanking, type SapaPlayer,
+  fetchSapaMainPosition, rankingRows, resolveSapaMainRanking, withSapaMainRanking,
 } from './sapa-main-ranking';
 import { loadProfilePoints } from './website/sapa-event-points';
 import { profileRanking } from './profile-points';
@@ -351,25 +350,6 @@ export function isEventLive(event: Pick<CalendarEvent, 'start_date' | 'end_date'
   return now.getTime() >= start.getTime() && now.getTime() <= end.getTime();
 }
 
-async function fetchSapaMainPosition(player: SapaPlayer & { id: number | string }) {
-  const category = sapaMainCategory(player);
-  const playerId = String(player.id);
-  if (!category || !/^[1-9]\d{0,18}$/.test(playerId) || (typeof player.id === 'number' && !Number.isSafeInteger(player.id))) return undefined;
-  const read = async (name: string, params: Record<string, string>) => {
-    try {
-      const response = await supabase.rpc(name, params);
-      return response.error ? null : response.data;
-    } catch {
-      return null;
-    }
-  };
-  const reviewed = await read('get_public_native_sapa_main_ranking_player', { p_player_id: playerId });
-  const published = publishedSapaMainPosition(playerId, category, reviewed);
-  if (published !== undefined) return published;
-  const recalculated = await read('get_public_sapa_profile_position', { p_player_id: playerId, p_category: category });
-  return recalculatedSapaMainPosition(playerId, category, recalculated);
-}
-
 export async function fetchPlayer(email: string, strict = false): Promise<Omit<ProfilePlayer, 'winLoss'> | null> {
   try {
     const { data, error } = await supabase
@@ -385,24 +365,20 @@ export async function fetchPlayer(email: string, strict = false): Promise<Omit<P
     if (!data.id) return profile;
     const [awards, position] = await Promise.all([
       loadProfilePoints(supabase, String(data.id)).catch(() => []),
-      fetchSapaMainPosition(data),
+      fetchSapaMainPosition(supabase, data),
     ]);
     // players.points already includes confirmed awards. Rebuild the breakdown
     // from the independent provider row so an award is never counted twice.
     const rows = rankingRows(data.rankings);
     const base = resolveSapaMainRanking({ ...data, rankings: rows })?.row ?? null;
-    const awarded = profileRanking(base, awards, Date.now());
-    let displayed = awarded;
-    if (awarded && awarded !== base) profile.points = Number(awarded.points);
+    const displayed = profileRanking(base, awards, Date.now(), position);
+    if (displayed && displayed !== base && displayed.points != null) profile.points = Number(displayed.points);
     if (position) {
       const division = position.category === 'men' ? 'Men-Main' : 'Women-Main';
       profile.rank_label = String(position.rank);
-      profile.points = position.points;
       profile.sapa_main_label = `SAPA ${division}`;
-      displayed = { age_group: division, ...awarded, rank: position.rank, points: position.points };
     } else if (position === null) {
       profile.rank_label = null;
-      if (awarded) displayed = { ...awarded, rank: undefined };
     }
     if (!displayed || displayed === base) return profile;
     const rankings = base ? rows.map(row => row === base ? displayed : row)

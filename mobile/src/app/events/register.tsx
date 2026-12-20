@@ -390,7 +390,7 @@ function RegistrationFlow() {
         <ActionButton label="Return to event" secondary disabled={busy} onPress={() => router.back()} />
         <Text style={{ color: brand.faint, fontSize: 12 }}>Reference: {reference}</Text>
       </> : event && !loading && event.sapa_rules_status === 'pending' ? <>
-        <Notice title="Awaiting organiser confirmation">Registration is on hold until the organiser accepts the host agreement.</Notice>
+        <Notice title="Pending approval" />
         <ActionButton label="Return to event" onPress={() => router.replace({ pathname: '/events/[id]', params: { id } })} />
       </> : event && !loading && payOnly && selected.length > 0 && selected.every(id => registrationPaymentClosed(event, divisions.find(d => d.id === id))) ? <>
         <Notice title="Payments closed">Payments have closed. Contact the organiser about your outstanding entry fees.</Notice>

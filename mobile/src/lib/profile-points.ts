@@ -1,4 +1,5 @@
 import type { PublicRanking } from './players';
+import type { SapaMainPosition } from './sapa-main-ranking';
 import type { EventAward } from './website/sapa-event-points';
 
 const label = (s?: string) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -9,9 +10,18 @@ function day(value?: string) {
   return parts ? [parts[3], parts[2].padStart(2, '0'), parts[1].padStart(2, '0')].join('-') : date.slice(0, 10);
 }
 
-// Keep the official total intact. Only add the improvement from confirmed
-// 4M results missing from the provider's counted tournament breakdown.
-export function profileRanking(ranking: PublicRanking | null, awards: EventAward[] | undefined, now: number): PublicRanking | null {
+export function profileRanking(
+  ranking: PublicRanking | null, awards: EventAward[] | undefined, now: number, position?: SapaMainPosition | null,
+): PublicRanking | null {
+  // Build the breakdown from the original provider results. The standings total already includes awards.
+  const combined = withAwards(ranking, awards, now);
+  if (position === undefined) return combined;
+  if (position === null) return combined && { ...combined, rank: undefined };
+  const division = position.category === 'men' ? 'Men-Main' : 'Women-Main';
+  return { age_group: division, ...combined, rank: position.rank, points: position.points };
+}
+
+function withAwards(ranking: PublicRanking | null, awards: EventAward[] | undefined, now: number): PublicRanking | null {
   const base = ranking?.points;
   if (!awards?.length) return ranking;
   // South Africa is UTC+2 year-round. Keep the ISO day independent of device locale.
