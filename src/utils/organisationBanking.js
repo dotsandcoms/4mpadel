@@ -1,5 +1,8 @@
 import { supabase } from '../supabaseClient';
 
+export const MAX_PAYOUT_PAID_AMOUNT = 99_999_999.99;
+export const isActivePayoutRequest = status => status === 'pending' || status === 'approved';
+
 // No banking values may be logged, persisted in browser storage, or sent to emails.
 export async function organisationBanking(action, organisationId, data = {}) {
     const result = await supabase.rpc('organisation_banking', {
@@ -14,6 +17,7 @@ export async function organisationBanking(action, organisationId, data = {}) {
             'Save banking details', 'This event', 'This organisation', 'This request',
             'Enter a valid', 'Check the bank', 'Payout request does not match',
             'Only pending requests', 'Secure banking is temporarily',
+            'Organiser payment is on hold.', 'The event organisation changed.',
         ];
         throw new Error(safe.some(prefix => message.startsWith(prefix))
             ? message : 'Secure banking is unavailable. Please try again or contact 4M support.');

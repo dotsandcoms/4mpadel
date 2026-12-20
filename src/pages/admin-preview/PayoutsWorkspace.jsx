@@ -12,6 +12,8 @@ import { loadRecordedPayouts, filterRecordedPayouts } from './payoutsData.js';
 import RecordLoading from './RecordLoading.jsx';
 import DatePicker from './DatePicker.jsx';
 import PayoutRequestWorkspace from './PayoutRequestWorkspace.jsx';
+import { verifyPayoutIdentity } from './payoutOperations.js';
+import { organisationBanking } from './reviewOrganisationBanking.js';
 import './FinanceOverview.css';
 import './LicensesWorkspace.css';
 
@@ -97,15 +99,48 @@ export default function PayoutsWorkspace(props) {
   const view = selection?.link === link ? selection.view : (initialOrganisationId || initialEventId) ? 'requests' : 'recorded';
   const setView = next => setSelection({ link, view: next });
   const platform = canReadFinanceOverview(props.session, props.permissions, props.scopeId);
-  const requestView = () => <PayoutRequestWorkspace key={link} client={supabase} {...props} initialEventId={initialEventId} initialOrganisationId={initialOrganisationId} />;
+  const client = props.client || supabase;
+  const userId = props.session?.user?.id;
+  const [revision, setRevision] = useState(0);
+  const [snapshot, setSnapshot] = useState(null);
+  const queueKey = JSON.stringify([userId, revision, props.refreshRevision, props.pendingRevision]);
+  const queue = snapshot?.key === queueKey && snapshot.client === client ? snapshot : null;
+  useEffect(() => {
+    if (!platform) return;
+    const controller = new AbortController();
+    const save = data => {
+      if (!controller.signal.aborted) setSnapshot({ key: queueKey, client, ...data });
+    };
+    verifyPayoutIdentity(client, { user: { id: userId } }, controller.signal)
+      .then(() => organisationBanking('list_payouts', null, {}, client))
+      .then(result => {
+        if (result?.can_process !== true || !Array.isArray(result.requests)) throw new Error('Payout list unavailable.');
+        save({ requests: result.requests });
+      })
+      .catch(() => save({ error: true }));
+    return () => controller.abort();
+  }, [client, platform, queueKey, userId, view]);
+  const refreshPayouts = () => {
+    setRevision(value => value + 1);
+    props.onPayoutChange?.();
+  };
+  const requestView = stage => <PayoutRequestWorkspace key={`${link}:${stage}`} {...props} client={client}
+    view={stage} queue={queue} onPayoutChange={platform ? refreshPayouts : props.onPayoutChange}
+    initialEventId={initialEventId} initialOrganisationId={initialOrganisationId} />;
   if (!platform) return requestView();
+  const approvedCount = queue?.requests?.filter(row => row.status === 'approved').length;
+  const requestCount = queue?.requests?.filter(row => row.status === 'pending').length ?? props.pendingCount;
   return <div className="fo-root">
     <nav className="fo-report-actions" aria-label="Payout views">
       <button data-tour-tab="Recorded payouts" type="button" className="ap-secondary" aria-pressed={view === 'recorded'} onClick={() => setView('recorded')}>Recorded payouts</button>
       <button data-tour-tab="Payout requests" type="button" className="ap-secondary" aria-pressed={view === 'requests'} onClick={() => setView('requests')}>
-        Payout requests<PendingTabCount count={props.pendingCount} />
+        Payout requests<PendingTabCount count={requestCount} description="awaiting approval" />
       </button>
+      <button data-tour-tab="Pending payouts" type="button" className="ap-secondary" aria-pressed={view === 'pending'} onClick={() => setView('pending')}>
+        Pending payouts<PendingTabCount count={approvedCount} description="awaiting payment" />
+      </button>
+      <button data-tour-tab="Settled payouts" type="button" className="ap-secondary" aria-pressed={view === 'settled'} onClick={() => setView('settled')}>Settled payouts</button>
     </nav>
-    {view === 'recorded' ? <RecordedPayouts {...props} /> : requestView()}
+    {view === 'recorded' ? <RecordedPayouts {...props} /> : requestView(view)}
   </div>;
 }

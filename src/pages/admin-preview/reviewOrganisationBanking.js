@@ -19,6 +19,7 @@ export async function organisationBanking(action, organisationId, data = {}, cli
             'Save banking details', 'This event', 'This organisation', 'This request',
             'Enter a valid', 'Check the bank', 'Payout request does not match',
             'Only pending requests', 'Secure banking is temporarily',
+            'Organiser payment is on hold.', 'The event organisation changed.',
         ];
         throw reject(safe.some(prefix => message.startsWith(prefix))
             ? message : 'Secure banking is unavailable. Please try again or contact 4M support.');

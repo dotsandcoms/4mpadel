@@ -37,6 +37,7 @@
 .po-queue { padding-block: 0; }
 .po-queue .po-section-header { padding-block: 15px; }
 .po-queue h2 svg { color: var(--ap-warning); }
+.po-queue[data-stage="settled"] h2 svg { color: var(--ap-positive); }
 .po-queue > :is(p,.ap-record-loading) { padding-bottom: 16px; }
 .po-queue ul { list-style: none; padding: 0; }
 .po-queue li {

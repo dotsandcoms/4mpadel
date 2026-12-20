@@ -487,7 +487,9 @@ export const pageGuide = {
   payouts: {
     'Payout views': tabs('Payout views', {
       'Recorded payouts': 'Check payments already recorded against an organiser and event. Open the reference for supporting details.',
-      'Payout requests': 'Choose the organisation to review available funds, banking information and earlier requests.',
+      'Payout requests': 'Review and approve requests from organisers. Approved requests move to Pending payouts.',
+      'Pending payouts': 'Review the approved request and its banking destination. After paying, enter the amount you transferred.',
+      'Settled payouts': 'Check the amount paid and the settlement date for each completed request.',
     }),
     'Recorded payouts': [
       ['[aria-label="Search recorded payouts"]', 'Find a payout', 'Search by event, organiser, note or reference. Check the payment date range if the record is missing.'],
@@ -499,9 +501,9 @@ export const pageGuide = {
       ['.po-picker', 'Choose an organisation', 'Check which organisation will receive payment before selecting an event or reviewing the account.'],
       ['.po-banking h3', 'Verify banking details', 'Check the saved destination with the organiser. Keep account details private and review any replacement carefully.'],
       ['.po-settlement .lw-field', 'Choose an event', 'Select the event to load its settlement and the amount available to request.'],
-      ['.po-totals', 'Read the balance', 'Compare previous payouts and pending requests with the remaining amount before entering a new request.'],
+      ['.po-totals', 'Read the balance', 'Check the remaining amount before entering a new request.'],
       ['.po-settlement input[type="number"]', 'Enter an amount', 'Check the maximum available, the amount requested and the destination before confirming.'],
-      ['.po-history h3', 'Check earlier requests', 'Look for a pending or completed request for this event before retrying a payment.'],
+      ['.po-history h2', 'Check earlier requests', 'Check the request status before retrying a payment.'],
     ],
   },
   reports: {
