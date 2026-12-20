@@ -93,7 +93,7 @@ export function ProfileHero({ player, stats, fipLinked = false, followerRefreshK
       <View className="mt-3 rounded-xl bg-court-surface px-3 py-2.5">
         <View className="mb-2 flex-row flex-wrap items-center justify-between">
           <Text className="text-[11px] font-bold text-court-muted">SAPA Career</Text>
-          {stats ? (
+          {stats?.savedAt ? (
             <Text className="text-[11px] text-court-muted">
               Matches as of {new Date(stats.savedAt).toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' })}
             </Text>

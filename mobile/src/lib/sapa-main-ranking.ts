@@ -1,7 +1,9 @@
 /** National summary statistics must never use the editable active-ranking fields. */
 export type SapaPlayer = { rankings?: unknown; gender?: unknown; category?: unknown };
 type Row = Record<string, unknown>;
-export type SapaMainRanking = { row: Row; label: 'SAPA Men-Main' | 'SAPA Women-Main'; gender: 'men' | 'women'; rank: number | null; points: number | null };
+type SapaMainCategory = 'men' | 'women';
+type SapaMainPosition = { category: SapaMainCategory; rank: number; points: number };
+export type SapaMainRanking = { row: Row; label: 'SAPA Men-Main' | 'SAPA Women-Main'; gender: SapaMainCategory; rank: number | null; points: number | null };
 const text = (value: unknown) => String(value ?? '').trim().toLowerCase();
 const genderOf = (value: unknown): 'men' | 'women' | null => {
   const label = text(value);
@@ -58,4 +60,42 @@ export function resolveSapaMainRanking(player: SapaPlayer | null | undefined): S
 export function withSapaMainRanking<T extends SapaPlayer>(player: T) {
   const main = resolveSapaMainRanking(player);
   return { ...player, rank_label: main?.rank != null ? String(main.rank) : null, points: main?.points ?? null, sapa_main_label: main?.label ?? null };
+}
+
+export function sapaMainCategory(player: SapaPlayer): SapaMainCategory | undefined {
+  return genderOf(player.gender) || genderOf(player.category) || resolveSapaMainRanking(player)?.gender;
+}
+
+function record(value: unknown): Row | undefined {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Row : undefined;
+}
+
+function editionDate(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
+function rankingPosition(playerId: string, category: SapaMainCategory, value: unknown): SapaMainPosition | undefined {
+  const row = record(value);
+  if (!row || row.playerId !== playerId) return undefined;
+  const { rank, points } = row;
+  if (typeof rank !== 'number' || !Number.isSafeInteger(rank) || rank <= 0
+    || typeof points !== 'number' || !Number.isFinite(points) || points < 0) return undefined;
+  return { category, rank, points };
+}
+
+/** Null represents an active reviewed edition without a row for this player. */
+export function publishedSapaMainPosition(playerId: string, category: SapaMainCategory, response: unknown) {
+  const edition = record(record(response)?.[category]);
+  if (!edition || !editionDate(edition.edition)) return undefined;
+  const { row } = edition;
+  if (row === null) return null;
+  return rankingPosition(playerId, category, row);
+}
+
+export function recalculatedSapaMainPosition(playerId: string, category: SapaMainCategory, response: unknown) {
+  const row = record(response);
+  if (row?.category !== category || !editionDate(row.edition)) return undefined;
+  return rankingPosition(playerId, category, row);
 }

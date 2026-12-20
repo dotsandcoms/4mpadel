@@ -5,6 +5,7 @@ import { clearDraftText, loadDraftText, saveDraftText } from './profile-draft-st
 import type { Session, User } from '@supabase/supabase-js';
 
 import { parseMatchDate, type PlayerMatch } from './matches';
+import { readPlayerNativeCareer } from './player-completed-matches';
 import { collectSignupDevice, resolveSignupSource } from './signup-source';
 import { supabase } from './supabase';
 import { birthDateError, type PlaytomicExtraction } from './profile-details';
@@ -235,7 +236,8 @@ export type PlayerRow = {
 };
 
 export type ProfileStats = {
-  savedAt: string;
+  savedAt: string | null;
+  archivedPlayed: number;
   matchCount: number;
   played: number;
   wins: number;
@@ -371,14 +373,36 @@ async function readCareer(player: CareerOwner, includeMatches: boolean) {
 }
 
 export async function fetchProfileStats(player: CareerOwner): Promise<ProfileStats | null> {
-  const record = await readCareer(player, false);
-  if (!record) return null;
-  const { wins, losses, savedAt } = record;
+  const [archive, nativeResult] = await Promise.all([
+    readCareer(player, false),
+    readPlayerNativeCareer(supabase, player.id).then(
+      career => ({ career, error: null }),
+      (error: unknown) => ({ career: null, error }),
+    ),
+  ]);
+  if (!archive && nativeResult.error) throw nativeResult.error;
+  const native = nativeResult.career;
+  const nativePlayedAt = native?.playedAt;
+  const archiveSavedAt = archive?.savedAt;
+  const savedAt = nativePlayedAt && (!archiveSavedAt || Date.parse(nativePlayedAt) > Date.parse(archiveSavedAt))
+    ? nativePlayedAt : archiveSavedAt ?? null;
+  if (!archive && !native?.lastFive.length) return null;
+  const archivedPlayed = (archive?.wins ?? 0) + (archive?.losses ?? 0);
+  const wins = (archive?.wins ?? 0) + (native?.wins ?? 0);
+  const losses = (archive?.losses ?? 0) + (native?.losses ?? 0);
   const played = wins + losses;
+  const archiveForm = archivedPlayed > 0
+    ? (player.match_form ?? '').toUpperCase().split(/[\s/,]+/).flatMap(token => /^[WL]+$/.test(token) ? [...token] : [])
+      .filter((mark): mark is 'W' | 'L' => mark === 'W' || mark === 'L')
+    : [];
+  let lastFive = archiveForm.slice(0, 5);
+  if (native?.lastFive.length) {
+    // The archive has form marks without dates, so only merge a known ordering.
+    const newForm = archivedPlayed === 0 || (native.oldestRecentAt && Date.parse(native.oldestRecentAt) > Date.parse(archiveSavedAt));
+    lastFive = newForm ? [...native.lastFive, ...archiveForm].slice(0, 5) : [];
+  }
   return {
-    savedAt, matchCount: played, played, wins, losses,
-    lastFive: (player.match_form ?? '').toUpperCase().split(/[\s/,]+/).flatMap(token => /^[WL]+$/.test(token) ? [...token] : [])
-      .filter((mark): mark is 'W' | 'L' => mark === 'W' || mark === 'L').slice(0, 5),
+    savedAt, archivedPlayed, matchCount: played, played, wins, losses, lastFive,
     winRatio: played > 0 ? Math.round((wins / played) * 1000) / 10 : 0,
   };
 }

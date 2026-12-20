@@ -22,6 +22,10 @@ export type PlayerCompletedMatch = {
   resultSummary: CompletedMatchScore | null;
 };
 
+type NativeCareer = {
+  wins: number; losses: number; lastFive: ('W' | 'L')[];
+  playedAt: string | null; oldestRecentAt: string | null;
+};
 export type PlayerCompletedMatches = { playerId: string; matches: PlayerCompletedMatch[] };
 
 type ResultResponse = { data: unknown; error?: unknown };
@@ -29,6 +33,7 @@ type ResultRequest = PromiseLike<ResultResponse> & { abortSignal?: (signal: Abor
 type ResultClient = {
   rpc(name: 'get_public_player_competition_results' | 'get_public_player_completed_matches', args: { p_player_id: string }): ResultRequest;
 };
+const competitionResultsRpc = 'get_public_player_competition_results';
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -36,6 +41,11 @@ const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:
 function record(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : null;
+}
+
+function missingRoutine(error: unknown) {
+  const code = record(error)?.code;
+  return code === 'PGRST202' || code === '42883';
 }
 
 function exactId(value: unknown): value is string {
@@ -80,6 +90,37 @@ function decodeMatch(raw: unknown): PlayerCompletedMatch {
     playerTeam, winnerTeam, retired, sets, resultSummary };
 }
 
+function decodeCareer(raw: unknown): NativeCareer {
+  const career = record(raw);
+  if (!career) throw new Error('Invalid 4M career record.');
+  const { wins, losses, lastFive, playedAt, oldestRecentAt } = career;
+  const validDate = (date: unknown): date is string =>
+    typeof date === 'string' && timestamp.test(date) && Number.isFinite(Date.parse(date));
+  if (typeof wins !== 'number' || typeof losses !== 'number'
+    || ![wins, losses, wins + losses].every(total => Number.isSafeInteger(total) && total >= 0)
+    || !Array.isArray(lastFive) || lastFive.length !== Math.min(wins + losses, 5)
+    || !lastFive.every(result => result === 'W' || result === 'L')
+    || (playedAt !== null && !validDate(playedAt))
+    || (oldestRecentAt !== null
+      && (!validDate(oldestRecentAt) || playedAt === null || Date.parse(oldestRecentAt) > Date.parse(playedAt)))
+    || (playedAt !== null && wins + losses === 0)) {
+    throw new Error('Invalid 4M career record.');
+  }
+  return { wins, losses, lastFive, playedAt, oldestRecentAt };
+}
+
+export async function readPlayerNativeCareer(client: ResultClient, playerId: number) {
+  const id = Number.isSafeInteger(playerId) ? String(playerId) : null;
+  if (!exactId(id)) return null;
+  const { data, error } = await client.rpc(competitionResultsRpc, { p_player_id: id });
+  if (missingRoutine(error)) return null;
+  if (error) throw new Error('The 4M career record could not be loaded.');
+  if (data === null) return null;
+  const result = record(data);
+  if (result?.playerId !== id) throw new Error('Invalid 4M career record.');
+  return result.career === undefined ? null : decodeCareer(result.career);
+}
+
 export async function readPlayerCompletedMatches(
   client: ResultClient, playerId?: string | number | null, signal?: AbortSignal,
 ): Promise<PlayerCompletedMatches | null | undefined> {
@@ -89,8 +130,7 @@ export async function readPlayerCompletedMatches(
     const request = client.rpc(name, { p_player_id: id });
     return signal && request.abortSignal ? request.abortSignal(signal) : request;
   };
-  const missingRoutine = (error: unknown) => ['PGRST202', '42883'].some(code => record(error)?.code === code);
-  let response = await read('get_public_player_competition_results');
+  let response = await read(competitionResultsRpc);
   if (!signal?.aborted && missingRoutine(response.error)) response = await read('get_public_player_completed_matches');
   if (signal?.aborted) return null;
   const { data, error } = response;
