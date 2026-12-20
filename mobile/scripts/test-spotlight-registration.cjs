@@ -10,8 +10,9 @@ function load(file, dependencies = {}, globals = {}) {
   return mod.exports;
 }
 const publication = load('src/lib/event-publication.ts');
+const homeFeed = load('src/lib/home-feed.ts');
 const home = load('src/lib/home.ts', {
-  './event-publication': publication, './home-feed': load('src/lib/home-feed.ts'),
+  './event-publication': publication, './home-feed': homeFeed,
   '@/lib/event-rules': load('src/lib/event-rules.ts'),
 });
 const { registrationStates, resolveFeaturedCta, selectSpotlightEvents, eventCardTags } = home;
@@ -57,6 +58,58 @@ test('registration deadlines do not hide an existing payment or entry', () => {
 });
 test('finished events show results', () => {
   assert.equal(cta({ end_date: '2000-01-01', isRegistered: true }).label, 'View results');
+});
+
+test('Spotlight shows event details while the organiser agreement is pending', () => {
+  const now = Date.parse('2027-01-10T09:00:00Z');
+  const event = {
+    ...base,
+    start_date: '2027-02-05',
+    end_date: '2027-02-07',
+    registration_closes_at: '2027-02-04T12:00:00Z',
+    featured_event: true,
+    sapa_rules_status: 'pending',
+  };
+  assert.deepEqual(Array.from(selectSpotlightEvents([event], now), row => row.id), [event.id]);
+  assert.equal(resolveFeaturedCta(event, now).action, 'view');
+  assert.equal(resolveFeaturedCta({ ...event, hasEntryBalance: true }, now).action, 'view');
+  assert.equal(homeFeed.spotlightCountdown(event, now).label, 'Awaiting organiser confirmation');
+  assert.equal(homeFeed.spotlightCountdown(event, now).target, null);
+  assert.equal(selectSpotlightEvents([event], Date.parse('2027-02-08T07:00:00Z')).length, 0);
+});
+
+test('Spotlight and search use Calendar publication rules for event discovery', async () => {
+  const calls = [];
+  const supabase = { from(table) {
+    assert.equal(table, 'calendar');
+    const filters = [];
+    calls.push(filters);
+    return {
+      select(columns) { filters.push(columns); return this; },
+      or(filter) { filters.push(filter); return this; },
+      eq() { return this; },
+      neq() { return this; },
+      gte() { return this; },
+      lte() { return this; },
+      order() { return this; },
+      limit() { return this; },
+      then(resolve, reject) { return Promise.resolve({ data: [] }).then(resolve, reject); },
+    };
+  } };
+  const api = load('src/lib/home.ts', {
+    './event-publication': publication, './home-feed': homeFeed, '@/lib/supabase': { supabase },
+  });
+  await api.fetchFeatured(true);
+  await api.fetchSearchEvents(true);
+  await api.fetchSearchEvents(true, true);
+
+  assert.equal(calls.length, 5);
+  for (const call of [calls[0], calls[1], calls[3], calls[4]]) {
+    assert.ok(call.includes(publication.calendarPublicationFilter));
+  }
+  assert.match(calls[0][0], /\bsapa_rules_status\b/);
+  assert.ok(calls[2].includes('sanction_status.eq.approved,sanction_status.is.null'));
+  assert.ok(!calls[2].includes(publication.calendarPublicationFilter));
 });
 
 test('live and finished Spotlight actions override entry and balance actions at SAST event times', () => {
