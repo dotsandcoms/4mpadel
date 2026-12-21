@@ -97,7 +97,7 @@ const blankForm = {
     contact_details: '', organiser_phone: '', organiser_email: '', other_info: '',
 };
 
-const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, organisation = null, organisationClubs, editingEvent = null, initialDate, beforeSave, theme, renderEditor }) => {
+const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, organisation = null, organisationClubs, editingEvent = null, existingDivisions, initialDate, beforeSave, theme, renderEditor }) => {
     const previewTheme = theme === 'preview';
     const organisationBound = previewTheme && Boolean(organisation?.id);
     const mutationLock = useRef(false);
@@ -105,6 +105,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     const [saveError, setSaveError] = useState('');
     const onClose = () => { if (!mutationLock.current) closeRequested?.(); };
     const [step, setStep] = useState(1);
+    const [divisionSetup, setDivisionSetup] = useState(false);
     const [form, setForm] = useState(blankForm);
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState('');
@@ -126,6 +127,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     const clubs = organisationBound ? organisationClubs || [] : publicClubs;
 
     const isEditing = !!editingEvent?.id;
+    const savedPaymentMethod = editingEvent?.payment_method || (editingEvent?.allow_payments === false ? 'free' : 'platform');
     const policy = tournamentPolicy(form.ranking?.name ?? editingEvent?.sapa_status, editingEvent, organisation);
     const sendRules = policy.sendRules && (editingEvent?.sapa_rules_status !== 'accepted'
         || editingEvent.rules_regs !== form.other_info.trim()
@@ -139,6 +141,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     useEffect(() => {
         if (!isOpen) return;
         setStep(1);
+        setDivisionSetup(false);
         setShowCode(false);
         setSavedDetails(null);
         setFieldErrors({});
@@ -222,7 +225,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     }, []);
 
     useEffect(() => {
-        if (!isOpen || !editingEvent?.id || editingEvent?._quickDivision) return undefined;
+        if (!isOpen || !editingEvent?.id || existingDivisions || editingEvent?._quickDivision) return undefined;
         let cancelled = false;
         supabase
             .from('tournament_divisions')
@@ -242,7 +245,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 }
             });
         return () => { cancelled = true; };
-    }, [isOpen, editingEvent]);
+    }, [isOpen, editingEvent, existingDivisions]);
 
     useEffect(() => {
         if (!isOpen) return undefined;
@@ -661,7 +664,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 gender: 'Mixed', scoring_point: 'golden', is_active: true, sort_order: 0,
             };
             let divisionId = editingEvent?._quickDivision?.id || null;
-            if (isEditing && !divisionId) {
+            if (isEditing && !divisionId && !existingDivisions) {
                 const { data } = await supabase
                     .from('tournament_divisions')
                     .select('id')
@@ -673,7 +676,16 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             }
             if (divisionId) {
                 await checkpoint();
-                const query = supabase.from('tournament_divisions').update(division).eq('id', divisionId);
+                const original = editingEvent._quickDivision;
+                const changes = existingDivisions ? {
+                    ...ranking.division,
+                    ...(policy.licence != null && { license_required: policy.licence }),
+                    name: division.name,
+                    ...(form.format !== (editingEvent.default_match_format || original.format || 'TBC') && { format: division.format }),
+                    ...(fee !== Number(original.entry_fee ?? editingEvent.entry_fee ?? 0) && { entry_fee: fee }),
+                    ...(division.entry_limit !== Number(editingEvent.max_players ?? editingEvent.max_teams_capacity ?? 8) && { entry_limit: division.entry_limit }),
+                } : division;
+                const query = supabase.from('tournament_divisions').update(changes).eq('id', divisionId);
                 const { data, error } = await query.eq('event_id', eventId).select('id').single();
                 if (error || String(data?.id) !== String(divisionId)) throw error || new Error('Could not verify the division update.');
             } else {
@@ -722,6 +734,51 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         } finally {
             mutationLock.current = false;
             setSaving(false);
+        }
+    };
+
+    const addDivision = async (event) => {
+        event.preventDefault();
+        if (mutationLock.current || failedWrite.current) return;
+        const fields = new FormData(event.currentTarget);
+        const name = String(fields.get('name')).trim();
+        if (!name || existingDivisions.some(row => row.name?.trim().toLowerCase() === name.toLowerCase())) {
+            setSaveError(name ? 'A division with this name already exists.' : 'Enter a division name.');
+            return;
+        }
+        mutationLock.current = true;
+        setSaving(true);
+        setSaveError('');
+        let added = false;
+        try {
+            const authorised = await beforeSave({ operation: 'add-division', event: editingEvent });
+            if (authorised === false) throw new Error('Adding a division was not authorised.');
+            await authorised?.verifyContinuing?.();
+            const { error } = await supabase.from('tournament_divisions').insert({
+                event_id: editingEvent.id,
+                name,
+                format: fields.get('format'),
+                entry_fee: Number(fields.get('fee')),
+                entry_limit: editingEvent.max_players ?? editingEvent.max_teams_capacity ?? null,
+                gender: 'Mixed',
+                scoring_point: 'golden',
+                license_required: tournamentPolicy(editingEvent.sapa_status, editingEvent, organisation).licence
+                    ?? editingEvent._quickDivision?.license_required ?? editingEvent.license_required_default ?? false,
+                is_active: true,
+                sort_order: Math.max(-1, ...existingDivisions.map(row => row.sort_order ?? 0)) + 1,
+            });
+            if (error) throw error;
+            added = true;
+        } catch (error) {
+            setSaveError(error.message || 'Unable to add the division.');
+        } finally {
+            mutationLock.current = false;
+            setSaving(false);
+        }
+        if (added) {
+            onSaved?.({ eventId: editingEvent.id, eventName: editingEvent.event_name });
+            toast.success(`${name} division added`);
+            onClose();
         }
     };
 
@@ -775,12 +832,12 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             <div className="flex max-h-[94vh] w-full max-w-5xl overflow-hidden rounded-2xl border border-white/10 bg-[#0a0a0a] shadow-2xl">
                 <div className="flex min-w-0 flex-1 flex-col">
                     <header className="flex items-center justify-between border-b border-white/10 px-5 py-4 sm:px-6">
-                        <div><h2 id="quick-event-title" className="text-xl font-bold text-white">{isEditing ? 'Edit quick event' : 'Create quick event'}</h2><p className="mt-0.5 text-xs text-gray-400">Step {step} of 5 — {STEPS[step - 1]}</p></div>
+                        <div><h2 id="quick-event-title" className="text-xl font-bold text-white">{isEditing ? 'Edit quick event' : 'Create quick event'}</h2><p className="mt-0.5 text-xs text-gray-400">{divisionSetup ? 'Divisions' : `Step ${step} of 5 — ${STEPS[step - 1]}`}</p></div>
                         {tour}
                         <button type="button" onClick={onClose} aria-label="Close quick event builder" className="flex h-11 w-11 items-center justify-center rounded-full text-gray-400 hover:bg-white/5 hover:text-white focus-visible:ring-2 focus-visible:ring-padel-green"><X size={20} /></button>
                     </header>
 
-                    <nav aria-label="Quick event steps" className="flex items-center gap-2 overflow-x-auto border-b border-white/5 px-5 py-4 sm:px-6">
+                    {!divisionSetup && <nav aria-label="Quick event steps" className="flex items-center gap-2 overflow-x-auto border-b border-white/5 px-5 py-4 sm:px-6">
                         {STEPS.map((label, index) => {
                             const stepNumber = index + 1;
                             const Icon = STEP_ICONS[index];
@@ -800,11 +857,35 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                                 </button>
                             );
                         })}
-                    </nav>
+                    </nav>}
                     {organisation && editingEvent?.sanction_status === 'pending' && <div className="px-6">
                         <OrganiserReviewBanner events={[editingEvent]} />
                     </div>}
-                    <main className="flex-1 overflow-y-auto px-5 py-6 sm:px-6">
+                    {divisionSetup ? <main className="flex-1 overflow-y-auto px-5 py-6 sm:px-6">
+                        <h3 className="mb-2 font-bold text-white">Existing divisions</h3>
+                        {existingDivisions.length ? <ul className="mb-5 space-y-1 text-sm text-gray-300">
+                            {existingDivisions.map(row => <li key={row.id}>{row.name}{(row.is_active === false || row.cancelled_at) && ' (inactive)'}</li>)}
+                        </ul> : <p className="mb-5 text-sm text-gray-400">No divisions yet.</p>}
+                        <form onSubmit={addDivision} className="space-y-4">
+                            <div><label htmlFor="quick-add-division-name" className={labelClass}>Division name *</label><input id="quick-add-division-name" name="name" required className={inputClass} /></div>
+                            <div><label htmlFor="quick-add-division-format" className={labelClass}>Format *</label><select id="quick-add-division-format" name="format" defaultValue={editingEvent.default_match_format || 'TBC'} className={inputClass}>
+                                {[...new Set([...FORMATS, editingEvent.default_match_format].filter(Boolean))].map(format => <option key={format}>{format}</option>)}
+                            </select></div>
+                            {savedPaymentMethod !== 'free' && <div>
+                                <label htmlFor="quick-add-division-fee" className={labelClass}>Price per player (R) *</label>
+                                <input id="quick-add-division-fee" name="fee" type="number" min="0" max="99999999.99" step="0.01" required defaultValue={editingEvent._quickDivision?.entry_fee ?? editingEvent.entry_fee ?? ''} className={inputClass} />
+                            </div>}
+                            <p className="text-sm text-gray-400">Save division closes the editor. Save any changes to the event separately.</p>
+                            {saveError && <p role="alert" className="text-red-300">{saveError}</p>}
+                            <div className="flex gap-3">
+                                <button type="button" className="ap-secondary" disabled={saving} onClick={() => { setDivisionSetup(false); setSaveError(''); }}>Back to event</button>
+                                <button type="submit" className="ap-primary" disabled={saving}>{saving ? 'Adding division…' : 'Save division'}</button>
+                            </div>
+                        </form>
+                    </main> : <main className="flex-1 overflow-y-auto px-5 py-6 sm:px-6">
+                        {existingDivisions && !editingEvent.is_weekly && <div className="mb-5">
+                            <button type="button" className="ap-secondary" disabled={saving} onClick={() => { setSaveError(''); setDivisionSetup(true); }}>Add division</button>
+                        </div>}
                         {step === 1 && <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                             <div><label htmlFor="quick-event-event-name" className={labelClass}>Event name *</label><input id="quick-event-event-name" value={form.event_name} onChange={(e) => update('event_name', e.target.value)} className={fieldClass('event_name')} {...fieldA11y('event_name')} />{renderFieldError('event_name')}</div>
                             <div className="relative" ref={organiserSearchRef}>
@@ -917,7 +998,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
 
                         {step === 2 && <div className="space-y-6">
                             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                <div><label htmlFor="quick-event-division" className={labelClass}>Division *</label><input id="quick-event-division" value={form.division_name} onChange={(e) => update('division_name', e.target.value)} className={fieldClass('division_name')} {...fieldA11y('division_name')} />{renderFieldError('division_name')}</div>
+                                <div><label htmlFor="quick-event-division" className={labelClass}>{existingDivisions?.length > 1 ? 'Primary division' : 'Division'} *</label><input id="quick-event-division" value={form.division_name} onChange={(e) => update('division_name', e.target.value)} className={fieldClass('division_name')} {...fieldA11y('division_name')} />{renderFieldError('division_name')}</div>
                                 <div><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
                             </div>
                             {previewTheme && <div>
@@ -1018,13 +1099,13 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                                     </section>}
                                 </div>
                             )}
-                    </main>
+                    </main>}
 
-                    {saveError && <p role="alert" className="px-6 py-3 text-red-300">{saveError}</p>}
-                    <footer className="flex items-center justify-between gap-3 border-t border-white/10 px-5 py-4 sm:px-6">
+                    {!divisionSetup && saveError && <p role="alert" className="px-6 py-3 text-red-300">{saveError}</p>}
+                    {!divisionSetup && <footer className="flex items-center justify-between gap-3 border-t border-white/10 px-5 py-4 sm:px-6">
                         <button type="button" onClick={step === 1 ? onClose : () => setStep((current) => current - 1)} className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-white/10 px-4 text-sm font-bold text-gray-300 hover:bg-white/5">{step === 1 ? 'Cancel' : <><ArrowLeft size={16} /> Back</>}</button>
                         {step < 5 ? <button type="button" onClick={next} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110">Continue <ArrowRight size={16} /></button> : <button type="button" data-tour="quick-save" onClick={save} disabled={saving} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-padel-green px-5 text-sm font-black text-black hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50">{saving ? <Loader2 size={17} className="animate-spin" /> : <Trophy size={17} />}{saving ? (isEditing ? 'Saving changes…' : 'Creating event…') : sendRules ? 'List and send agreement' : needs4MReview ? (editingEvent?.sanction_status === 'pending' ? 'Update submission' : 'Submit for SAPA review') : isEditing ? 'Save quick event' : 'Create quick event'}</button>}
-                    </footer>
+                    </footer>}
                 </div>
             </div>
         </div>

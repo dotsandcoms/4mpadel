@@ -6,6 +6,7 @@ import { supabase } from '../../supabaseClient';
 import { EditorFrame } from './AdvancedEventDetailsDialog.jsx';
 import RecordLoading from './RecordLoading.jsx';
 import { hasPendingDivisionAmendment } from './eventAdvancedGuard.js';
+import { primaryQuickDivision } from './quickEventEditing.js';
 import { canOpenHostTournamentEditor, loadOrganisationHostEditor, reloadSavedOrganisationHostEvent, verifyOrganisationHostBuilder, verifyOrganisationHostEdit } from './organisationHostEvents.js';
 
 export default function OrganisationHostEventEditor({
@@ -51,7 +52,7 @@ export default function OrganisationHostEventEditor({
     <p role="status">This event has a division amendment awaiting review. Check the request under Pending decisions before editing.</p>
   </EditorFrame>;
   const editingEvent = initialSnapshot?.event.is_quick_event
-    ? { ...initialSnapshot.event, _quickDivision: initialSnapshot.divisions[0] }
+    ? { ...initialSnapshot.event, _quickDivision: primaryQuickDivision(initialSnapshot.divisions) }
     : initialSnapshot?.event;
 
   const beforeSave = async context => {
@@ -79,6 +80,7 @@ export default function OrganisationHostEventEditor({
 
   return <Builder isOpen theme="preview" tour={<RecordTour name="Event setup" />} initialDate={initialDate} organisation={capability.organisation} organisationClubs={capability.clubs}
     editingEvent={editingEvent} reviewedWeeklySeries={snapshot?.siblings} beforeSave={beforeSave}
+    {...(useQuick && { existingDivisions: snapshot?.divisions })}
     {...(!useQuick && { reloadSavedEvent, allowWeeklyDrafts: true, weeklyDraft, initialTeamLeague, initialSection, nativeTournamentOnly: fromEventManager })}
     onSaved={result => {
       saved.current = useQuick;
