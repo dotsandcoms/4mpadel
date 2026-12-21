@@ -1,6 +1,7 @@
 import { readAll } from './playersData.js';
 import { entityEqual } from './organisationFederationData.js';
 import { loadEventAdvancedSnapshot } from './eventAdvancedGuard.js';
+import { primaryQuickDivision } from './quickEventEditing.js';
 import { isLinkedWeeklyEvent } from '../../utils/calendarWeeklySeries.js';
 
 const eventId = value => Number.isSafeInteger(Number(value)) && Number(value) > 0 ? Number(value) : null;
@@ -67,7 +68,6 @@ export async function loadOrganisationHostEditor({ client, event, organisationId
     || snapshot.event.is_quick_event !== event.is_quick_event || snapshot.event.club_id !== event.club_id || !access.isCurrent())) {
     throw new Error('The event or its host changed. Refresh and reopen its details.');
   }
-  if (snapshot?.event.is_quick_event && snapshot.divisions.length !== 1) throw new Error('Quick editing requires exactly one existing division.');
   return { capability, snapshot };
 }
 
@@ -105,7 +105,7 @@ export async function verifyOrganisationHostEdit({ client, organisationId, snaps
   const divisionIds = new Set(snapshot.divisions.map(row => String(row.id)));
   if ((context.divisions || []).some(row => row.id && !divisionIds.has(String(row.id)))
     || (context.removedDivisionIds || []).some(id => !divisionIds.has(String(id)))
-    || (event.is_quick_event && !divisionIds.has(String(context.event?._quickDivision?.id)))) {
+    || (event.is_quick_event && !sameId(context.event?._quickDivision?.id, primaryQuickDivision(snapshot.divisions)?.id))) {
     throw new Error('A division is outside this event.');
   }
 }
