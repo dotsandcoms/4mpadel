@@ -78,6 +78,7 @@ test('reopening the FIP Players shortcut restores Discover and clears the previo
   '@/hooks/use-tab-scene-padding': { useTabScenePadding: () => 0 },
   '@/hooks/use-analytics-search': { useAnalyticsSearch() {} },
   '@/lib/analytics': { trackEvent() {} }, '@/lib/player-hub': hub,
+  '@/lib/website/mens-40-rankings': load('src/lib/website/mens-40-rankings.ts'),
   '@/theme/tokens': { lightBrand: {} },
  };
  const exports = {};
@@ -92,15 +93,21 @@ test('reopening the FIP Players shortcut restores Discover and clears the previo
  function find(tree, label) {
   if (!tree || typeof tree !== 'object') return;
   if (Array.isArray(tree)) return tree.map(child => find(child, label)).find(Boolean);
-  if (tree.props?.label === label || tree.props?.accessibilityLabel === label) return tree;
+  if (tree.type === label || tree.props?.label === label || tree.props?.accessibilityLabel === label) return tree;
   return find(tree.props?.children, label);
  }
  render();
  let tree = render();
  assert.equal(find(tree, 'Player directory').props.value, 'pro');
  find(tree, 'Players view').props.onChange('Rankings'); tree = render();
+ assert.ok(!find(tree, 'Player category').props.options.some(option => option.value === 'mens40'));
  find(tree, 'Player directory').props.onChange('4m'); tree = render();
+ assert.ok(find(tree, 'Player category').props.options.some(option => option.value === 'mens40'));
+ find(tree, 'Player category').props.onChange('mens40'); tree = render();
+ assert.equal(find(tree, 'Player category').props.value, 'mens40');
+ assert.equal(find(tree, 'LocalRankings').props.mens40, true);
  find(tree, 'Player category').props.onChange('women');
+ assert.equal(find(render(), 'LocalRankings').props.mens40, false);
  find(tree, 'Search players').props.onChangeText('Sam');
  find(tree, 'Players view').props.onChange('Following'); tree = render();
  assert.equal(find(tree, 'Players view').props.value, 'Following');

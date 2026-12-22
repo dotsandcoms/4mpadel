@@ -13,6 +13,7 @@ const sharedFrontendFiles = new Set([
   'mobile/src/lib/player-participation-archive.ts',
   'mobile/src/lib/player-upcoming-fixtures.ts',
   'mobile/src/lib/tournament-handovers.ts',
+  'mobile/src/lib/website/mens-40-rankings.ts',
   'mobile/src/lib/website/ranking-tiers.ts',
   'mobile/src/lib/website/sapa-event-points.ts',
 ]);

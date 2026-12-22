@@ -41,6 +41,7 @@ mobile/src/lib/*
 !mobile/src/lib/quick-event-points.ts
 !mobile/src/lib/website/
 mobile/src/lib/website/*
+!mobile/src/lib/website/mens-40-rankings.ts
 !mobile/src/lib/website/ranking-tiers.ts
 !mobile/src/lib/website/sapa-event-points.ts
 !mobile/src/lib/player-completed-matches.ts

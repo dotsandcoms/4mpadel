@@ -32,6 +32,7 @@ function withAwards(ranking: PublicRanking | null, awards: EventAward[] | undefi
   const counted = Array.isArray(ranking?.details) ? ranking.details.filter(Boolean) : [];
   const additions = new Map<string, EventAward>();
   for (const award of awards) {
+    if (award.rankingScope === 'mens-40-plus') continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(award.date) || award.date <= cutoff || award.date > today) continue;
     // RankedIn and 4M use unrelated event IDs. Match the public result instead.
     const included = counted.some(result => day(result.date) === award.date

@@ -15,7 +15,7 @@ const PlayerModal = ({ player, onClose, userEmail, hideSapaRankings = false }) =
     const [isLightboxOpen, setIsLightboxOpen] = useState(false);
     const [lightboxImageIdx, setLightboxImageIdx] = useState(0);
     const [activeTab, setActiveTab] = useState('info');
-    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, activeTab === 'rankings');
+    const { rankings: liveRankings, error: rankingRefreshError } = useLivePlayerRankings(player, activeTab === 'rankings', !hideSapaRankings);
 
     const [matchHistory, setMatchHistory] = useState({ upcoming: [], history: [] });
     const [loadingMatches, setLoadingMatches] = useState(false);

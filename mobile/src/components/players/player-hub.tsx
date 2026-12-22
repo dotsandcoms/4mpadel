@@ -15,6 +15,7 @@ import { usePlayerHub } from '@/hooks/use-player-hub';
 import { useTabScenePadding } from '@/hooks/use-tab-scene-padding';
 import { discoveryPlayers, filterHubPlayers, playerCountryFlag, localPlayerCountryFlag, proHubPlayer, searchProPlayers, type HubPlayer } from '@/lib/player-hub';
 import { playerPoints } from '@/lib/players';
+import { MENS_40_CATEGORY } from '@/lib/website/mens-40-rankings';
 import { HomeAction } from '@/components/home-action';
 import { TourTarget, ContextualTip } from '@/components/guided-tour';
 import { NativeSegmentedControl } from '@/components/native-segmented-control';
@@ -31,6 +32,12 @@ export default function PlayerHub() {
   const route = useRoute();
   const [view, setView] = useState<ViewName>('Discover');
   const [source, setSource] = useState('all'); const [gender, setGender] = useState('all');
+  const [mens40, setMens40] = useState(false);
+  const showLocalRankingCategories = view === 'Rankings' && source !== 'pro';
+  const playerCategories = (view === 'Rankings' ? ['men', 'women'] : ['all', 'men', 'women']).map(value => ({
+    value, label: value === 'all' ? 'All' : value === 'men' ? 'Men' : 'Women',
+  }));
+  if (showLocalRankingCategories) playerCategories.push({ value: MENS_40_CATEGORY.id, label: MENS_40_CATEGORY.label });
   const [query, setQuery] = useState('');
   const [remote, setRemote] = useState<HubPlayer[]>([]), [page, setPage] = useState(1), [more, setMore] = useState(false), [searching, setSearching] = useState(false), [searchError, setSearchError] = useState('');
   const [remoteTotal, setRemoteTotal] = useState<number | null>(null);
@@ -46,7 +53,10 @@ export default function PlayerHub() {
     if (['Discover', 'Following', 'Rankings'].includes(params.view || '')) setView(params.view as ViewName);
     if (['all', '4m', 'pro'].includes(params.source || '')) setSource(params.source!);
     if (params.query != null) setQuery(params.query);
-    if (['all', 'men', 'women'].includes(params.gender || '')) setGender(params.gender!);
+    if (['all', 'men', 'women'].includes(params.gender || '')) {
+      setGender(params.gender!);
+      setMens40(false);
+    }
   }, [route.params, params.view, params.source, params.query, params.gender, router]);
   useEffect(() => { if (view === 'Rankings') { if (source === 'all') setSource('4m'); if (gender === 'all') setGender('men'); } }, [view, source, gender]);
   const locals = state.locals;
@@ -135,6 +145,7 @@ export default function PlayerHub() {
       <TourTarget id="players.views"><NativeSegmentedControl label="Players view" variant="tabs" value={view} options={(['Discover', 'Following', 'Rankings'] as ViewName[]).map(value => ({ value, label: value }))} onChange={next => {
         void trackEvent('feature_interaction', { feature: 'player_hub', action: 'tab', selection: next.toLowerCase() });
         setView(next as ViewName); setBrowse(false);
+        if (next !== 'Rankings') setMens40(false);
         if (next === 'Discover' && view !== 'Discover') setDiscoverySeed(Math.floor(Math.random() * 4294967296));
         if (next === 'Rankings') { if (source === 'all') setSource('4m'); if (gender === 'all') setGender('men'); }
       }} /></TourTarget>
@@ -145,12 +156,20 @@ export default function PlayerHub() {
           {!!query && <Pressable accessibilityRole="button" accessibilityLabel="Clear player search" onPress={() => setQuery('')} style={{ padding: 12 }}><Ionicons name="close-circle" size={18} color={b.muted} /></Pressable>}
         </TourTarget>
         <TourTarget id="players.filters" style={{ flexDirection: Platform.OS === 'android' ? 'column' : 'row', gap: 8 }}>
-          <View style={{ flex: Platform.OS === 'android' ? undefined : 1, minWidth: 0 }}><NativeSegmentedControl label="Player directory" value={source} options={(view === 'Rankings' ? ['4m', 'pro'] : ['all', '4m', 'pro']).map(value => ({ value, label: value === 'all' ? 'All' : value === '4m' ? view === 'Rankings' ? 'SAPA' : '4M' : 'FIP' }))} onChange={setSource} /></View>
-          {view !== 'Following' && <View style={{ flex: Platform.OS === 'android' ? undefined : 1, minWidth: 0 }}><NativeSegmentedControl label="Player category" value={gender} options={(view === 'Rankings' ? ['men', 'women'] : ['all', 'men', 'women']).map(value => ({ value, label: value === 'all' ? 'All' : value === 'men' ? 'Men' : 'Women' }))} onChange={setGender} /></View>}
+          <View style={{ flex: Platform.OS === 'android' ? undefined : 1, minWidth: 0 }}><NativeSegmentedControl label="Player directory" value={source} options={(view === 'Rankings' ? ['4m', 'pro'] : ['all', '4m', 'pro']).map(value => ({ value, label: value === 'all' ? 'All' : value === '4m' ? view === 'Rankings' ? 'SAPA' : '4M' : 'FIP' }))} onChange={next => {
+            setSource(next);
+            if (next !== '4m') setMens40(false);
+          }} /></View>
+          {view !== 'Following' && <View style={{ flex: Platform.OS === 'android' ? undefined : showLocalRankingCategories ? 2 : 1, minWidth: 0 }}>
+            <NativeSegmentedControl label="Player category" value={showLocalRankingCategories && mens40 ? MENS_40_CATEGORY.id : gender} options={playerCategories} onChange={next => {
+              setMens40(next === MENS_40_CATEGORY.id);
+              if (next !== MENS_40_CATEGORY.id) setGender(next);
+            }} />
+          </View>}
         </TourTarget>
       </>
     </View>
-    {view === 'Rankings' && source !== 'pro' ? <LocalRankings embedded query={query} gender={gender} renderFollow={id => { const player = localPlayersById.get(id); return player ? followButton(player) : null; }} /> : <FlatList data={view === 'Rankings' ? filterHubPlayers(remote.length ? remote : pros, query, 'pro', gender).sort((a, z) => (a.rank ?? Infinity) - (z.rank ?? Infinity)) : searchingDirectory || view === 'Following' ? results : []} keyExtractor={p => p.key} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, paddingBottom: bottom, gap: 10 }} refreshing={state.loading && locals.length > 0} onRefresh={() => { setDiscoverySeed(Math.floor(Math.random() * 4294967296)); setReload(n => n + 1); void state.refresh(); }} renderItem={({ item }) => row(item, view === 'Rankings')}
+    {showLocalRankingCategories ? <LocalRankings key={mens40 ? MENS_40_CATEGORY.id : "sapa-main"} embedded query={query} gender={gender} mens40={mens40} renderFollow={id => { const player = localPlayersById.get(id); return player ? followButton(player) : null; }} /> : <FlatList data={view === 'Rankings' ? filterHubPlayers(remote.length ? remote : pros, query, 'pro', gender).sort((a, z) => (a.rank ?? Infinity) - (z.rank ?? Infinity)) : searchingDirectory || view === 'Following' ? results : []} keyExtractor={p => p.key} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag" contentContainerStyle={{ padding: 16, paddingBottom: bottom, gap: 10 }} refreshing={state.loading && locals.length > 0} onRefresh={() => { setDiscoverySeed(Math.floor(Math.random() * 4294967296)); setReload(n => n + 1); void state.refresh(); }} renderItem={({ item }) => row(item, view === 'Rankings')}
       ListHeaderComponent={<View style={{ gap: 20 }}>
         {[state.error, state.followError, state.pro.followsError, state.pro.writeError, searchError].filter(Boolean).map((e, i) => <Pressable key={i} accessibilityRole="button" onPress={() => { setReload(n => n + 1); void state.refresh(); }}><Text style={{ color: b.danger }}>{e} Tap to retry.</Text></Pressable>)}
         {!state.pro.userId && <Pressable onPress={signIn} style={panel}><Text style={{ color: b.premium, fontWeight: '700' }}>Build your follow list</Text><Text style={{ color: b.muted, marginTop: 6 }}>Sign in to follow players and search the full FIP directory.</Text></Pressable>}
