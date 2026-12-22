@@ -7,7 +7,8 @@ import { ActivityIndicator, Alert, Text, View } from 'react-native';
 import { SettingsGroup, SettingsPage, SettingsRow, SETTINGS_BLUE } from '@/components/settings-ui';
 import { LiveActivitiesSettings } from '@/components/live-activities-settings';
 import { ContextualTip } from '@/components/guided-tour';
-import { AuthCancelled, isAppleAvailable, linkAppleToAccount, signOut, sendPasswordReset } from '@/lib/auth';
+import { useLogout } from '@/hooks/use-logout';
+import { AuthCancelled, isAppleAvailable, linkAppleToAccount, sendPasswordReset } from '@/lib/auth';
 import { openLegal } from '@/lib/legal';
 import { supabase } from '@/lib/supabase';
 import { lightBrand as brand } from '@/theme/tokens';
@@ -21,7 +22,9 @@ export default function SettingsScreen() {
   const [appleAccountId, setAppleAccountId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+  const { confirmLogout, loggingOut } = useLogout();
+  const [accountBusy, setBusy] = useState(false);
+  const busy = accountBusy || loggingOut;
   const [attempt, setAttempt] = useState(0);
   useFocusEffect(useCallback(() => {
     let active = true;
@@ -44,12 +47,6 @@ export default function SettingsScreen() {
     return () => { active = false; };
   }, [attempt]));
   const percent = account ? Math.round([account.name, account.region, account.racket_brand, account.home_club, account.image_url].filter(v => v?.trim()).length / 5 * 100) : 0;
-  async function logout() {
-    setBusy(true);
-    try { await signOut(); router.replace('/(auth)/sign-in'); }
-    catch { Alert.alert('Could not log out', 'Please check your connection and try again.'); }
-    finally { setBusy(false); }
-  }
   async function reset() {
     setBusy(true);
     try { await sendPasswordReset(email); Alert.alert('Check your email', 'Open the password reset link on this device.'); }
@@ -91,7 +88,7 @@ export default function SettingsScreen() {
     </SettingsGroup>}
     <SettingsGroup title="Support"><SettingsRow tourId="settings.help" title="Help & enquiries" detail="Get help with an entry, payment or your account" icon="chatbubble-ellipses-outline" onPress={() => router.push('/help')} /><SettingsRow tourId="settings.guide" title="App tour" detail="Explore guides or replay the introduction" icon="compass-outline" onPress={() => router.push('/app-tour')} /></SettingsGroup>
     <SettingsGroup title="Legal information"><SettingsRow title="Terms of use" icon="document-text-outline" onPress={() => openLegal('terms')} /><SettingsRow title="Privacy policy" icon="shield-checkmark-outline" onPress={() => openLegal('privacy')} /></SettingsGroup>
-    {email && <SettingsGroup title="Account actions" tourId="settings.actions"><SettingsRow title="Delete account" detail="Permanently remove your account and personal profile" icon="trash-outline" danger onPress={() => router.push('/delete-account')} /><SettingsRow title="Log out" icon="log-out-outline" danger disabled={busy} onPress={() => Alert.alert('Log out of 4M Padel?', undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Log out', onPress: () => void logout() }])} /></SettingsGroup>}
+    {email && <SettingsGroup title="Account actions" tourId="settings.actions"><SettingsRow title="Delete account" detail="Permanently remove your account and personal profile" icon="trash-outline" danger onPress={() => router.push('/delete-account')} /><SettingsRow title="Log out" icon="log-out-outline" danger disabled={busy} onPress={confirmLogout} /></SettingsGroup>}
     <Text selectable style={{ color: brand.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 24 }}>App version {version}{build ? ` (${build})` : ''}</Text>
   </SettingsPage>;
 }
