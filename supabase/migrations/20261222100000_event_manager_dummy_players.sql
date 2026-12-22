@@ -5,6 +5,84 @@ language sql immutable set search_path = '' as $$
     select coalesce(p_email ~* '@dummy[.]4mpadel[.]invalid[[:space:]]*$', false)
 $$;
 
+-- Only roles attached to this event or its owning organisation can add a
+-- dummy entry. General access to the Event Manager screen is broader.
+create function private.event_dummy_player_authority(p_event public.calendar) returns boolean
+language sql stable set search_path = '' as $$
+    select private.permission_actor_active() and (
+        public.is_super_admin(auth.email())
+        or lower(btrim(p_event.organiser_email)) = lower(btrim(auth.email()))
+        or exists (
+            select 1 from unnest(p_event.event_co_admins) co_admin(email)
+            where lower(btrim(co_admin.email)) = lower(btrim(auth.email()))
+        )
+        or exists (
+            select 1 from public.organisation_members member
+            where member.organisation_id = p_event.organisation_id
+                and member.role in ('owner', 'admin')
+                and lower(btrim(member.user_email)) = lower(btrim(auth.email()))
+        )
+        or exists (
+            select 1 from public.admin_sidebar_permissions permission
+            where lower(btrim(permission.email)) = lower(btrim(auth.email()))
+                and permission.module_permissions->'event-mgmt'->'allowedEvents' @> jsonb_build_array(p_event.id)
+        )
+    )
+$$;
+revoke all on function private.event_dummy_player_authority(public.calendar) from public, anon, authenticated, service_role;
+
+create function public.can_add_event_dummy_players(p_event_id bigint) returns boolean
+language sql stable security definer set search_path = '' as $$
+    select exists (
+        select 1 from public.calendar event
+        where event.id = p_event_id and private.event_dummy_player_authority(event)
+    )
+$$;
+revoke all on function public.can_add_event_dummy_players(bigint) from public, anon, authenticated, service_role;
+grant execute on function public.can_add_event_dummy_players(bigint) to authenticated;
+
+-- Calendar editors can change event details without granting themselves an
+-- event role. Evaluate authority against the row before the edit.
+create function private.guard_event_authority_fields() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+    organiser_email text := nullif(lower(btrim(new.organiser_email)), '');
+    same_co_admins boolean := array(
+        select distinct lower(btrim(email)) from unnest(new.event_co_admins) email
+        where nullif(btrim(email), '') is not null order by 1
+    ) = array(
+        select distinct lower(btrim(email)) from unnest(old.event_co_admins) email
+        where nullif(btrim(email), '') is not null order by 1
+    );
+begin
+    if same_co_admins and organiser_email is not distinct from nullif(lower(btrim(old.organiser_email)), '') then
+        return new;
+    end if;
+
+    if private.worker_write() or private.verified_email_change_context() or private.event_dummy_player_authority(old) then
+        return new;
+    end if;
+
+    -- Event Builder also copies the new owning organisation's contact address.
+    if same_co_admins and new.organisation_id is distinct from old.organisation_id
+        and private.admin_module('calendar') and exists (
+            select 1 from public.organisations organisation
+            where organisation.id = new.organisation_id and lower(btrim(organisation.contact_email)) = organiser_email
+        ) then
+        return new;
+    end if;
+
+    raise exception 'Only an event admin, the hosting organisation’s admin, or a super admin can change event assignments.' using errcode = '42501';
+end $$;
+revoke all on function private.guard_event_authority_fields() from public, anon, authenticated, service_role;
+
+create trigger guard_event_authority_fields
+before update of organiser_email, event_co_admins on public.calendar
+for each row when (
+    (new.organiser_email, new.event_co_admins) is distinct from (old.organiser_email, old.event_co_admins)
+)
+execute function private.guard_event_authority_fields();
+
 create function private.guard_event_dummy_player() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
@@ -19,7 +97,7 @@ begin
     end if;
 
     -- Checked staff operations can register or move an event-only participant.
-    if private.permission_actor_active() and public.can_manage_event(new.event_id) then
+    if public.can_add_event_dummy_players(new.event_id) then
         return new;
     end if;
 
@@ -44,7 +122,7 @@ begin
         end if;
     end if;
 
-    raise exception 'Only an event manager can add or move a dummy player.' using errcode = '42501';
+    raise exception 'Only an event admin, the hosting organisation’s admin, or a super admin can add or move a dummy player.' using errcode = '42501';
 end $$;
 
 create trigger guard_event_dummy_player
@@ -114,7 +192,7 @@ begin
                     and lower(btrim(r.email)) = lower(btrim(new.email))
                     and lower(btrim(r.partner_email)) = lower(btrim(new.payload->>'partner_email'))
             )) then
-            raise exception 'Only an event manager can add a dummy player.' using errcode = '42501';
+            raise exception 'Add a dummy player through Event Manager before starting checkout.' using errcode = '42501';
         end if;
         perform private.assert_event_division_gender(new.event_id, new.division_id, new.division, new.email, new.payload->>'partner_email');
     end if;

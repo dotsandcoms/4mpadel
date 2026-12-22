@@ -5,7 +5,7 @@ import { addProvisionalEntries } from '../../utils/provisionalEntry';
 import { readAll } from './playersData';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import { searchRegistrationPlayers } from '../../utils/adminEventRegistration.js';
-import { isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer.js';
+import { canAddEventDummyPlayers, isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer.js';
 
 export async function saveEventEntry(event, draft, { session, scopeId = 'all', client = supabase, beforeSave } = {}) {
   const access = await verifyEventOperationAccess({ client, eventId: event.id, expectedUserId: session?.user?.id, scopeId });
@@ -29,5 +29,8 @@ export async function saveEventEntry(event, draft, { session, scopeId = 'all', c
   const current = await verifyEventOperationAccess({ client, eventId: event.id, expectedUserId: session?.user?.id, scopeId });
   if (current.user.email !== access.user.email || current.event.event_status === 'cancelled') throw new Error('The event workspace changed. Reopen before saving.');
   if (beforeSave) await beforeSave();
+  if (players.some(player => isDummyEventPlayerEmail(player.email)) && !await canAddEventDummyPlayers(client, event.id)) {
+    throw new Error('You do not have permission to add dummy players to this event.');
+  }
   return addProvisionalEntries({client,event,division,players,registrations,adminEmail:access.user.email,note:draft.note,sendEmail,logEventActivity});
 }

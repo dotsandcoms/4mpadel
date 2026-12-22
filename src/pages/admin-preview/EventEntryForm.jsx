@@ -1,8 +1,9 @@
 import SearchableDropdown from "../../components/SearchableDropdown";
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import EventPlayerSearch from './EventPlayerSearch';
 import { registrationPaymentLink } from '../../utils/provisionalEntry.js';
-import { createDummyEventPlayer, isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer.js';
+import { canAddEventDummyPlayers, createDummyEventPlayer, isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer.js';
+import { verifyEventOperationAccess } from './eventOperationAccess.js';
 import './EventEntryForm.css';
 
 const money = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
@@ -22,27 +23,42 @@ export function EventEntryPaymentLinks({ links = [] }) {
   </section>;
 }
 
-function EntryPlayerPicker({ player, onSelect, search }) {
-  const dummy = Boolean(player?.isDummy);
+function EntryPlayerPicker({ player, onSelect, search, canAddDummyPlayers }) {
+  const dummy = canAddDummyPlayers && player?.isDummy === true;
   return <div className="ap-entry-player-picker">
-    <div className="ap-player-payment-actions" role="group" aria-label="Player type">
+    {canAddDummyPlayers && <div className="ap-player-payment-actions" role="group" aria-label="Player type">
       <button type="button" className={dummy ? 'ap-secondary' : 'ap-primary'} aria-pressed={!dummy}
         onClick={() => { if (dummy) onSelect(null); }}>4M profile</button>
       <button type="button" className={dummy ? 'ap-primary' : 'ap-secondary'} aria-pressed={dummy}
         onClick={() => { if (!dummy) onSelect({ isDummy: true, name: '' }); }}>Dummy player</button>
-    </div>
+    </div>}
     {dummy ? <label>Dummy player name
       <input type="text" autoComplete="off" required value={player.name}
         onChange={event => onSelect({ isDummy: true, name: event.target.value })} />
-    </label> : <EventPlayerSearch selected={player} onSelect={onSelect} search={search} />}
+    </label> : <EventPlayerSearch selected={player?.isDummy ? null : player} onSelect={onSelect} search={search} />}
   </div>;
 }
 
-export default function EventEntryForm({ event, divisions, fixedPlayer, onReview, search, save, onBusy = () => {} }) {
+export default function EventEntryForm({ event, divisions, fixedPlayer, onReview, search, save, entryAccess, onBusy = () => {} }) {
   const [draft, setDraft] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const saving = useRef(false);
   const [team, setTeam] = useState(false), [selected, setPlayer] = useState(null), [partner, setPartner] = useState(null);
   const [divisionId, setDivisionId] = useState(''), [note, setNote] = useState('');
+  const [dummyPlayerGrant, setDummyPlayerGrant] = useState(null);
+  const { client, expectedUserId, scopeId } = entryAccess || {};
+  const canSave = Boolean(save);
+  const entryContext = useMemo(() => canSave && client && expectedUserId
+    ? { client, eventId: event.id, expectedUserId, scopeId } : null, [canSave, client, event.id, expectedUserId, scopeId]);
+  useEffect(() => {
+    if (!entryContext) return;
+    const controller = new AbortController();
+    verifyEventOperationAccess({ ...entryContext, signal: controller.signal })
+      .then(() => !controller.signal.aborted && canAddEventDummyPlayers(entryContext.client, entryContext.eventId))
+      .then(allowed => { if (allowed && !controller.signal.aborted) setDummyPlayerGrant(entryContext); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [entryContext]);
+  const canAddDummyPlayers = Boolean(entryContext && dummyPlayerGrant === entryContext);
   const player = fixedPlayer || selected;
   const openDivisions = divisions.filter(row => row.is_active !== false);
   const division = openDivisions.find(row => String(row.id) === divisionId)
@@ -52,7 +68,7 @@ export default function EventEntryForm({ event, divisions, fixedPlayer, onReview
   const players = team ? [player, partner] : [player];
   const duplicate = Boolean(team && player?.email && partner?.email
     && (String(player.id) === String(partner.id) || player.email.trim().toLowerCase() === partner.email.trim().toLowerCase()));
-  const valid = players.every(row => row?.isDummy ? row.name.trim() : row?.email) && !duplicate && division && validFee;
+  const valid = players.every(row => row?.isDummy ? canAddDummyPlayers && row.name.trim() : row?.email) && !duplicate && division && validFee;
   function review(event) {
     event.preventDefault();
     if (!valid) return;
@@ -88,6 +104,7 @@ export default function EventEntryForm({ event, divisions, fixedPlayer, onReview
     }
   }
   if (draft) {
+    const dummyPermissionMissing = !canAddDummyPlayers && draft.players.some(row => isDummyEventPlayerEmail(row.email));
     return <div className="ap-demo-form">
       <h3>Confirm pending registration</h3>
       <p>{draft.players.map(row => `${row.name || row.email}${isDummyEventPlayerEmail(row.email) ? ' (dummy player)' : ''}`).join(' / ')}</p>
@@ -97,7 +114,7 @@ export default function EventEntryForm({ event, divisions, fixedPlayer, onReview
       {error && <p role="alert">{error} Close and refresh before retrying if the result is uncertain.</p>}
       <div className="ap-player-payment-actions">
         <button className="ap-secondary" disabled={busy || Boolean(error)} onClick={() => setDraft(null)}>Back</button>
-        <button className="ap-primary" disabled={busy || Boolean(error)} onClick={confirm}>{busy ? 'Saving registrations…' : 'Confirm and add pending'}</button>
+        <button className="ap-primary" disabled={busy || Boolean(error) || dummyPermissionMissing} onClick={confirm}>{busy ? 'Saving registrations…' : 'Confirm and add pending'}</button>
       </div>
     </div>;
   }
@@ -106,8 +123,8 @@ export default function EventEntryForm({ event, divisions, fixedPlayer, onReview
     <p>Add provisionally with payment pending. Mark paid or complimentary afterwards.</p>
     <div role="group" aria-label="First player">{fixedPlayer
       ? <div className="pp-fixed-player"><strong>{player.name || 'Player #' + player.id}</strong><small>{player.email}</small></div>
-      : <EntryPlayerPicker player={player} onSelect={setPlayer} search={search}/>}</div>
-    {team && <div role="group" aria-label="Second player"><h3>Partner</h3><EntryPlayerPicker player={partner} onSelect={setPartner} search={search}/></div>}
+      : <EntryPlayerPicker player={player} onSelect={setPlayer} search={search} canAddDummyPlayers={canAddDummyPlayers}/>}</div>
+    {team && <div role="group" aria-label="Second player"><h3>Partner</h3><EntryPlayerPicker player={partner} onSelect={setPartner} search={search} canAddDummyPlayers={canAddDummyPlayers}/></div>}
     {duplicate && <p role="alert">Choose two different players for the team.</p>}
     <label>Division<SearchableDropdown required value={division ? String(division.id) : ''} onChange={event => setDivisionId(event.target.value)}>{openDivisions.length !== 1 && <option value="">Select a division</option>}{openDivisions.map(row => <option key={row.id} value={row.id}>{row.name || row.division_name} · {row.entry_fee == null ? 'Fee unavailable' : money(Number(row.entry_fee))}</option>)}</SearchableDropdown></label>
     <section className="ap-entry-payment-summary" role="status" aria-label="Entry payment status">

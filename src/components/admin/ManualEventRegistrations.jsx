@@ -34,7 +34,7 @@ import {
 } from '../../utils/paymentRegistrationMatch';
 import { createPendingRegistrations, searchRegistrationPlayers } from '../../utils/adminEventRegistration';
 import { sendEmail } from '../../utils/emails';
-import { isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer';
+import { canAddEventDummyPlayers, isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer';
 import AdminPlayerProfileModal from './AdminPlayerProfileModal';
 import EventActivityLog from './EventActivityLog';
 import { logEventActivity } from '../../utils/eventActivityLog';
@@ -216,6 +216,8 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [unmarkTarget, setUnmarkTarget] = useState(null);
     const [unmarkBusy, setUnmarkBusy] = useState(false);
     const [addPlayerOpen, setAddPlayerOpen] = useState(false);
+    const [dummyPlayerEventId, setDummyPlayerEventId] = useState(null);
+    const mayAddDummyPlayers = dummyPlayerEventId != null && dummyPlayerEventId === event?.id;
     const [addPlayerSelected, setAddPlayerSelected] = useState(null);
     const [addTeam, setAddTeam] = useState(false);
     const [addPartnerSelected, setAddPartnerSelected] = useState(null);
@@ -775,6 +777,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const openAddPlayerModal = () => {
         setAddTeam(false);
         setAddPartnerSelected(null);
+        setDummyPlayerEventId(null);
         setAddPlayerOpen(true);
         setAddPlayerSelected(null);
         setSelectedAddPlayerDivision('');
@@ -790,6 +793,16 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         setAddPlayerNote('');
         setAddPlayerBusy(false);
     };
+
+    useEffect(() => {
+        const eventId = event?.id;
+        if (!isOpen || !addPlayerOpen || !eventId) return undefined;
+        let active = true;
+        canAddEventDummyPlayers(supabase, eventId).then((allowed) => {
+            if (active) setDummyPlayerEventId(allowed ? eventId : null);
+        });
+        return () => { active = false; };
+    }, [isOpen, addPlayerOpen, event?.id]);
 
     const createRegistrationWithReleasedSlot = async (payload) => {
         const result = await createPendingRegistrations(supabase, [payload]);
@@ -813,6 +826,10 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
 
         setAddPlayerBusy(true);
         try {
+            if (players.some((player) => isDummyEventPlayerEmail(player.email))
+                && (!mayAddDummyPlayers || !await canAddEventDummyPlayers(supabase, event.id))) {
+                throw new Error('Only event admins, organisation admins and super admins can add dummy players');
+            }
             const div = divisions.find((d) => d.name === addPlayerDivision);
             const { data: { user } } = await supabase.auth.getUser();
             const adminEmail = user?.email || null;
@@ -4432,6 +4449,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                     otherPlayer={addPartnerSelected}
                                     registrations={registrations}
                                     division={addPlayerDivision}
+                                    allowDummy={mayAddDummyPlayers}
                                     disabled={addPlayerBusy}
                                 />
                                 {addTeam && addPlayerSelected && (
@@ -4442,6 +4460,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                         otherPlayer={addPlayerSelected}
                                         registrations={registrations}
                                         division={addPlayerDivision}
+                                        allowDummy={mayAddDummyPlayers}
                                         disabled={addPlayerBusy}
                                     />
                                 )}

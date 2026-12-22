@@ -7,7 +7,7 @@ import { createDummyEventPlayer, isDummyEventPlayerEmail } from '../../utils/dum
 
 const normalizeEmail = (email) => (email || '').trim().toLowerCase();
 
-export default function EventEntryPlayerPicker({ label, selected, onSelect, otherPlayer, registrations, division, disabled }) {
+export default function EventEntryPlayerPicker({ label, selected, onSelect, otherPlayer, registrations, division, allowDummy, disabled }) {
     const inputId = useId();
     const [mode, setMode] = useState('profile');
     const [search, setSearch] = useState('');
@@ -15,9 +15,10 @@ export default function EventEntryPlayerPicker({ label, selected, onSelect, othe
     const [searching, setSearching] = useState(false);
     const [dummyName, setDummyName] = useState('');
     const query = search.trim();
+    const dummyMode = allowDummy && mode === 'dummy';
 
     useEffect(() => {
-        if (selected || mode !== 'profile' || query.length < 2) return undefined;
+        if (selected || dummyMode || query.length < 2) return undefined;
         let cancelled = false;
         const timer = setTimeout(async () => {
             const { data, error } = await searchRegistrationPlayers(supabase, query, 12);
@@ -30,7 +31,7 @@ export default function EventEntryPlayerPicker({ label, selected, onSelect, othe
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [mode, query, selected]);
+    }, [dummyMode, query, selected]);
 
     const changeSearch = (value) => {
         setSearch(value);
@@ -40,7 +41,7 @@ export default function EventEntryPlayerPicker({ label, selected, onSelect, othe
     };
 
     const selectDummy = () => {
-        if (!disabled && dummyName.trim()) onSelect(createDummyEventPlayer(dummyName));
+        if (!disabled && dummyMode && dummyName.trim()) onSelect(createDummyEventPlayer(dummyName));
     };
 
     return (
@@ -61,15 +62,15 @@ export default function EventEntryPlayerPicker({ label, selected, onSelect, othe
                 </div>
             ) : (
                 <>
-                    <div className="mb-2 flex gap-2" role="group" aria-label={`${label} type`}>
+                    {allowDummy && <div className="mb-2 flex gap-2" role="group" aria-label={`${label} type`}>
                         {[['profile', '4M profile'], ['dummy', 'Dummy player']].map(([value, text]) => (
                             <button key={value} type="button" aria-pressed={mode === value} onClick={() => setMode(value)}
                                 className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${mode === value ? 'border-padel-green/50 bg-padel-green/10 text-padel-green' : 'border-white/10 text-gray-400 hover:text-white'}`}>
                                 {text}
                             </button>
                         ))}
-                    </div>
-                    {mode === 'dummy' ? (
+                    </div>}
+                    {dummyMode ? (
                         <>
                             <label htmlFor={inputId} className="mb-1.5 block text-xs text-gray-400">Dummy player name</label>
                             <div className="flex gap-2">
