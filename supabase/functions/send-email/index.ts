@@ -1,6 +1,7 @@
 import { emailBadge, emailContentMarker, emailDetails, emailLink, emailStyles, escapeEmailHtml, renderEmail } from '../_shared/email-layout.ts';
 import { registrationEmailAllowed } from './registration-payment.ts';
 import { broadcastBatchSize, broadcastCapability, emailBroadcastAuthorized, reviewedBroadcastBatch } from './broadcast-authority.mjs';
+import { isDummyEventPlayerEmail } from '../_shared/dummyEventPlayer.js';
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
@@ -10,6 +11,12 @@ const corsHeaders = {
 };
 
 const fmtR = (n: number) => `R ${Number(n || 0).toLocaleString('en-ZA', { minimumFractionDigits: 0 })}`;
+
+function withoutDummyRecipients(recipients: string | string[] | undefined) {
+  if (!Array.isArray(recipients)) return isDummyEventPlayerEmail(recipients) ? undefined : recipients;
+  const deliverable = recipients.filter(address => !isDummyEventPlayerEmail(address));
+  return deliverable.length || !recipients.length ? deliverable : undefined;
+}
 
 const CLUB_EMAIL_TEMPLATES = new Set([
   'club_applied',
@@ -1137,6 +1144,12 @@ serve(async (req: Request) => {
       }
     }
     // ---------------------------------------------------------------------
+
+    to = withoutDummyRecipients(to);
+    bcc = withoutDummyRecipients(bcc);
+    if (!to && !bcc) {
+      return new Response(JSON.stringify({ success: true, skipped: true, reason: 'dummy_event_player' }), { headers: corsHeaders });
+    }
 
     if (!await registrationEmailAllowed(supabaseAdmin, template, variables, to)) {
       return new Response(JSON.stringify({ success: true, skipped: true, reason: 'awaiting_payment' }), { headers: corsHeaders });

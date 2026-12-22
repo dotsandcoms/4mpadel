@@ -1,3 +1,5 @@
+import { isDummyEventPlayerEmail } from './dummyEventPlayer.js';
+
 /** Individual Americano: fixed partner rotation, fixed-total rally scoring. */
 export function americanoPlayers(registrations) {
     const players = new Map();
@@ -6,7 +8,10 @@ export function americanoPlayers(registrations) {
         // Every player needs their own paid registration. Never infer an entrant
         // from an optional partner name (which may be unpaid or ambiguous).
         const key = row.player_id ? `player:${row.player_id}` : String(row.email || row.id).trim().toLowerCase();
-        if (!players.has(key)) players.set(key, { id: String(row.id), name: row.full_name || `Player ${players.size + 1}` });
+        if (!players.has(key)) players.set(key, {
+            id: String(row.id), name: row.full_name || `Player ${players.size + 1}`,
+            ...(isDummyEventPlayerEmail(row.email) && { is_dummy: true }),
+        });
     }
     return [...players.values()];
 }

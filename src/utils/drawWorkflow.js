@@ -7,6 +7,14 @@ export const drawWorkflowSteps = [
     { key: 'run', title: 'Results & points', description: 'Enter scores, confirm placements and award points.' },
 ];
 
+export function drawEntryPlayers(entry) {
+    const players = [{ id: entry.player_one_id, name: entry.player_one_name, dummy: entry.snapshot?.player_one_is_dummy === true }];
+    if (entry.player_two_name || entry.player_two_id) {
+        players.push({ id: entry.player_two_id, name: entry.player_two_name, dummy: entry.snapshot?.player_two_is_dummy === true });
+    }
+    return players;
+}
+
 /** Published entrants are frozen, even if registrations later change. */
 export function divisionWorkflow(division, { reviews = {}, draws = [], matches = [], entries = [], awards = [] } = {}) {
     const own = draws.filter(draw => draw.division_id === division.id);
@@ -25,11 +33,12 @@ export function divisionWorkflow(division, { reviews = {}, draws = [], matches =
     const confirmed = Boolean(reviews[division.id]?.valid || published);
     const pointsApplicable = Boolean(main && ['knockout', 'group_knockout'].includes(main.format));
     const mainEntries = entries.filter(entry => entry.draw_id === main?.id);
-    const playerIds = [...new Set(mainEntries.flatMap(entry => [entry.player_one_id, entry.player_two_id]).filter(Boolean))];
+    const players = mainEntries.flatMap(drawEntryPlayers);
+    const playerIds = [...new Set(players.map(player => player.id).filter(Boolean))];
     const awarded = new Set(awards.filter(award => award.division_id === division.id).map(award => award.player_id));
-    const pointsComplete = !pointsApplicable || (mainEntries.length > 0
-        && mainEntries.every(entry => entry.player_one_id && (!entry.player_two_name || entry.player_two_id))
-        && playerIds.length > 0 && playerIds.every(id => awarded.has(id)));
+    const pointsComplete = !pointsApplicable || (players.length > 0
+        && players.every(player => player.id || player.dummy)
+        && playerIds.every(id => awarded.has(id)));
     const steps = [
         { ...drawWorkflowSteps[0], complete: confirmed, detail: confirmed ? 'Entrants confirmed' : 'Confirm entrants and seed order' },
         { ...drawWorkflowSteps[1], complete: Boolean(main), detail: main ? 'Draw saved' : 'Generate and save a preview' },

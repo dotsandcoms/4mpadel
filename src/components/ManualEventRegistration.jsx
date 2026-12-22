@@ -39,6 +39,7 @@ import { useMembersOnly } from '../context/MembersOnlyContext';
 import { sanitizeHtml } from '../utils/sanitizeHtml';
 import { isRegistrationClosed, isRegistrationPaymentClosed } from '../utils/registrationClose';
 import { resolvePartnerPaid, isPartnerBookingOwner, pendingPartnerEntryFee } from '../utils/partnerPaymentStatus';
+import { isDummyEventPlayerEmail } from '../utils/dummyEventPlayer.js';
 import { isEarlyBirdActive, resolveDivisionEntryFee } from '../utils/eventEntryFee';
 import {
     WEEKLY_OPEN_DIVISION,
@@ -1080,7 +1081,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             .neq('email', userEmail);
 
         const pendingPartner = (partnerRows || []).filter((reg) => {
-            if (reg.payment_status === 'paid') return false;
+            if (reg.payment_status === 'paid' || isDummyEventPlayerEmail(reg.email)) return false;
             const div = divisions.find((d) => d.id === reg.division_id);
             return div && resolveDivisionEntryFee(div, event) > 0 && !isRegistrationPaymentClosed(div, event);
         });
@@ -1095,7 +1096,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             if (!div) continue;
 
             let partnerProfile = null;
-            if (reg.partner_email) {
+            if (reg.partner_email && !isDummyEventPlayerEmail(reg.partner_email)) {
                 const { data: pRows } = await supabase.rpc('find_registration_partner', { p_email: reg.partner_email });
                 partnerProfile = pRows?.[0] || null;
             }
@@ -2038,7 +2039,9 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         const payForPartner = payMode === 'both';
         setSelected((prev) => {
             const next = { ...prev };
-            Object.keys(next).forEach((id) => { next[id] = { ...next[id], payForPartner }; });
+            Object.keys(next).forEach((id) => {
+                next[id] = { ...next[id], payForPartner: payForPartner && !isDummyEventPlayerEmail(next[id]?.partnerEmail) };
+            });
             return next;
         });
     }, [payMode]);
@@ -2369,13 +2372,16 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             const payerCount = (selfPays ? 1 : 0) + (userPaysPartner ? 1 : 0);
 
             const hasPartner = !!(sel?.partnerName && sel?.partnerEmail);
+            const partnerPaymentLabel = isDummyEventPlayerEmail(sel?.partnerEmail)
+                ? 'Organiser handles partner payment'
+                : 'Partner Pays Their Entry';
             const payTag = !hasPartner
                 ? 'Your Entry'
                 : partnerAlreadyPaid
                     ? 'Partner Already Entered'
                     : userPaysPartner
                         ? 'You Paying both Entries'
-                        : 'Partner Pays Their Entry';
+                        : partnerPaymentLabel;
 
             return {
                 id: d.id,

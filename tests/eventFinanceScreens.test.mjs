@@ -58,7 +58,10 @@ before(async () => {
         plugins: [{ name: 'isolated-financial-records', setup(builder) {
             builder.onResolve({ filter: /supabaseClient$/ }, () => ({ path: 'supabase', namespace: 'mock' }));
             for (const [filter, name] of [[/useAdminPermissions$/, 'permissions'], [/\/utils\/playerLookup$/, 'players'], [/\/utils\/commerce$/, 'commerce'], [/\/utils\/eventActivityLog$/, 'activity'], [/\/utils\/emails$/, 'emails'], [/\/utils\/eventFinanceExport$/, 'export']]) builder.onResolve({ filter }, () => ({ path: name, namespace: 'mock' }));
-            builder.onResolve({ filter: /^\.\/[A-Z][^/]*$/ }, args => args.importer.endsWith('ManualEventRegistrations.jsx') ? ({ path: 'component', namespace: 'mock' }) : null);
+            builder.onResolve({ filter: /^\.\/[A-Z][^/]*$/ }, args => (
+                args.importer.endsWith('ManualEventRegistrations.jsx') && args.path !== './EventEntryPlayerPicker'
+                    ? { path: 'component', namespace: 'mock' } : null
+            ));
             builder.onLoad({ filter: /.*/, namespace: 'mock' }, args => ({ contents: {
                 supabase: mock, permissions: "export const useAdminPermissions=()=>({permissions:{role:'super_admin'}})",
                 players: 'export const fetchPlayersByEmails=async()=>[];export const buildPlayersByEmailMap=()=>new Map();',
@@ -116,6 +119,30 @@ test('Add Player leaves the division choice to the manager when several are avai
         assert.equal(await page.$eval('#add-player-division', select => select.value), '');
         await page.select('#add-player-division', 'Mixed');
         assert.equal(await page.$eval('#add-player-division', select => select.value), 'Mixed');
+    } finally { await page.close(); }
+});
+
+test('Add Player saves a name-only dummy registration with no payment token', async () => {
+    const page = await open();
+    try {
+        await page.evaluate(() => {
+            // This fixture runs at about:blank, where randomUUID is unavailable.
+            crypto.randomUUID ??= () => '00000000-0000-4000-8000-000000000001';
+        });
+        await clickText(page, 'Add Player / Team');
+        await page.waitForSelector('#add-player-division');
+        await clickText(page, 'Dummy player');
+        await page.waitForSelector('input[placeholder="Full name"]');
+        await page.type('input[placeholder="Full name"]', 'Avery Guest');
+        await clickText(page, 'Use name');
+        await clickText(page, 'Add player (pending)');
+        await page.waitForSelector('#add-player-division', { hidden: true });
+        const [entry] = await page.evaluate(() => window.__writes.find(write => write.table === 'event_registrations' && write.operation === 'insert').values);
+        assert.equal(entry.full_name, 'Avery Guest');
+        assert.equal(entry.division, 'Open');
+        assert.equal(entry.payment_status, 'pending');
+        assert.equal(entry.pay_token, null);
+        assert.match(entry.email, /@dummy\.4mpadel\.invalid$/);
     } finally { await page.close(); }
 });
 

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const ts = require('typescript');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const dummyPlayers = require('../../supabase/functions/_shared/dummyEventPlayer.js');
 const capacity = require('../supabase/functions/_shared/division-capacity.mjs');
 const references = require('../supabase/functions/native-event-checkout/references.mjs');
 const source = ts.transpileModule(fs.readFileSync('supabase/functions/native-event-checkout/index.ts', 'utf8'), {
@@ -37,7 +38,12 @@ function server(overrides = {}) {
       return query;
     },
   };
-  vm.runInNewContext(source, { exports: {}, require: name => name === './references.mjs' ? references : name === '../_shared/division-capacity.mjs' ? capacity : { createClient: () => client },
+  vm.runInNewContext(source, { exports: {}, require: name => {
+    if (name === './references.mjs') return references;
+    if (name === '../_shared/division-capacity.mjs') return capacity;
+    if (name.endsWith('/dummyEventPlayer.js')) return dummyPlayers;
+    return { createClient: () => client };
+  },
     Deno: { env: { get: name => name === 'PUSH_TEST_RECIPIENTS' ? overrides.testRecipients : 'test' }, serve: fn => { handler = fn; } },
     Response, Request, URL, Date: overrides.now ? class extends Date { constructor(...args) { super(...(args.length ? args : [overrides.now])); } static now() { return new Date(overrides.now).getTime(); } } : Date, Intl, Number, Set, Error, JSON, AbortSignal,
     fetch: async (url, options) => {
@@ -154,6 +160,34 @@ test('payment options load before a partner licence is chosen and only selected 
   const chosen = await app.call({ mode: 'pay', selections: [{ ...partnerOnly, licenseChoice: 'temporary' }] });
   assert.equal(chosen.body.quote.total, 720);
   assert.equal(chosen.body.quote.entries[0].payForSelf, false);
+});
+
+test('a player paired with a dummy can pay their own entry without charging or recreating the dummy', async () => {
+  const player = { id: 'self', email: 'player@example.com', division_id: 'division-1', division: 'Open', status: 'registered',
+    payment_status: 'pending', full_name: 'Test player', partner_email: 'placeholder@dummy.4mpadel.invalid',
+    partner_name: 'Guest', partner_payment_status: 'pending' };
+  const partner = { ...player, id: 'partner', full_name: player.partner_name, email: player.partner_email, partner_email: player.email };
+  const app = server({ gateway: true, tables: { event_registrations: [player, partner] } });
+  const options = await app.call({ mode: 'pay', divisionIds: [] });
+  assert.equal(options.status, 200, JSON.stringify(options.body));
+  const [option] = options.body.quote.entries;
+  assert.equal(option.partnerEmail, null);
+  assert.equal(option.partnerName, 'Guest');
+  assert.equal(option.partnerPaymentStatus, null);
+  assert.equal(option.payForPartner, false);
+  assert.equal(options.body.quote.total, 367.5);
+  const dummyOnly = await app.call({ mode: 'pay', payForSelf: false, payForPartner: true });
+  assert.equal(dummyOnly.status, 400);
+  assert.match(dummyOnly.body.error, /No outstanding entry fees/);
+
+  // An installed client can still send an explicit flag from a stale screen.
+  const checkout = await app.call({ mode: 'pay', action: 'checkout', agreed: true, acceptedTotal: 367.5,
+    attemptId: '11111111-1111-4111-8111-111111111111', payForPartner: true });
+  assert.equal(checkout.status, 200, JSON.stringify(checkout.body));
+  assert.equal(app.gatewayCalls.length, 1);
+  assert.deepEqual(app.gatewayCalls[0].metadata.covers.map(cover => cover.email), [player.email]);
+  assert.deepEqual(app.gatewayCalls[0].metadata.registration_rows, []);
+  assert.ok(!app.rpcCalls.some(call => call.name === 'find_registration_partner' || call.name === 'reserve_event_registration_places'));
 });
 
 test('a full division stops new teams at review but keeps an existing solo place usable', async () => {

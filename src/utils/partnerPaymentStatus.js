@@ -1,5 +1,6 @@
 import { resolveDivisionEntryFee } from './eventEntryFee.js';
 import { isRegistrationPaymentClosed } from './registrationClose.js';
+import { isDummyEventPlayerEmail } from '../../supabase/functions/_shared/dummyEventPlayer.js';
 
 /**
  * Whether the partner on a registration has paid.
@@ -23,7 +24,7 @@ export function resolvePartnerPaid(reg, partnerReg) {
 
 export function pendingPartnerEntryFee(reg, partner, division, event) {
     if (reg?.status !== 'registered' || reg.payment_status !== 'paid'
-        || partner?.status !== 'registered' || !partner.id || partner.id === reg.id
+        || partner?.status !== 'registered' || !partner.id || partner.id === reg.id || isDummyEventPlayerEmail(partner.email)
         || !['pending', 'unpaid', 'failed'].includes(partner.payment_status)) return null;
 
     const email = (value) => value?.trim().toLowerCase();

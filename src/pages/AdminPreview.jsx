@@ -46,6 +46,7 @@ import { canAlignRegistrationProfile } from './admin-preview/registrationProfile
 import EventRehearsal, { EventRehearsalWorkspace } from './admin-preview/EventRehearsal.jsx';
 import EventGroupDrawDialog from './admin-preview/EventGroupDrawDialog.jsx';
 import { registrationPaymentLink } from '../utils/provisionalEntry.js';
+import { isDummyEventPlayerEmail } from '../utils/dummyEventPlayer.js';
 import { calculateEventSettlement } from '../utils/eventSettlement.admin.js';
 import { findFinancePayment } from '../utils/eventFinanceReconciliation.admin.js';
 import { safeCsvCell } from './admin-preview/registrationExports.js';
@@ -222,6 +223,7 @@ const formatMoney = (value) => new Intl.NumberFormat('en-ZA', { style: 'currency
 const formatDate = (value, options = {}) => value ? new Intl.DateTimeFormat('en-ZA', { day: 'numeric', month: 'short', year: 'numeric', ...options }).format(new Date(`${value}`.slice(0, 10) + 'T12:00:00')) : 'Date to confirm';
 const eventName = (event) => String(event?.event_name || event?.title || 'Untitled event').trim();
 const personName = (row) => row?.full_name || row?.name || row?.player_name || row?.email?.split('@')[0] || 'Unnamed player';
+const entryContactLabel = (email, fallback = '') => isDummyEventPlayerEmail(email) ? 'Dummy player' : email || fallback;
 const registrationDivision = (row) => row?.division || row?.division_name || row?.category || 'Open division';
 const displayValue = (value, fallback = '') => {
   if (value == null || value === '') return fallback;
@@ -353,7 +355,7 @@ function usePreviewData(session, permissions, forceFixture, focusEventId, scope,
       const registrationsRequest = readEntries ? readRegistrations() : Promise.resolve([]);
       const playersRequest = registrationsRequest.then(registrations => {
         if (!focusEventId) return [];
-        const emails = [...new Set(registrations.flatMap(row => [row.email, row.partner_email]).filter(Boolean))];
+        const emails = [...new Set(registrations.flatMap(row => [row.email, row.partner_email]).filter(email => email && !isDummyEventPlayerEmail(email)))];
         return emails.length ? readEventProfiles(supabase, emails, signal).then(players => hydrateEventLicenses(supabase, players, focusEventId, signal)) : [];
       });
       const [registrations, payments, divisions, activity, draws, refunds, players] = await Promise.all([
@@ -772,7 +774,7 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
             const eligibility = registrationEligibility(member);
             const payment = member._paymentDisplay || { label: normalizePayment(member), tone: 'warning', detail: '' };
             const change = hostPaymentChange?.(member);
-            return <article className="ap-team-member" key={member.id || `${personName(member)}-${index}`}><div className="ap-player-modal-title"><EventPlayerAvatar player={member._player} name={personName(member)} /><div><small>{index === 0 ? 'Player' : 'Partner'}</small><h3>{personName(member)}</h3><p>{member.email || 'Contact details protected'}</p></div></div><dl>{!publishedSeeding && <div><dt>Ranking points</dt><dd title={registrationRanking(member, divisions).label}>{registrationRanking(member, divisions).points.toLocaleString('en-ZA')}</dd></div>}<div><dt>Licence</dt><dd><Status tone={eligibility.tone}>{eligibility.label}</Status></dd></div><div><dt>Payment</dt><dd><Status tone={payment.tone}>{payment.label}</Status>{payment.detail && <small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small>}</dd></div><div><dt>Amount paid</dt><dd>{member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount)}</dd></div></dl>{onPaymentAction && <div className="ap-player-payment-actions">{!['Paid', 'Comped'].includes(payment.label) ? <><button className="ap-secondary" onClick={() => onPaymentAction(member, 'paid')}>Mark as paid</button><button className="ap-secondary" onClick={() => onPaymentAction(member, 'comp')}>Complimentary entry</button></> : <>{member._editablePayment && <button className="ap-secondary" onClick={() => onPaymentAction(member, 'correct')}>Edit payment</button>}{member._canUnmark && <button className="ap-secondary" onClick={() => onPaymentAction(member, 'unmark')}>{payment.label === 'Comped' ? 'Remove comp' : 'Unmark manual payment'}</button>}</>}</div>}
+            return <article className="ap-team-member" key={member.id || `${personName(member)}-${index}`}><div className="ap-player-modal-title"><EventPlayerAvatar player={member._player} name={personName(member)} /><div><small>{index === 0 ? 'Player' : 'Partner'}</small><h3>{personName(member)}</h3><p>{entryContactLabel(member.email, 'Contact details protected')}</p></div></div><dl>{!publishedSeeding && <div><dt>Ranking points</dt><dd title={registrationRanking(member, divisions).label}>{registrationRanking(member, divisions).points.toLocaleString('en-ZA')}</dd></div>}<div><dt>Licence</dt><dd><Status tone={eligibility.tone}>{eligibility.label}</Status></dd></div><div><dt>Payment</dt><dd><Status tone={payment.tone}>{payment.label}</Status>{payment.detail && <small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small>}</dd></div><div><dt>Amount paid</dt><dd>{member._entryAmount == null ? 'Not available' : formatMoney(member._entryAmount)}</dd></div></dl>{onPaymentAction && <div className="ap-player-payment-actions">{!['Paid', 'Comped'].includes(payment.label) ? <><button className="ap-secondary" onClick={() => onPaymentAction(member, 'paid')}>Mark as paid</button><button className="ap-secondary" onClick={() => onPaymentAction(member, 'comp')}>Complimentary entry</button></> : <>{member._editablePayment && <button className="ap-secondary" onClick={() => onPaymentAction(member, 'correct')}>Edit payment</button>}{member._canUnmark && <button className="ap-secondary" onClick={() => onPaymentAction(member, 'unmark')}>{payment.label === 'Comped' ? 'Remove comp' : 'Unmark manual payment'}</button>}</>}</div>}
               {canRecordHostPayment?.(member) && <div className="ap-player-payment-actions">
                 <button type="button" className="ap-secondary" data-tour="event-paid" onClick={() => onRecordHostPayment(member, 'paid')}>Record payment</button>
                 <button type="button" className="ap-secondary" data-tour="event-comp" onClick={() => onRecordHostPayment(member, 'comp')}>Complimentary entry</button>
@@ -1351,7 +1353,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
       <div className="ap-team-names">{team.map(member => <div className="ap-team-member-entry" key={member.id}>
         <button type="button" className="ap-event-person" onClick={() => setAction({ type: 'team', registration: lead, team })}>
           <EventPlayerAvatar player={member._player} name={personName(member)} />
-          <span><b>{personName(member)}</b><small>{member.email || 'Contact protected'}</small></span>
+          <span><b>{personName(member)}</b><small>{entryContactLabel(member.email, 'Contact protected')}</small></span>
         </button>
         <EventTeamGroupStatus name={personName(member)} registration={member} checklist={teamGroupChecklist}
           canEdit={canUpdateTeamGroup} onRefresh={onRefresh} />
@@ -1386,18 +1388,18 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
       return <button className="ap-registration-demo-row" key={row.id} onClick={() => setAction({ type: 'team', registration: row, team: teamFor(row) })}>
         <span className="ap-registration-person">
           <EventPlayerAvatar player={row._player} name={personName(row)} />
-          <span><b>{personName(row)}</b><small>{row.email || 'Contact protected'}</small></span>
+          <span><b>{personName(row)}</b><small>{entryContactLabel(row.email, 'Contact protected')}</small></span>
         </span>
         <span className="ap-registration-person">
           <EventPlayerAvatar player={teamFor(row).find(member => member.id !== row.id)?._player || row._partnerPlayer} name={row.partner_name || 'Partner needed'} />
-          <span><b>{row.partner_name || 'Partner needed'}</b><small>{row.partner_email || ''}</small></span>
+          <span><b>{row.partner_name || 'Partner needed'}</b><small>{entryContactLabel(row.partner_email)}</small></span>
         </span>
         <span data-field="Division"><b>{registrationDivision(row)}</b></span>
         <span data-field="Licence"><Status tone={eligibility.tone}>{eligibility.label}</Status></span>
         <span data-field="Payment" className="ap-payment-cell"><Status tone={payment.tone}>{payment.label}</Status>
           <small className={`ap-payment-source ap-payment-source--${payment.detailTone || 'neutral'}`}>{payment.detail}</small>
         </span>
-        <span data-field="Submitted"><b>{formatDate(row.created_at, { year: undefined })}</b><small>Online entry</small></span>
+        <span data-field="Submitted"><b>{formatDate(row.created_at, { year: undefined })}</b><small>{isDummyEventPlayerEmail(row.email) ? 'Staff entry' : 'Online entry'}</small></span>
         <ChevronRight size={16} />
       </button>;
     })}

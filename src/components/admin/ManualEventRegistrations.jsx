@@ -34,6 +34,7 @@ import {
 } from '../../utils/paymentRegistrationMatch';
 import { createPendingRegistrations, searchRegistrationPlayers } from '../../utils/adminEventRegistration';
 import { sendEmail } from '../../utils/emails';
+import { isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer';
 import AdminPlayerProfileModal from './AdminPlayerProfileModal';
 import EventActivityLog from './EventActivityLog';
 import { logEventActivity } from '../../utils/eventActivityLog';
@@ -52,6 +53,7 @@ import OrganisationPayoutRequests from './OrganisationPayoutRequests';
 import CancelEventButton from './CancelEventButton';
 import CancelEventDialog from './CancelEventDialog';
 import NativeDrawManager from './NativeDrawManager';
+import EventEntryPlayerPicker from './EventEntryPlayerPicker';
 import RegistrationTeamDialog from './RegistrationTeamDialog';
 import ReplaceRegistrationPlayerDialog from './ReplaceRegistrationPlayerDialog';
 import {
@@ -214,9 +216,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [unmarkTarget, setUnmarkTarget] = useState(null);
     const [unmarkBusy, setUnmarkBusy] = useState(false);
     const [addPlayerOpen, setAddPlayerOpen] = useState(false);
-    const [addPlayerSearch, setAddPlayerSearch] = useState('');
-    const [addPlayerResults, setAddPlayerResults] = useState([]);
-    const [addPlayerSearching, setAddPlayerSearching] = useState(false);
     const [addPlayerSelected, setAddPlayerSelected] = useState(null);
     const [addTeam, setAddTeam] = useState(false);
     const [addPartnerSelected, setAddPartnerSelected] = useState(null);
@@ -504,7 +503,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         // payment ledger while its refund silently drops out of the settlement.
         setRefunds(await loadEventRefunds(supabase, regs, payRows));
 
-        const emails = [...new Set(regs.flatMap((r) => [r.email, r.partner_email]).filter(Boolean))];
+        const emails = [...new Set(regs.flatMap((r) => [r.email, r.partner_email]).filter((email) => email && !isDummyEventPlayerEmail(email)))];
         if (emails.length > 0) {
             const players = await fetchPlayersByEmails(
                 supabase,
@@ -777,8 +776,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         setAddTeam(false);
         setAddPartnerSelected(null);
         setAddPlayerOpen(true);
-        setAddPlayerSearch('');
-        setAddPlayerResults([]);
         setAddPlayerSelected(null);
         setSelectedAddPlayerDivision('');
         setAddPlayerNote('');
@@ -788,39 +785,11 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const closeAddPlayerModal = () => {
         if (addPlayerBusy) return;
         setAddPlayerOpen(false);
-        setAddPlayerSearch('');
-        setAddPlayerResults([]);
         setAddPlayerSelected(null);
         setSelectedAddPlayerDivision('');
         setAddPlayerNote('');
         setAddPlayerBusy(false);
     };
-
-    // Search 4M players for provisional admin add
-    useEffect(() => {
-        if (!addPlayerOpen || addPlayerSearch.trim().length < 2) {
-            setAddPlayerResults([]);
-            return undefined;
-        }
-        let cancelled = false;
-        const handle = setTimeout(async () => {
-            setAddPlayerSearching(true);
-            const { data, error } = await searchRegistrationPlayers(supabase, addPlayerSearch, 12);
-            if (cancelled) return;
-            if (error) {
-                console.error('Add player search failed:', error);
-                setAddPlayerResults([]);
-                toast.error('Unable to search players. Please try again.');
-            } else {
-                setAddPlayerResults((data || []).filter((p) => p.email));
-            }
-            setAddPlayerSearching(false);
-        }, 300);
-        return () => {
-            cancelled = true;
-            clearTimeout(handle);
-        };
-    }, [addPlayerOpen, addPlayerSearch]);
 
     const createRegistrationWithReleasedSlot = async (payload) => {
         const result = await createPendingRegistrations(supabase, [payload]);
@@ -830,7 +799,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const confirmAddPlayer = async () => {
         if (addPlayerBusy) return;
         if (!addPlayerSelected?.email || (addTeam && !addPartnerSelected?.email)) {
-            toast.error(addTeam ? 'Select both teammates' : 'Select a 4M player');
+            toast.error(addTeam ? 'Select both teammates' : 'Select a player');
             return;
         }
         if (!addPlayerDivision) {
@@ -855,6 +824,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                     event_id: event.id,
                     email: player.email,
                     full_name: player.name,
+                    ...(isDummyEventPlayerEmail(player.email) ? { pay_token: null } : {}),
                     division: addPlayerDivision,
                     division_id: div?.id || null,
                     registered_by: adminEmail || player.email,
@@ -872,7 +842,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                     })
                     : '');
             try {
-                const emailResults = await Promise.all(players.map((player, index) => sendEmail(player.email, 'event_registration', {
+                const emailResults = await Promise.all(players.flatMap((player, index) => isDummyEventPlayerEmail(player.email) ? [] : [sendEmail(player.email, 'event_registration', {
                     eventId: event.id,
                     playerName: player.name,
                     eventName: event.event_name,
@@ -883,7 +853,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                     paid: false,
                     amountDue: fmtR(fee),
                     eventUrl,
-                })));
+                })]));
                 if (emailResults.some((result) => !result?.success)) {
                     toast.message('Entry added, but a confirmation email could not be sent');
                 }
@@ -901,8 +871,9 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                     registration_id: inserted[0].id,
                     registration_ids: inserted.map((row) => row.id),
                     player_name: names,
-                    player_email: players[0].email,
-                    partner_email: addTeam ? players[1].email : null,
+                    player_email: isDummyEventPlayerEmail(players[0].email) ? null : players[0].email,
+                    partner_email: addTeam && !isDummyEventPlayerEmail(players[1].email) ? players[1].email : null,
+                    dummy_players: players.filter((player) => isDummyEventPlayerEmail(player.email)).map((player) => player.name),
                     division: addPlayerDivision,
                     note: note || null,
                     payment_status: 'pending',
@@ -913,8 +884,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
 
             toast.success(`Added ${names} — payment pending`);
             setAddPlayerOpen(false);
-            setAddPlayerSearch('');
-            setAddPlayerResults([]);
             setAddPlayerSelected(null);
             setSelectedAddPlayerDivision('');
             setAddPlayerNote('');
@@ -2010,6 +1979,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     }, [getPlayerProfile]);
 
     const renderProfileLink = useCallback((reg) => {
+        if (isDummyEventPlayerEmail(reg.email)) return <span className="text-xs text-gray-500">—</span>;
         const profile = getPlayerProfile(reg);
         if (profile) {
             return (
@@ -2058,6 +2028,14 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     }, [getPlayerProfile, openProfileLinkModal]);
 
     const renderPlayerNameButton = useCallback((reg, className = '') => {
+        if (isDummyEventPlayerEmail(reg.email)) {
+            return (
+                <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className={className}>{reg.full_name}</span>
+                    <span className="text-[11px] font-medium text-gray-400">Dummy player</span>
+                </div>
+            );
+        }
         const phone = getPlayerPhone(reg);
         return (
             <div className="flex flex-col gap-0.5 min-w-0">
@@ -2323,7 +2301,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         );
     }, [paymentBadge, canMarkRegistrationPaid, canUnmarkAdminPaid, markingId, getPaymentDetails, findPaymentForReg, openPaymentNoteId, payments]);
 
-    const renderWhatsAppToggle = useCallback((reg) => (
+    const renderWhatsAppToggle = useCallback((reg) => isDummyEventPlayerEmail(reg.email) ? null : (
         <button
             type="button"
             onClick={() => handleToggleWhatsApp(reg)}
@@ -2912,11 +2890,11 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 return {
                     registrationId: r.id,
                     name: r.full_name,
-                    email: r.email,
+                    email: isDummyEventPlayerEmail(r.email) ? '' : r.email,
                     phone: r.phone || '',
                     division: r.division,
                     partner: r.partner_name || '',
-                    partnerEmail: r.partner_email || '',
+                    partnerEmail: isDummyEventPlayerEmail(r.partner_email) ? '' : r.partner_email || '',
                     tshirtSize: r.tshirt_size || '',
                     tshirtSponsorName: r.tshirt_sponsor_name || '',
                     tshirtLogoUrl: r.tshirt_logo_url || '',
@@ -3918,13 +3896,13 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                                     <tr key={r.id} className="border-b border-white/5 hover:bg-white/5">
                                                         <td className="py-3 px-6">
                                                             {renderPlayerNameButton(r, 'font-bold text-white')}
-                                                            <div className="text-[11px] text-gray-500">{r.email}</div>
+                                                            {!isDummyEventPlayerEmail(r.email) && <div className="text-[11px] text-gray-500">{r.email}</div>}
                                                         </td>
                                                         <td className="py-3 px-4">{renderProfileLink(r)}</td>
                                                         <td className="py-3 px-4 text-gray-300">{r.division}</td>
                                                         <td className="py-3 px-4 text-gray-400">
                                                             {r.partner_name || '—'}
-                                                            {r.partner_email && <div className="text-[10px] text-gray-600">{r.partner_email}</div>}
+                                                            {r.partner_email && <div className="text-[10px] text-gray-500">{isDummyEventPlayerEmail(r.partner_email) ? 'Dummy player' : r.partner_email}</div>}
                                                         </td>
                                                         <td className="py-3 px-4">{licenseBadge(r)}</td>
                                                         <td className="py-3 px-4">
@@ -4441,104 +4419,32 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                 <div className="flex gap-2 mb-4" role="group" aria-label="Entry type">
                                     {[false, true].map((team) => (
                                         <button key={String(team)} type="button" aria-pressed={addTeam === team} disabled={addPlayerBusy}
-                                            onClick={() => { setAddTeam(team); setAddPartnerSelected(null); setAddPlayerSearch(''); setAddPlayerResults([]); }}
+                                            onClick={() => { setAddTeam(team); setAddPartnerSelected(null); }}
                                             className={`flex-1 rounded-lg border px-3 py-2 text-sm font-bold ${addTeam === team ? 'border-padel-green text-padel-green bg-padel-green/10' : 'border-white/10 text-gray-400'}`}>
                                             {team ? 'Full team' : 'Single player'}
                                         </button>
                                     ))}
                                 </div>
-                                {(addTeam ? [0, 1] : [0]).map((index) => {
-                                    const selected = index === 0 ? addPlayerSelected : addPartnerSelected;
-                                    const setSelected = index === 0 ? setAddPlayerSelected : setAddPartnerSelected;
-                                    const other = index === 0 ? addPartnerSelected : addPlayerSelected;
-                                    return <React.Fragment key={index}>
-                                {selected ? (
-                                    <div className="mb-4 flex items-center gap-3 rounded-xl border border-padel-green/30 bg-padel-green/5 px-3 py-2.5">
-                                        <div className="w-10 h-10 rounded-full overflow-hidden bg-white/5 border border-white/10 shrink-0 flex items-center justify-center">
-                                            {selected.image_url ? (
-                                                <img src={selected.image_url} alt="" className="w-full h-full object-cover" />
-                                            ) : (
-                                                <User size={16} className="text-gray-500" />
-                                            )}
-                                        </div>
-                                        <div className="min-w-0 flex-1">
-                                            <p className="text-sm font-bold text-white truncate">{selected.name}</p>
-                                            <p className="text-[11px] text-gray-400 truncate">{selected.email}</p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() => { setSelected(null); setAddPlayerSearch(''); setAddPlayerResults([]); }}
-                                            disabled={addPlayerBusy}
-                                            className="text-[11px] font-bold uppercase tracking-wider text-gray-400 hover:text-white disabled:opacity-40"
-                                        >
-                                            Change
-                                        </button>
-                                    </div>
-                                ) : (index === 0 || addPlayerSelected) ? (
-                                    <div className="mb-4">
-                                        <label className="block text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">
-                                            Search 4M players {addTeam ? `· Player ${index + 1}` : ''}
-                                        </label>
-                                        <div className="relative">
-                                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-600" size={14} />
-                                            <input
-                                                type="text"
-                                                value={addPlayerSearch}
-                                                onChange={(e) => setAddPlayerSearch(e.target.value)}
-                                                placeholder="Name or email…"
-                                                disabled={addPlayerBusy}
-                                                className="w-full bg-black/30 border border-white/10 rounded-lg pl-9 pr-3 py-2.5 text-sm text-white outline-none focus:border-padel-green/50"
-                                            />
-                                        </div>
-                                        <div className="mt-2 max-h-48 overflow-y-auto rounded-xl border border-white/10 divide-y divide-white/5">
-                                            {addPlayerSearch.trim().length < 2 ? (
-                                                <p className="px-3 py-4 text-xs text-gray-500 text-center">Type at least 2 characters to search</p>
-                                            ) : addPlayerSearching ? (
-                                                <div className="px-3 py-4 flex items-center justify-center gap-2 text-xs text-gray-400">
-                                                    <Loader2 size={14} className="animate-spin" /> Searching…
-                                                </div>
-                                            ) : addPlayerResults.length === 0 ? (
-                                                <p className="px-3 py-4 text-xs text-gray-500 text-center">No players found</p>
-                                            ) : (
-                                                addPlayerResults.map((p) => {
-                                                    const alreadyInSelectedDiv = addPlayerDivision && registrations.some((r) =>
-                                                        r.status !== 'withdrawn'
-                                                        && r.division === addPlayerDivision
-                                                        && [r.email, r.partner_email].some((email) => (email || '').trim().toLowerCase() === p.email.trim().toLowerCase()));
-                                                    const isTeammate = other?.email?.trim().toLowerCase() === p.email.trim().toLowerCase();
-                                                    return (
-                                                        <button
-                                                            key={p.id}
-                                                            type="button"
-                                                            disabled={alreadyInSelectedDiv || isTeammate || addPlayerBusy}
-                                                            onClick={() => { setSelected(p); setAddPlayerSearch(''); setAddPlayerResults([]); }}
-                                                            className="w-full flex items-center gap-3 px-3 py-2.5 text-left hover:bg-white/[0.04] disabled:opacity-40 disabled:cursor-not-allowed"
-                                                        >
-                                                            <div className="w-8 h-8 rounded-full overflow-hidden bg-white/5 border border-white/10 shrink-0 flex items-center justify-center">
-                                                                {p.image_url ? (
-                                                                    <img src={p.image_url} alt="" className="w-full h-full object-cover" />
-                                                                ) : (
-                                                                    <User size={14} className="text-gray-500" />
-                                                                )}
-                                                            </div>
-                                                            <div className="min-w-0 flex-1">
-                                                                <p className="text-sm font-bold text-white truncate">{p.name}</p>
-                                                                <p className="text-[11px] text-gray-500 truncate">{p.email}</p>
-                                                            </div>
-                                                            {alreadyInSelectedDiv ? (
-                                                                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 shrink-0">Entered</span>
-                                                            ) : (
-                                                                <UserPlus size={14} className="text-padel-green shrink-0" />
-                                                            )}
-                                                        </button>
-                                                    );
-                                                })
-                                            )}
-                                        </div>
-                                    </div>
-                                ) : null}
-                                    </React.Fragment>;
-                                })}
+                                <EventEntryPlayerPicker
+                                    label={addTeam ? 'Player 1' : 'Player'}
+                                    selected={addPlayerSelected}
+                                    onSelect={setAddPlayerSelected}
+                                    otherPlayer={addPartnerSelected}
+                                    registrations={registrations}
+                                    division={addPlayerDivision}
+                                    disabled={addPlayerBusy}
+                                />
+                                {addTeam && addPlayerSelected && (
+                                    <EventEntryPlayerPicker
+                                        label="Player 2"
+                                        selected={addPartnerSelected}
+                                        onSelect={setAddPartnerSelected}
+                                        otherPlayer={addPlayerSelected}
+                                        registrations={registrations}
+                                        division={addPlayerDivision}
+                                        disabled={addPlayerBusy}
+                                    />
+                                )}
 
                                 <label htmlFor="add-player-division" className="block text-[11px] font-bold uppercase tracking-wide text-gray-500 mb-1.5">Division</label>
                                 {divisions.length === 0 ? (

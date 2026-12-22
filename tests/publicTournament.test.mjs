@@ -77,6 +77,8 @@ test('rotation order of play uses saved pairs and preserves tied points without 
     const draws = [{ id: 'rotation', division_id: 'mixed', scoring_rules: { americano: { players: ['a', 'b', 'c', 'd'].map(id => ({ id, name: id })), fixtures: [{ id: 'r1', one: ['a', 'c'], two: ['b', 'd'], score: [12, 12], round: 1, court: 2, scheduled_start: '2026-10-10T06:30:00Z' }] } } }];
     const result = publicRotations(draws);
     assert.equal(result.entries[0].team_name, 'a / c');
+    assert.equal(result.entries[0].player_one_id, undefined);
+    assert.equal(result.entries[0].player_two_id, undefined);
     assert.equal(result.matches[0].winner_entry_id, null);
     assert.equal(result.matches[0].score_unit, 'points');
     assert.deepEqual(scoreColumns(result.matches[0], []).map(side => side.total), [12, 12]);

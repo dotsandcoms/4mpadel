@@ -1,4 +1,5 @@
 import { supabase } from '../supabaseClient';
+import { isDummyEventPlayerEmail } from '../../supabase/functions/_shared/dummyEventPlayer.js';
 
 /**
  * Dispatches a transaction email notification via the secure Supabase Edge Function.
@@ -10,6 +11,8 @@ import { supabase } from '../supabaseClient';
  * @param {object} variables - Dynamic variables needed by the template
  */
 export const sendEmail = async (to, template, variables = {}) => {
+    if (isDummyEventPlayerEmail(to)) return { success: true, skipped: true };
+
     if (!to) {
         console.error('Email Dispatch Error: Missing recipient email address (to).');
         return { success: false, error: 'Missing recipient' };

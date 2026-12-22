@@ -1,3 +1,8 @@
+.ap-entry-player-picker {
+  display: grid;
+  gap: 10px;
+}
+
 .ap-entry-payment-summary {
   display: flex;
   flex-direction: column;

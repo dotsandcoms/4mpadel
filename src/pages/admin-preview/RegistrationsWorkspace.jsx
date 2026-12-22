@@ -15,6 +15,7 @@ import { canAlignRegistrationProfile } from './registrationProfileName.js';
 import { registrationRefundAction } from './registrationRefundReview.js';
 import { saveWithdrawnRegistrationReceipt } from './withdrawnRegistrationReceipt.js';
 import { downloadRegistrations } from './registrationExports.js';
+import { isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer.js';
 import { registrationWorkspaceView, indexRegistrationLedger, loadRegistrationWorkspace, recordedRegistrationPayment, registrationDivisionLabel, registrationIsWithdrawn, registrationName, registrationPaymentState, saveRegistrationWhatsApp } from './registrationWorkspaceData.js';
 import { useEventOperation } from './useEventOperation.js';
 import './EventPaymentDialog.css';
@@ -206,6 +207,8 @@ function EventRegistrations({ client, session, scopeId, event, events, initialRe
 
 function RegistrationDrawer({ row, payment, refunds = [], withdrawnReceipt, division, event, go, canOperate, canOpenPlayer, closeDrawer, operation, setOperation }) {
   const title = useId();
+  const dummyPlayer = isDummyEventPlayerEmail(row.email);
+  const partnerContact = isDummyEventPlayerEmail(row.partner_email) ? 'Dummy player' : row.partner_email;
   const paymentState = registrationPaymentState(row, payment, refunds);
   const record = recordedRegistrationPayment(row, payment);
   const canChange = canOperate && !registrationIsWithdrawn(row);
@@ -223,9 +226,9 @@ function RegistrationDrawer({ row, payment, refunds = [], withdrawnReceipt, divi
       <div className="ap-drawer-head"><div><p className="ap-kicker">Registration {row.id}</p><h2 id={title}>{registrationName(row)}</h2></div><RecordTour name="Registration details" /><button autoFocus className="ap-icon-button" onClick={closeDrawer} aria-label="Close registration details"><X size={19} /></button></div>
       <div className="ap-drawer-body">
         <div className="ap-drawer-status"><Status value={PAYMENT[paymentState]} /><Status value={LICENCE[row._licenseCategory] || LICENCE.unknown} /></div>
-        <dl className="ap-details-list"><div><dt>Event</dt><dd>{eventName(event)}</dd></div><div><dt>Division</dt><dd>{division}</dd></div><div><dt>Status</dt><dd>{String(row.status || 'submitted').replaceAll('_', ' ')}</dd></div><div><dt>Submitted</dt><dd>{formatDate(row.created_at)}</dd></div><div><dt>Partner</dt><dd>{row.partner_name || 'Partner needed'}{row.partner_email && <> · {row.partner_email}</>}</dd></div>{row.email && <div><dt>Email</dt><dd>{row.email}</dd></div>}{phone.length > 2 && <div><dt>Phone</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}</dl>
+        <dl className="ap-details-list"><div><dt>Event</dt><dd>{eventName(event)}</dd></div><div><dt>Division</dt><dd>{division}</dd></div><div><dt>Status</dt><dd>{String(row.status || 'submitted').replaceAll('_', ' ')}</dd></div><div><dt>Submitted</dt><dd>{formatDate(row.created_at)}</dd></div><div><dt>Partner</dt><dd>{row.partner_name || 'Partner needed'}{partnerContact && <> · {partnerContact}</>}</dd></div>{row.email && !dummyPlayer && <div><dt>Email</dt><dd>{row.email}</dd></div>}{phone.length > 2 && <div><dt>Phone</dt><dd><a href={`tel:${phone}`}>{phone}</a></dd></div>}</dl>
         <section><h3>Player profile</h3>
-          {canOpenPlayer && row._player ? <button className="ap-linked-record" onClick={() => go('player', { registration: row, event })}><span className="ap-avatar">{registrationName(row).slice(0, 1)}</span><span><b>{row._player.name || registrationName(row)}</b><small>Open player record</small></span><ChevronRight size={17} /></button> : <p>{row._player?.name || 'No matching profile'}</p>}
+          {dummyPlayer ? <p>Dummy player</p> : canOpenPlayer && row._player ? <button className="ap-linked-record" onClick={() => go('player', { registration: row, event })}><span className="ap-avatar">{registrationName(row).slice(0, 1)}</span><span><b>{row._player.name || registrationName(row)}</b><small>Open player record</small></span><ChevronRight size={17} /></button> : <p>{row._player?.name || 'No matching profile'}</p>}
           {canChange && canAlignRegistrationProfile(row) && <button type="button" className="ap-secondary" onClick={() => setOperation('profile-name')}>Match profile name</button>}
           {canChange && row.email && <button type="button" className="ap-secondary" onClick={() => setOperation('replacement')}>Replace player</button>}
         </section>

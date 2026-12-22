@@ -1,4 +1,5 @@
 import { americanoStandings } from './americano.js';
+import { isDummyEventPlayerEmail } from './dummyEventPlayer.js';
 
 export function teamAmericanoPlayers(registrations) {
     const seen = new Set();
@@ -7,7 +8,11 @@ export function teamAmericanoPlayers(registrations) {
         const keys = [row.email, row.partner_email].map(x=>String(x).trim().toLowerCase());
         if (keys[0] === keys[1] || keys.some(key=>seen.has(key))) throw new Error('Each player must belong to one fixed team only.');
         keys.forEach(key=>seen.add(key));
-        return [{id:String(row.id),name:row.full_name},{id:row.partner_registration_id || `${row.id}:partner`,name:row.partner_name}];
+        return [
+            { id: String(row.id), name: row.full_name, ...(isDummyEventPlayerEmail(row.email) && { is_dummy: true }) },
+            { id: row.partner_registration_id || `${row.id}:partner`, name: row.partner_name,
+                ...(isDummyEventPlayerEmail(row.partner_email) && { is_dummy: true }) },
+        ];
     });
 }
 

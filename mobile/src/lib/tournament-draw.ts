@@ -21,22 +21,23 @@ const key = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g
 const country = (value: unknown) => typeof value === 'string' && /^[a-z]{2}$/i.test(value.trim()) ? value.trim().toUpperCase() : null;
 function photo(value: unknown) { try { const url = new URL(String(value || '')); return url.protocol === 'https:' ? url.href : null; } catch { return null; } }
 const rankedinKey = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim().toLowerCase() : '';
-function person(value: Row, directory: RankedPlayer[]): DrawPerson | null {
+function person(value: Row, directory: RankedPlayer[], profileIdOnly: boolean): DrawPerson | null {
   const name = String(value.Name || value.name || '').trim();
-  if (!name || /^(pending|bye|tbd)$/i.test(name)) return null;
+  if (!name || (!profileIdOnly && /^(pending|bye|tbd)$/i.test(name))) return null;
   const rankedinId = rankedinKey(value.RankedinId) || rankedinKey(typeof value.PlayerUrl === 'string'
     ? value.PlayerUrl.match(/\/player\/([^/?#]+)/i)?.[1] : null);
   const matches = directory.filter(profile => {
     if (value.profileId) return String(profile.id) === String(value.profileId);
+    if (profileIdOnly) return false;
     if (rankedinId) return rankedinKey(profile.rankedin_id) === rankedinId;
     return key(profile.name) === key(name);
   });
   const profile = matches.length === 1 ? matches[0] : null;
   return { name, id: profile?.id ? String(profile.id) : null, photo: photo(profile?.image_url), country: country(value.CountryShort) || (typeof profile?.nationality === 'string' ? profile.nationality.trim() || null : null) };
 }
-function team(value: Row | null | undefined, directory: RankedPlayer[]): DrawTeam {
+function team(value: Row | null | undefined, directory: RankedPlayer[], profileIdOnly = false): DrawTeam {
   const people = rows(value?.Players || [value?.FirstPlayer, value?.SecondPlayer]);
-  const players = people.map(p => person(p, directory)).filter((p): p is DrawPerson => !!p);
+  const players = people.map(p => person(p, directory, profileIdOnly || p.isDummy === true)).filter((p): p is DrawPerson => !!p);
   const isBye = people.some(p => /^bye$/i.test(p.Name || ''));
   return { players, seed: value?.Seed ? String(value.Seed) : null, placeholder: players.length ? null : isBye ? 'Bye' : 'To be confirmed' };
 }
@@ -146,13 +147,13 @@ export function rankedinDrawSections(payload: unknown, directory: RankedPlayer[]
 }
 
 export function nativeDrawSections(matches: Row[], entries: Row[], sets: Row[], groups: Row[], standings: Row[], directory: RankedPlayer[] = [], rotation?: Row | null): DrawSection[] {
-  const players = new Map(rows(rotation?.players).map(p => [p.id, { Name: p.name }]));
+  const players = new Map(rows(rotation?.players).map(p => [p.id, { Name: p.name, isDummy: p.is_dummy === true }]));
   const fixtures = new Map(rows(rotation?.fixtures).map(f => [f.id, f]));
   const rotationTeam = (ids: unknown) => team({ Players: Array.isArray(ids) ? ids.map(id => players.get(id)) : [] }, directory);
   const byEntry = new Map(entries.map(e => [e.id, e]));
   const entryTeam = (id: unknown) => {
     const e = byEntry.get(id);
-    return team(e ? { Seed: e.seed_number, FirstPlayer: { Name: e.player_one_name || e.team_name, profileId: e.player_one_id }, SecondPlayer: { Name: e.player_two_name, profileId: e.player_two_id } } : null, directory);
+    return team(e ? { Seed: e.seed_number, FirstPlayer: { Name: e.player_one_name || e.team_name, profileId: e.player_one_id }, SecondPlayer: { Name: e.player_two_name, profileId: e.player_two_id } } : null, directory, true);
   };
   const normalized = (m: Row): DrawMatch => {
     const fixture = m.americano_fixture_key && fixtures.get(m.americano_fixture_key);
