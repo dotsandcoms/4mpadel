@@ -7,7 +7,7 @@ export default function SapaEventPoints({ playerId }) {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
-    loadProfilePoints(supabase, String(playerId)).then(
+    loadProfilePoints(supabase, String(playerId), true).then(
       rows => { if (active) setResult({ playerId, rows }); },
       () => { if (active) setResult({ playerId, error: true }); },
     );

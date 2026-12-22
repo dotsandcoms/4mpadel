@@ -11,7 +11,7 @@ export function LocalRankingRow({ player, rankingLabel, onPress, follow, iconOnl
   const movement = player.changeKnown !== false && Number.isInteger(player.change) && player.change !== 0;
   const change = movement ? `${player.change > 0 ? 'Up' : 'Down'} ${Math.abs(player.change)} ${Math.abs(player.change) === 1 ? 'place' : 'places'}` : '';
   return <View style={{ marginHorizontal: 16, marginBottom: 10, padding: 12, borderRadius: 16, borderWidth: 1, borderColor: b.edge, backgroundColor: b.elevated, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-    <Pressable accessibilityRole="button" accessibilityLabel={`Rank ${player.rank}, ${player.name}. ${rankingLabel}, ${player.points.toLocaleString('en-ZA')} points.${change ? ` ${change}.` : ''} View ranking details`} onPress={onPress} style={{ flex: 1, minWidth: 0, minHeight: 48 }}>
+    <Pressable accessibilityRole="button" accessibilityLabel={`Rank ${player.rank}, ${player.name}. ${rankingLabel}, ${player.points.toLocaleString('en-ZA')} points.${change ? ` ${change}.` : ''} ${player.playerId ? 'View player profile' : 'View ranking details'}`} onPress={onPress} style={{ flex: 1, minWidth: 0, minHeight: 48 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <View style={{ minWidth: 24, alignItems: 'center', gap: 4 }}>
           <Text style={{ color: b.premium, fontSize: 15, fontVariant: ['tabular-nums'] }}>{player.rank}</Text>

@@ -10,7 +10,7 @@ export function useSapaAwards(playerId: string | undefined, refreshing: boolean,
   useEffect(() => {
     if (!playerId || refreshing) return;
     let active = true;
-    loadProfilePoints(supabase, playerId).then(
+    loadProfilePoints(supabase, playerId, true).then(
       rows => { if (active) setResult({ playerId, rows }); },
       () => { if (active) setResult({ playerId }); },
     );

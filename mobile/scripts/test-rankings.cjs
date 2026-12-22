@@ -1,9 +1,52 @@
 const test=require('node:test');const assert=require('node:assert/strict');const ts=require('typescript');const fs=require('node:fs');const vm=require('node:vm');
-function load(cache,live,calendar={data:[]}){const module={exports:{}};const code=ts.transpileModule(fs.readFileSync('src/lib/rankings.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;const query={select(){return this},eq(){return this},async maybeSingle(){return {data:cache}}};vm.runInNewContext(code,{module,exports:module.exports,require:()=>({supabase:{from:table=>table==='calendar'?{select:async()=>calendar}:query}}),fetch:live,AbortController,setTimeout,clearTimeout,Date});return module.exports;}
+function load(cache,live,calendar={data:[]},rpc){
+ const compile = path => ts.transpileModule(fs.readFileSync(path, 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+ }).outputText;
+ const local = { exports: {} };
+ vm.runInNewContext(compile('src/lib/website/mens-40-rankings.ts'), { module: local, exports: local.exports });
+ const module = { exports: {} };
+ const query = { select(){return this}, eq(){return this}, async maybeSingle(){return {data:cache}} };
+ const supabase = { from: table => table==='calendar' ? {select:async()=>calendar} : query, rpc };
+ vm.runInNewContext(compile('src/lib/rankings.ts'), {
+  module, exports: module.exports, require: path => path === './website/mens-40-rankings' ? local.exports : { supabase },
+  fetch:live, AbortController, setTimeout, clearTimeout, Date,
+ });
+ return module.exports;
+}
 const fixture={Payload:[{Name:'One Player',Standing:19,StandingDiff:-2,Participant:{Id:1234},ParticipantPoints:{Points:2692}}]};
 test('empty fresh cache does not hide live standings',async()=>{let calls=0;const api=load({payload:{Payload:[]},updated_at:new Date().toISOString()},async()=>{calls++;return{ok:true,json:async()=>fixture}});const rows=await api.fetchRankings(15809,api.categoriesFor(15809)[0]);assert.equal(calls,1);assert.equal(rows[0].rank,19);assert.equal(rows[0].change,-2);assert.equal(rows[0].participantId,'1234');});
 test('malformed service response is an error, not an empty league',async()=>{const api=load(null,async()=>({ok:true,json:async()=>({error:'Unavailable'})}));await assert.rejects(api.fetchRankings(15809,api.categoriesFor(15809)[0]),/temporarily unavailable/);});
 test('verified Grand Tour age groups differ from national main categories',()=>{const api=load(null,null);assert.equal(api.categoriesFor(16482)[0].age,2);assert.equal(api.categoriesFor(16482)[4].age,6);assert.equal(api.categoriesFor(15809)[1].age,83);assert.equal(api.categoriesFor(15809)[1].type,4);});
+
+test('4M Men’s 40+ fetches only 4M standings and attaches the exact profile ID', async () => {
+ let rpcCalls = 0;
+ let providerCalls = 0;
+ const api = load(null, async url => {
+  providerCalls++;
+  assert.match(url, /rankingId=16482&rankingType=3&ageGroup=3/);
+  return { ok: true, json: async () => fixture };
+ }, undefined, async (routine, args) => {
+  rpcCalls++;
+  assert.equal(routine, 'get_public_mens_40_plus_rankings');
+  assert.equal(args.p_take, 1000);
+  return { data: [{playerId:'42',name:'One Player',rank:2,points:1000}], error:null };
+ });
+ const [local] = await api.fetchRankings('4m', api.categoriesFor('4m')[0]);
+ assert.equal(local.playerId, '42');
+ assert.equal(local.rank, 2);
+ assert.equal(local.points, 1000);
+ assert.equal(local.participantId, '');
+ assert.equal(providerCalls, 0);
+ const namesake = {id: '41', name: 'One Player'};
+ assert.equal(api.attachRankingProfiles([local], [namesake])[0].profile, undefined);
+ const namedDifferently = {id: 42, name: 'Updated Name'};
+ assert.equal(api.attachRankingProfiles([local], [namesake, namedDifferently])[0].profile, namedDifferently);
+ const [legacy] = await api.fetchRankings(16482, api.categoriesFor(16482)[1]);
+ assert.equal(legacy.participantId, '1234');
+ assert.equal(providerCalls, 1);
+ assert.equal(rpcCalls, 1);
+});
 
 test('photos and follow actions use exact ranking identities without replacing national rank, points or movement',()=>{
  const api=load(null,null);
