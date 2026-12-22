@@ -129,8 +129,8 @@ async function openHostBuilder(t, { league = false, platform = false } = {}) {
         const Builder = legacy ? Legacy : Full;
         root.render(<Builder key={id} {...props} editingEvent={id ? { ...event, id, ...fields } : null} />);
       };
-      window.showBuilder = showForm => root.render(<Full {...props} organisation={${platform} ? null : props.organisation} initialTeamLeague={${league}}
-        renderEditor={showForm ? undefined : editor => { window.full = editor; return null; }} />);
+      window.showBuilder = (showForm, editingEvent) => root.render(<Full {...props} organisation={${platform} ? null : props.organisation} initialTeamLeague={${league}}
+        editingEvent={editingEvent} renderEditor={showForm ? undefined : editor => { window.full = editor; return null; }} />);
       window.showBuilder(false);
     ` },
   });
@@ -175,12 +175,29 @@ const hostAgreementRejection = {
   message: 'Use the email address of an owner or admin of the host organisation to send the agreement.',
 };
 
-async function openMajorTournament(t, { calendarError, divisionError } = {}) {
+async function openMajorTournament(t, { calendarError, divisionError, savedDraft = false } = {}) {
   const fixture = await openHostBuilder(t, { platform: true });
-  await fixture.page.evaluate(({ calendarError, divisionError }) => {
+  await fixture.page.evaluate(({ calendarError, divisionError, savedDraft }) => {
+    window.client.rpc = async (name, args) => {
+      window.writes.push({ table: name, row: args });
+      return { data: true };
+    };
     const from = window.client.from;
     window.client.from = table => {
       const query = from(table);
+      if (savedDraft && table === 'tournament_divisions') {
+        const data = [{ id: 'open', name: 'Open', gender: 'Mixed', entry_fee: 650, format: 'Knockout' }];
+        query.then = (resolve, reject) => Promise.resolve({ data }).then(resolve, reject);
+      }
+      query.update = row => {
+        window.writes.push({ table, row: structuredClone(row) });
+        if (table === 'calendar' && calendarError) {
+          const error = calendarError;
+          query.then = (resolve, reject) => Promise.resolve({ data: null, error }).then(resolve, reject);
+          calendarError = null;
+        }
+        return query;
+      };
       const insert = query.insert;
       query.insert = rows => {
         insert.call(query, rows);
@@ -196,15 +213,21 @@ async function openMajorTournament(t, { calendarError, divisionError } = {}) {
       };
       return query;
     };
-    window.full.setForm(form => ({ ...form, event_name: 'Fixture Major', sapa_status: 'Major',
+    const event = { event_name: 'Fixture Major', sapa_status: 'Major',
       organisation_id: 'host', organiser_name: 'Host', organiser_email: 'info@example.test',
       start_date: '2027-04-15', end_date: '2027-04-18', registration_opens_at: '2027-03-15T09:00',
       registration_closes_at: '2027-04-12T17:00', venue: 'Fixture courts', venues: ['Fixture courts'],
-      city: 'Cape Town', contact_details: 'Host', rules_regs: '<p>Tournament rules</p>' }));
-    window.full.updateDivision(window.full.divisions[0]._key,
-      { name: 'Open', gender: 'Mixed', entry_fee: '650', format: 'Knockout' });
-  }, { calendarError, divisionError });
-  await fixture.page.waitForFunction(() => window.full.form.event_name === 'Fixture Major' && !window.full.reviewIssues.errors.length);
+      city: 'Cape Town', contact_details: 'Host', rules_regs: '<p>Tournament rules</p>' };
+    if (savedDraft) {
+      window.showBuilder(false, { ...event, id: 15, slug: 'fixture-major', registration_access: 'public',
+        sanction_status: 'draft', sapa_rules_status: 'draft', sapa_review_key: 'review', is_visible: false });
+    } else {
+      window.full.setForm(form => ({ ...form, ...event }));
+      window.full.updateDivision(window.full.divisions[0]._key,
+        { name: 'Open', gender: 'Mixed', entry_fee: '650', format: 'Knockout' });
+    }
+  }, { calendarError, divisionError, savedDraft });
+  await fixture.page.waitForFunction(() => window.full.ready && window.full.form.event_name === 'Fixture Major' && !window.full.reviewIssues.errors.length);
   return fixture;
 }
 
@@ -235,12 +258,37 @@ test('a rejected SAPA host contact can be corrected and resubmitted in the same 
   assert.deepEqual(errors, []);
 });
 
+test('a saved SAPA draft can be published after correcting a rejected host contact', { timeout: 35000 }, async t => {
+  const { page, errors } = await openMajorTournament(t, { savedDraft: true, calendarError: hostAgreementRejection });
+  const failed = await page.evaluate(() => window.full.handleSave('publish'));
+  assert.deepEqual(failed, { success: false, error: hostAgreementRejection.message, mutationAttempted: false });
+  assert.deepEqual(await page.evaluate(() => window.writes.map(write => write.table)), ['calendar']);
+
+  await page.evaluate(() => window.full.setField('organiser_email', 'owner@example.test'));
+  await page.waitForFunction(() => window.full.form.organiser_email === 'owner@example.test');
+  const result = await page.evaluate(() => window.full.handleSave('publish'));
+  assert.equal(result.success, true);
+  assert.equal(result.eventId, 15);
+  const writes = await page.evaluate(() => window.writes);
+  assert.deepEqual(writes.map(write => write.table), ['calendar', 'calendar', 'tournament_divisions']);
+  assert.equal(writes[1].row.organiser_email, 'owner@example.test');
+  assert.equal(writes[1].row.sapa_rules_status, 'pending');
+  assert.equal(writes[1].row.is_visible, true);
+  assert.deepEqual(errors, []);
+});
+
 for (const [name, failure, writes] of [
   ['an unconfirmed calendar insert', { calendarError: { code: '', message: 'Failed to fetch' } }, ['calendar']],
   ['a division failure after inserting the calendar event', { divisionError: hostAgreementRejection }, ['calendar', 'tournament_divisions']],
+  ['an unconfirmed calendar update', { savedDraft: true, calendarError: { code: '', message: 'Failed to fetch' } }, ['calendar']],
+  ['a rejected host contact after saving an access code', { savedDraft: true, calendarError: hostAgreementRejection }, ['set_event_access_code', 'calendar']],
 ]) {
   test(`the event editor blocks a retry after ${name}`, { timeout: 35000 }, async t => {
     const { page, errors } = await openMajorTournament(t, failure);
+    if (writes.includes('set_event_access_code')) {
+      await page.evaluate(() => window.full.setForm(form => ({ ...form, require_access_code: true, access_code: 'FIXTURE8' })));
+      await page.waitForFunction(() => window.full.form.require_access_code);
+    }
     const failed = await page.evaluate(() => window.full.handleSave('publish'));
     assert.equal(failed.success, false);
     assert.equal(failed.mutationAttempted, true);

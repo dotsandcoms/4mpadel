@@ -5,7 +5,7 @@ import DivisionLatePayments from './DivisionLatePayments.jsx';
 import { useTableSort } from '../../pages/admin-preview/useTableSort.jsx';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
 import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
-import { generateAccessCode, getAccessCodeError, saveEventAccessCode } from '../../utils/eventAccessCode';
+import { generateAccessCode, getAccessCodeError, needsEventAccessCodeUpdate, saveEventAccessCode } from '../../utils/eventAccessCode';
 import SearchableDropdown from "../SearchableDropdown";
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -35,6 +35,9 @@ import {
     isCalendarEventFinished,
     isRecentResultsAutoTier,
 } from '../../utils/recentResults';
+
+const isHostAgreementContactRejection = error => error.code === 'P0001'
+    && error.message === 'Use the email address of an owner or admin of the host organisation to send the agreement.';
 
 const DIVISION_GROUPS = [
     {
@@ -1927,7 +1930,9 @@ const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, ini
 
     const persistAccessCode = async (eventId, protectedBefore = activeEvent?.registration_access === 'code', checkpoint = async () => {}) => {
         await checkpoint();
-        return saveEventAccessCode(supabase, eventId, accessCodeOptions(protectedBefore));
+        const options = accessCodeOptions(protectedBefore);
+        await saveEventAccessCode(supabase, eventId, options);
+        return needsEventAccessCodeUpdate(options);
     };
 
     const rememberSavedAccessCode = () => {
@@ -2679,9 +2684,15 @@ const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, ini
                     if (!stayOpen) onClose?.();
                     return { success: true, eventId, seriesCount: updatedCount, mutationAttempted: true };
                 }
-                await persistAccessCode(eventId, undefined, checkpoint);
+                const accessCodeUpdated = await persistAccessCode(eventId, undefined, checkpoint);
                 await checkpoint();
-                await updateCalendarEvent(activeEvent, payload);
+                try {
+                    await updateCalendarEvent(activeEvent, payload);
+                } catch (error) {
+                    // The agreement trigger rolled back the calendar update.
+                    if (!accessCodeUpdated && isHostAgreementContactRejection(error)) mutationAttempted = false;
+                    throw error;
+                }
                 await persistDivisions(eventId, checkpoint);
             } else if (form.is_weekly && mode === 'publish') {
                 const weeklyDates = buildWeeklyDates(form.start_date, form.weekly_count);
@@ -2769,8 +2780,7 @@ const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, ini
                 await checkpoint();
                 const { data, error } = await supabase.from('calendar').insert([payload]).select('id').single();
                 if (error) {
-                    if (error.code === 'P0001'
-                        && error.message === 'Use the email address of an owner or admin of the host organisation to send the agreement.') {
+                    if (isHostAgreementContactRejection(error)) {
                         // The agreement trigger rolls back the insert before any follow-up writes.
                         mutationAttempted = false;
                     }
