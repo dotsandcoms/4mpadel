@@ -160,7 +160,7 @@ async function syncCategory(linkedPlayers, rankingId, type, ageGroup, categoryNa
             console.log(`✓ Cached raw rankings in Supabase: ${url}`);
         }
 
-        if (rankingId === 15809 && ((type === 3 && ageGroup === 82) || (type === 4 && ageGroup === 83))) {
+        if (rankingId === 15809 && ((type === 3 && [3, 82].includes(ageGroup)) || (type === 4 && ageGroup === 83))) {
             try {
                 players = await cacheCompleteSapaMainLeaderboard(supabase, url, data, fetch);
                 console.log(`✓ Cached all ${players.length} players in ${categoryName}.`);

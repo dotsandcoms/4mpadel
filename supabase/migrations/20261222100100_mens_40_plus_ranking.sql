@@ -157,32 +157,159 @@ begin
     end loop;
 end $profile_readers$;
 
--- This is a 4M leaderboard from 4M awards. Legacy provider standings have
--- their own identity and result history and remain independently available.
-create function public.get_public_mens_40_plus_rankings(p_take integer default 1000)
-returns jsonb language sql stable security definer set search_path='' as $$
+-- Use the existing SAPA Men Over 40 edition. Both cache keys identify
+-- SAPA men's doubles exactly. A short or ambiguous cache cannot establish
+-- positions across the full field.
+create function private.sapa_mens_40_baseline()
+returns table (participant_id text, provider_id text, player_name text, points numeric)
+language sql stable set search_path='' as $$
+    with category as (
+        select 'https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=15809&rankingType=3&ageGroup=3&weekFromNow=0&language=en&skip=0&take=' as url
+    ), snapshots as materialized (
+        select c.url,c.updated_at,c.payload::jsonb as payload
+        from public.rankedin_cache c cross join category k
+        where c.url in (k.url||'1000',k.url||'10000')
+    ), provider_rows as materialized (
+        select s.url,r#>>'{Participant,Id}' participant_id,
+            nullif(upper(btrim(r->>'RankedinId')),'') declared_id,
+            upper(substring(r->>'ParticipantUrl' from '(?i)^(?:https://(?:www\.)?rankedin\.com)?/en/player/(R[0-9]{9})(?:[/#?]|$)')) url_id,
+            btrim(r->>'Name') player_name,
+            case when jsonb_typeof(r#>'{ParticipantPoints,Points}')='number'
+                then (r#>>'{ParticipantPoints,Points}')::numeric end points,
+            r#>>'{ParticipantPoints,AgeGroup}' age_group,
+            r#>>'{ParticipantPoints,RankingParticipantId}' points_participant_id,
+            left(r#>>'{ParticipantPoints,RankingDate}',10) edition
+        from snapshots s
+        cross join lateral jsonb_array_elements(case when jsonb_typeof(s.payload->'Payload')='array'
+            then s.payload->'Payload' else '[]'::jsonb end) r
+    ), candidates as materialized (
+        select p.*,coalesce(p.declared_id,p.url_id) as provider_id,
+            p.declared_id is null or p.url_id is null or p.declared_id=p.url_id as consistent_id
+        from provider_rows p
+    ), verified as (
+        select s.url
+        from snapshots s
+        join lateral (
+            select count(*) entries,count(distinct participant_id) participants,
+                count(provider_id) linked,count(distinct provider_id) unique_links,
+                count(distinct edition) editions,
+                bool_and(coalesce(participant_id ~ '^[1-9][0-9]*$',false)
+                    and (provider_id is null or provider_id ~ '^R[0-9]{9}$') and consistent_id
+                    and coalesce(player_name<>'',false) and coalesce(points>=0,false)
+                    and (points_participant_id is null or points_participant_id=participant_id)
+                    and (age_group is null or age_group='3')) valid_rows
+            from candidates c where c.url=s.url
+        ) checkup on true
+        where checkup.entries between 1 and 10000
+          and s.payload->'TotalCount'=to_jsonb(checkup.entries)
+          and checkup.entries=checkup.participants and checkup.linked=checkup.unique_links
+          and checkup.editions<=1 and checkup.valid_rows is true
+        order by s.updated_at desc,s.url
+        limit 1
+    )
+    select c.participant_id,c.provider_id,c.player_name,c.points
+    from verified v join candidates c on c.url=v.url
+$$;
+
+-- Only native, self-run events are added to the historic SAPA totals.
+-- Provider-linked events stay on the provider side of this calculation.
+create function private.sapa_mens_40_native_awards()
+returns table (
+    event_id bigint,event_name text,start_date date,division_id uuid,division text,
+    award_id uuid,player_id bigint,award_position text,points integer
+)
+language sql stable set search_path='' as $$
     with ranking_day as (
         select (now() at time zone 'Africa/Johannesburg')::date as today
-    ), totals as (
-        select a.player_id,sum(a.points) as points
-        from private.ranking_award_history(null,true) a cross join ranking_day d
-        where a.start_date>d.today-interval '1 year' and a.start_date<=d.today
-        group by a.player_id
-        having sum(a.points)>0
-    ), ranked as (
-        select t.player_id,p.name,t.points,rank() over (order by t.points desc) as rank
-        from totals t join private.native_sapa_main_public_players p on p.id=t.player_id
-    ), page as (
-        select * from ranked order by rank,player_id limit least(greatest(coalesce(p_take,1000),1),10000)
     )
-    select coalesce(jsonb_agg(jsonb_build_object(
-        'playerId',player_id::text,'name',name,'rank',rank,'points',points
-    ) order by rank,player_id),'[]'::jsonb)
-    from page
+    select a.event_id,a.event_name,a.start_date,a.division_id,a.division,
+        a.award_id,a.player_id,a.award_position,a.points
+    from private.ranking_award_history(null,true) a
+    join public.calendar c on c.id=a.event_id
+    cross join ranking_day d
+    where a.start_date>d.today-interval '1 year' and a.start_date<=d.today
+      and nullif(btrim(c.rankedin_id::text),'') is null
+      and nullif(btrim(c.rankedin_url),'') is null
 $$;
-revoke all on function public.get_public_mens_40_plus_rankings(integer)
-    from public,anon,authenticated,service_role;
-grant execute on function public.get_public_mens_40_plus_rankings(integer) to anon,authenticated;
+
+create function private.sapa_mens_40_standings()
+returns table (
+    player_id bigint,provider_id text,participant_id text,player_name text,standing bigint,points numeric
+)
+language sql stable set search_path='' as $$
+    with baseline as materialized (
+        select * from private.sapa_mens_40_baseline()
+    ), identities as materialized (
+        select upper(btrim(p.rankedin_id::text)) as provider_id,min(p.id) player_id,count(*) profiles
+        from public.players p
+        where upper(btrim(p.rankedin_id::text)) ~ '^R[0-9]{9}$'
+        group by 1
+    ), public_links as materialized (
+        select i.provider_id,i.player_id
+        from identities i join private.native_sapa_main_public_players p on p.id=i.player_id
+        where i.profiles=1
+    ), totals as materialized (
+        select a.player_id,sum(a.points) as points
+        from private.sapa_mens_40_native_awards() a
+        group by a.player_id having sum(a.points)>0
+    ), merged as (
+        select i.player_id,b.provider_id,b.participant_id,b.player_name,
+            b.points+coalesce(t.points,0) as points
+        from baseline b
+        left join public_links i on i.provider_id=b.provider_id
+        left join totals t on t.player_id=i.player_id
+        union all
+        select t.player_id,i.provider_id,null::text,p.name,t.points::numeric
+        from totals t
+        join private.native_sapa_main_public_players p on p.id=t.player_id
+        join public.players stored on stored.id=t.player_id
+        left join public_links i on i.player_id=t.player_id
+        where (nullif(btrim(stored.rankedin_id::text),'') is null or i.provider_id is not null)
+          and not exists (select from baseline b where b.provider_id=i.provider_id)
+    )
+    select m.player_id,m.provider_id,m.participant_id,m.player_name,
+        rank() over(order by m.points desc),m.points
+    from merged m
+    where exists(select from baseline)
+$$;
+
+create function public.get_public_mens_40_plus_rankings(p_take integer default 1000)
+returns jsonb language sql stable security definer set search_path='' as $$
+    with page as (
+        select *
+        from private.sapa_mens_40_standings() s
+        order by s.standing,s.player_id,s.participant_id
+        limit least(greatest(coalesce(p_take,1000),1),10000)
+    )
+    select jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+        'playerId',p.player_id::text,'rankedinId',p.provider_id,'participantId',p.participant_id,
+        'name',p.player_name,'rank',p.standing,'points',p.points
+    )) order by p.standing,p.player_id,p.participant_id)
+    from page p
+$$;
+
+create function public.get_public_mens_40_plus_player(p_player_id bigint)
+returns jsonb language sql stable security definer set search_path='' as $$
+    select jsonb_build_object(
+        'playerId',s.player_id::text,'rank',s.standing,'points',s.points,
+        'participantId',s.participant_id,
+        'details',coalesce((
+            select jsonb_agg(jsonb_build_object(
+                'date',to_char(a.start_date,'DD/MM/YYYY'),'name',a.event_name,'class',a.division,
+                'place',a.award_position,'event_type','Tournament','points',a.points,
+                'eventId',a.event_id::text,'counted',true
+            ) order by a.start_date desc,a.event_id desc,a.division_id,a.award_id)
+            from private.sapa_mens_40_native_awards() a where a.player_id=s.player_id
+        ),'[]'::jsonb)
+    )
+    from private.sapa_mens_40_standings() s where s.player_id=p_player_id
+$$;
+
+revoke all on function private.sapa_mens_40_baseline(),private.sapa_mens_40_native_awards(),
+    private.sapa_mens_40_standings(),public.get_public_mens_40_plus_rankings(integer),
+    public.get_public_mens_40_plus_player(bigint) from public,anon,authenticated,service_role;
+grant execute on function public.get_public_mens_40_plus_rankings(integer),
+    public.get_public_mens_40_plus_player(bigint) to anon,authenticated;
 -- A previously published edition must keep its reviewed totals and evidence.
 -- If a counted source is now disallowed, let readers use the provider baseline
 -- until a corrected edition is reviewed and activated.

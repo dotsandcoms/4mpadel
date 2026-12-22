@@ -38,8 +38,9 @@ test('profiles show only the current player’s signed points and Finance confir
     window.client = {
       auth: { getUser: async () => ({ data: { user: { id: 'admin', email: 'staff@example.test' } } }) },
       rpc: async (name, args) => {
-        if (name === 'sapa_profile_event_points') return { data: args.p_player_id === '7' ? [
-          { eventId: '4', eventName: 'SAPA Open', divisionId: 'open', division: 'Open', position: '1st', date: '2026-12-14', points: 900 },
+        if (name === 'sapa_profile_award_history') return { data: args.p_player_id === '7' ? [
+          { eventId: '4', eventName: 'SAPA Open', divisionId: 'open', division: 'Open', position: '1st', date: '2026-12-14', points: 900, rankingScope: 'sapa-main' },
+          { eventId: '5', eventName: 'Masters', divisionId: 'mens-40', division: 'Men’s 40+', position: '1st', date: '2026-12-14', points: 1000, rankingScope: 'mens-40-plus' },
         ] : [] };
         if (['account_is_active', 'is_super_admin'].includes(name)) return { data: true };
         window.requests.push([name, args]);
@@ -50,6 +51,7 @@ test('profiles show only the current player’s signed points and Finance confir
   await page.addScriptTag({ content: outputFiles.find(file => file.path.endsWith('.js')).text });
   await page.waitForFunction(() => document.body.innerText.includes('900 pts'));
   assert.match(await page.$eval('body', node => node.innerText), /Open · 1st · 2026-12-14/);
+  assert.match(await page.$eval('body', node => node.innerText), /Men’s 40\+ · 1st · 2026-12-14/);
   await page.evaluate(() => window.show('8'));
   await page.waitForFunction(() => !document.body.innerText.includes('900 pts'));
   assert.equal((await page.$$('.ap-section-heading button')).length, 1);

@@ -1,16 +1,16 @@
 import { supabase } from '@/lib/supabase';
-import { FOUR_M_RANKINGS_ORG, MENS_40_CATEGORY, readMens40Rankings } from './website/mens-40-rankings';
-export type RankingOrganisation = number | typeof FOUR_M_RANKINGS_ORG;
-export const organisations: { id: RankingOrganisation; label: string }[] = [
+import { SAPA_RANKINGS_ORG, MENS_40_CATEGORY, readMens40Rankings } from './website/mens-40-rankings';
+export const organisations = [
  { id: 15809, label: 'SAPA' }, { id: 16317, label: 'Broll Pro Tour' },
- { id: 16482, label: 'SA Grand Tour' }, { id: FOUR_M_RANKINGS_ORG, label: '4M' },
+ { id: 16482, label: 'SA Grand Tour' },
 ];
-export function categoriesFor(org: RankingOrganisation) {
- if (org === FOUR_M_RANKINGS_ORG) return [{ ...MENS_40_CATEGORY, type: 3, age: 3 }];
+export function categoriesFor(org: number, includeMens40 = false) {
  if (org === 16482) return [35,40,45,50,55].map((age,i)=>({id:`mo${age}`,label:`Men Over ${age}`,type:3,age:i+2}));
- return [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
+ const categories = [{id:'men',label:'Men',type:3,age:82},{id:'ladies',label:'Women',type:4,age:83}];
+ if (org === SAPA_RANKINGS_ORG && includeMens40) categories.push({ ...MENS_40_CATEGORY, type: 3, age: 3 });
+ return categories;
 }
-export type RankingPlayer = { playerId?:string; rankedinId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; profile?:PlayerProfile };
+export type RankingPlayer = { mens40?:boolean; mens40Combined?:boolean; playerId?:string; rankedinId?:string; id:string; participantId:string; name:string; rank:number; points:number; change:number; changeKnown?:boolean; profile?:PlayerProfile };
 export type ResultRanking = {org?:string;ranking_id?:number;ranking_participant_id?:number|string;ranking_type?:number;age_group_id?:number;age_group?:string;match_type?:string;details?:PointResult[]};
 type PlayerProfile = {id:string;name:string;rankedin_id?:string|null;image_url?:string;home_club?:string;nationality?:string;rankings?:ResultRanking[]};
 export type PointResult = {date:string;name:string;class:string;place:string;event_type:string;points:number;eventId?:string};
@@ -23,14 +23,16 @@ async function rankedin(path:string, acceptsCache: (payload: any) => boolean = (
  catch(error){if(cache?.payload)return cache.payload;throw error;} finally{clearTimeout(timer);}
 }
 export function normalizeRankings(payload:any[]):RankingPlayer[]{return payload.filter(x=>x.Name).map(x=>({rankedinId:x.RankedinId == null ? undefined : String(x.RankedinId),id:String(x.Participant?.Id||x.RankedinId||x.Name),participantId:String(x.Participant?.Id||x.ParticipantPoints?.RankingParticipantId||''),name:x.Name,rank:Number(x.Standing),points:Number(x.ParticipantPoints?.Points||0),change:Number(x.StandingDiff||0),changeKnown:x.StandingDiff!=null&&String(x.StandingDiff).trim()!==''&&Number.isFinite(Number(x.StandingDiff))}));}
-export async function fetchRankings(org: RankingOrganisation,category:ReturnType<typeof categoriesFor>[number]): Promise<RankingPlayer[]> {
- if (org === FOUR_M_RANKINGS_ORG) {
+export async function fetchRankings(org: number,category:ReturnType<typeof categoriesFor>[number]): Promise<RankingPlayer[]> {
+ const mens40 = org === SAPA_RANKINGS_ORG && category.id === MENS_40_CATEGORY.id;
+ if (mens40) {
   const rows = await readMens40Rankings(supabase);
-  return rows.map(row => ({ ...row, id: row.playerId, participantId: '', change: 0, changeKnown: false }));
+  if (rows !== null) return rows.map(row => ({ ...row, mens40: true, mens40Combined: true, participantId: row.participantId ?? '', change: 0, changeKnown: false }));
  }
  const data=await rankedin(`Ranking/GetRankingsAsync?rankingId=${org}&rankingType=${category.type}&ageGroup=${category.age}&weekFromNow=0&language=en&skip=0&take=1000`);
  if(!Array.isArray(data?.Payload))throw new Error('Rankings are temporarily unavailable. Please try again.');
- return normalizeRankings(data.Payload);
+ const rows = normalizeRankings(data.Payload);
+ return mens40 ? rows.map(row => ({ ...row, mens40: true })) : rows;
 }
 export async function fetchRankingProfiles(){
  const profiles:PlayerProfile[]=[];
@@ -51,7 +53,7 @@ export function attachRankingProfiles(players: RankingPlayer[], profiles: Player
  return players.map(player => {
   if (player.playerId) return { ...player, profile: local.get(player.playerId) };
   const id = player.rankedinId?.trim().toUpperCase();
-  const matches = id ? linked.get(id) : names.get(player.name.trim().toLocaleLowerCase());
+  const matches = id ? linked.get(id) : player.mens40 ? undefined : names.get(player.name.trim().toLocaleLowerCase());
   return { ...player, profile: matches?.length === 1 ? matches[0] : undefined };
  });
 }

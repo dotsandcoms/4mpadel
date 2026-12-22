@@ -156,7 +156,7 @@ export default function PlayerHub() {
           {!!query && <Pressable accessibilityRole="button" accessibilityLabel="Clear player search" onPress={() => setQuery('')} style={{ padding: 12 }}><Ionicons name="close-circle" size={18} color={b.muted} /></Pressable>}
         </TourTarget>
         <TourTarget id="players.filters" style={{ flexDirection: Platform.OS === 'android' ? 'column' : 'row', gap: 8 }}>
-          <View style={{ flex: Platform.OS === 'android' ? undefined : 1, minWidth: 0 }}><NativeSegmentedControl label="Player directory" value={source} options={(view === 'Rankings' ? ['4m', 'pro'] : ['all', '4m', 'pro']).map(value => ({ value, label: value === 'all' ? 'All' : value === '4m' ? view === 'Rankings' ? 'Local' : '4M' : 'FIP' }))} onChange={next => {
+          <View style={{ flex: Platform.OS === 'android' ? undefined : 1, minWidth: 0 }}><NativeSegmentedControl label="Player directory" value={source} options={(view === 'Rankings' ? ['4m', 'pro'] : ['all', '4m', 'pro']).map(value => ({ value, label: value === 'all' ? 'All' : value === '4m' ? view === 'Rankings' ? 'SAPA' : '4M' : 'FIP' }))} onChange={next => {
             setSource(next);
             if (next !== '4m') setMens40(false);
           }} /></View>

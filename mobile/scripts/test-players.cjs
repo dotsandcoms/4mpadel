@@ -114,9 +114,10 @@ test('public profile uses Career standings in the summary and Rankings while cou
  const { create, act } = require('react-test-renderer');
  const native = Object.fromEntries(['ActivityIndicator', 'Modal', 'Pressable', 'RefreshControl', 'ScrollView', 'Text', 'View']
   .map(name => [name, name]));
- const latest = { eventId: '612', eventName: 'The Invitational', divisionId: 'intermediate', division: 'Intermediate', date: '2026-12-19', position: '1st', points: 300 };
+ const latest = { eventId: '612', eventName: 'The Invitational', divisionId: 'intermediate', division: 'Intermediate', date: '2026-12-19', position: '1st', points: 300, rankingScope: 'sapa-main' };
  const earlier = { ...latest, eventId: '610', eventName: 'Winter Open', date: '2026-12-05', position: '2nd', points: 180 };
- let awards = [latest, earlier];
+ const ageAward = { ...latest, eventId: '611', eventName: 'Masters', divisionId: 'mens-40', division: 'Men’s 40+', date: '2026-12-10', points: 1000, rankingScope: 'mens-40-plus' };
+ let awards = [latest, ageAward, earlier];
  let refreshKey = Date.parse('2026-12-19T12:00:00Z');
  const edition = '2026-12-14';
  let reviewed = null;
@@ -184,7 +185,7 @@ test('public profile uses Career standings in the summary and Rankings while cou
   assert.ok(overview.includes(latest.eventName));
   assert.ok(overview.indexOf(latest.eventName) < overview.indexOf('Profile overview'));
   assert.ok(!overview.includes(earlier.eventName));
-  assert.deepEqual(requests, [['sapa_profile_event_points', '42']]);
+  assert.deepEqual(requests, [['sapa_profile_award_history', '42']]);
 
   await act(async () => viewAll().props.onPress());
   const tabs = () => profile.root.findAllByType('Pressable').filter(node => node.props.accessibilityRole === 'tab');
@@ -193,6 +194,7 @@ test('public profile uses Career standings in the summary and Rankings while cou
   assert.ok(text().includes('SAPA EVENT POINTS'));
   assert.ok(text().includes(latest.eventName));
   assert.ok(text().includes(earlier.eventName));
+  assert.ok(text().includes(ageAward.eventName));
   assert.ok(text().includes('+180 pts'));
   assert.ok(text().includes('492'));
   assert.ok(text().includes('492 pts'));

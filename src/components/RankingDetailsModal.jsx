@@ -4,6 +4,7 @@ import { ArrowLeft, Share2, Trophy } from 'lucide-react';
 import { supabase } from '../supabaseClient';
 import { fetchRankedinPointSnapshot, fetchTrophyHistories, countTournamentWins } from '../utils/rankedinResults';
 import useVisibleRefresh from '../hooks/useVisibleRefresh';
+import { readMens40RankingPlayer, SAPA_RANKINGS_ORG } from '../../mobile/src/lib/website/mens-40-rankings';
 
 const AGE_GROUP_FROM_LABEL = (label) => {
   const text = String(label || '').toUpperCase();
@@ -49,8 +50,12 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   const [detailsSnapshot, setDetailsSnapshot] = useState(null);
   const [trophyHistories, setTrophyHistories] = useState(null);
   const [trophyError, setTrophyError] = useState(false);
+  const mens40 = player?.mens40 === true;
+  const combinedMens40 = mens40 && player.mens40Combined === true;
+  const nativePlayerId = combinedMens40 ? player.playerId : undefined;
 
   useEffect(() => {
+    if (mens40) return undefined;
     let cancelled = false;
     const fetchCalendar = async () => {
       setCalendarError(false);
@@ -69,25 +74,37 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
     };
     fetchCalendar();
     return () => { cancelled = true; };
-  }, [refresh]);
+  }, [mens40, refresh]);
 
-  const rankingParticipantId = resolveRankingParticipantId(player, playerRecord);
-  const resolvedAgeGroup = ageGroup || player?.ageGroup || AGE_GROUP_FROM_LABEL(categoryLabel);
+  const rankingParticipantId = mens40
+    ? (/^[1-9]\d*$/.test(String(player.rankingParticipantId ?? '')) ? player.rankingParticipantId : null)
+    : resolveRankingParticipantId(player, playerRecord);
+  const resolvedAgeGroup = mens40 ? 3 : ageGroup || player?.ageGroup || AGE_GROUP_FROM_LABEL(categoryLabel);
 
   useEffect(() => {
-    if (!rankingParticipantId || !resolvedAgeGroup) return undefined;
+    if (!nativePlayerId && (!rankingParticipantId || !resolvedAgeGroup)) return undefined;
     let cancelled = false;
     const load = async () => {
       setDetailsLoading(true); setDetailsError(''); setCountedDetails(null); setAllDetails(null); setDetailsSnapshot(null);
       try {
-        const [counted, all] = await Promise.all([
-          fetchRankedinPointSnapshot(rankingParticipantId, resolvedAgeGroup, false),
-          fetchRankedinPointSnapshot(rankingParticipantId, resolvedAgeGroup, true),
+        const [provider, native] = await Promise.allSettled([
+          rankingParticipantId ? Promise.all([
+            fetchRankedinPointSnapshot(rankingParticipantId, resolvedAgeGroup, false),
+            fetchRankedinPointSnapshot(rankingParticipantId, resolvedAgeGroup, true),
+          ]) : null,
+          nativePlayerId ? readMens40RankingPlayer(supabase, nativePlayerId) : null,
         ]);
         if (!cancelled) {
-          setCountedDetails(counted.details);
-          setAllDetails(all.details);
-          setDetailsSnapshot(counted);
+          const [counted, all] = provider.value || [];
+          const nativeDetails = native.value?.details || [];
+          if (provider.status === 'fulfilled' || native.value) {
+            setCountedDetails([...nativeDetails, ...(counted?.details || [])]);
+            setAllDetails([...nativeDetails, ...(all?.details || [])]);
+          }
+          setDetailsSnapshot(native.value || (combinedMens40 ? null : counted));
+          if (provider.status === 'rejected' || native.status === 'rejected') {
+            setDetailsError('Some ranking results could not be refreshed.');
+          }
         }
       } catch (err) {
         console.error('Error fetching ranking points:', err);
@@ -98,16 +115,17 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
     };
     load();
     return () => { cancelled = true; };
-  }, [rankingParticipantId, resolvedAgeGroup, refresh]);
+  }, [combinedMens40, nativePlayerId, rankingParticipantId, resolvedAgeGroup, refresh]);
 
   useEffect(() => {
+    if (mens40) return undefined;
     let cancelled = false;
     setTrophyError(false); setTrophyHistories(null);
     fetchTrophyHistories(playerRecord?.rankings, playerRecord?.rankedin_id)
       .then(rows => { if (!cancelled) setTrophyHistories(rows); })
       .catch(() => { if (!cancelled) setTrophyError(true); });
     return () => { cancelled = true; };
-  }, [playerRecord?.rankings, playerRecord?.rankedin_id, refresh]);
+  }, [mens40, playerRecord?.rankings, playerRecord?.rankedin_id, refresh]);
 
   const uniqueWins = useMemo(() => calendarEvents && trophyHistories
     ? countTournamentWins(trophyHistories, calendarEvents) : {}, [trophyHistories, calendarEvents]);
@@ -128,7 +146,11 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
   // narrow down to the one matching the category/tab the player was clicked from
   // (e.g. "Men - Main") rather than blindly taking the first org match.
   let rankingData = null;
-  if (playerRecord.rankings && Array.isArray(playerRecord.rankings)) {
+  if (mens40) {
+    rankingData = playerRecord.rankings?.find(r => (
+      Number(r.ranking_id) === SAPA_RANKINGS_ORG && Number(r.ranking_type) === 3 && Number(r.age_group_id) === 3
+    ));
+  } else if (playerRecord.rankings && Array.isArray(playerRecord.rankings)) {
     const orgCandidates = playerRecord.rankings.filter((r) => {
       const org = (r.org || '').toUpperCase();
       if (!org) return false;
@@ -196,7 +218,8 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
 
   const handleShare = async () => {
     try {
-      const shareUrl = `${window.location.origin}/players?id=${playerRecord.id}`;
+      const linkedProfile = mens40 ? player.playerId || player.playerRecord?.id : playerRecord.id;
+      const shareUrl = `${window.location.origin}${linkedProfile ? `/players?id=${linkedProfile}` : '/rankings'}`;
       if (navigator.share) {
         await navigator.share({
           title: `${playerRecord.name}'s Ranking Profile`,
@@ -327,7 +350,7 @@ const RankingDetailsModal = ({ player, playerRecord, onClose, selectedOrgId, cat
 
                 <div className="grid grid-cols-3 gap-3">
                   <div className="bg-[#151b29] rounded-2xl p-4 flex flex-col items-center justify-center text-center border border-white/5">
-                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest mb-1">National</span>
+                    <span className="text-[10px] font-black uppercase text-gray-500 tracking-widest mb-1">{mens40 ? 'Men Over 40' : 'National'}</span>
                     <span className="text-xl font-bold text-white">{displayRank}</span>
                   </div>
                   <div className="bg-[#151b29] rounded-2xl p-4 flex flex-col items-center justify-center text-center border border-white/5">
