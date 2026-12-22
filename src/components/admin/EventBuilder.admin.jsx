@@ -2768,7 +2768,14 @@ const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, ini
                 });
                 await checkpoint();
                 const { data, error } = await supabase.from('calendar').insert([payload]).select('id').single();
-                if (error) throw error;
+                if (error) {
+                    if (error.code === 'P0001'
+                        && error.message === 'Use the email address of an owner or admin of the host organisation to send the agreement.') {
+                        // The agreement trigger rolls back the insert before any follow-up writes.
+                        mutationAttempted = false;
+                    }
+                    throw error;
+                }
                 eventId = data.id;
                 await persistAccessCode(eventId, false, checkpoint);
                 await persistDivisions(eventId, checkpoint);
