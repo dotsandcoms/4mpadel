@@ -102,7 +102,7 @@ test('a federation can sanction Gold but only a separate 4M decision publishes t
   assert.equal(event.rejection_notes, null);
 });
 
-async function openHostBuilder(t, league = false) {
+async function openHostBuilder(t, { league = false, platform = false } = {}) {
   const { outputFiles } = await build({
     bundle: true, write: false, platform: 'browser', jsx: 'automatic',
     loader: { '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
@@ -129,7 +129,7 @@ async function openHostBuilder(t, league = false) {
         const Builder = legacy ? Legacy : Full;
         root.render(<Builder key={id} {...props} editingEvent={id ? { ...event, id, ...fields } : null} />);
       };
-      window.showBuilder = showForm => root.render(<Full {...props} initialTeamLeague={${league}}
+      window.showBuilder = showForm => root.render(<Full {...props} organisation={${platform} ? null : props.organisation} initialTeamLeague={${league}}
         renderEditor={showForm ? undefined : editor => { window.full = editor; return null; }} />);
       window.showBuilder(false);
     ` },
@@ -165,9 +165,91 @@ async function openHostBuilder(t, league = false) {
     };
   });
   await page.addScriptTag({ content: outputFiles[0].text });
-  await page.waitForFunction(() => window.full?.ready && window.full.form.organiser_name === 'Host');
+  await page.waitForFunction(name => window.full?.ready && window.full.form.organiser_name === name, {}, platform ? 'SAPA' : 'Host');
   const step = label => page.evaluate(label => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === label).click(), label);
   return { page, errors, step };
+}
+
+const hostAgreementRejection = {
+  code: 'P0001',
+  message: 'Use the email address of an owner or admin of the host organisation to send the agreement.',
+};
+
+async function openMajorTournament(t, { calendarError, divisionError } = {}) {
+  const fixture = await openHostBuilder(t, { platform: true });
+  await fixture.page.evaluate(({ calendarError, divisionError }) => {
+    const from = window.client.from;
+    window.client.from = table => {
+      const query = from(table);
+      const insert = query.insert;
+      query.insert = rows => {
+        insert.call(query, rows);
+        if (table === 'calendar' && calendarError) {
+          const error = calendarError;
+          query.single = async () => ({ data: null, error });
+          calendarError = null;
+        }
+        if (table === 'tournament_divisions' && divisionError) {
+          query.then = (resolve, reject) => Promise.resolve({ data: null, error: divisionError }).then(resolve, reject);
+        }
+        return query;
+      };
+      return query;
+    };
+    window.full.setForm(form => ({ ...form, event_name: 'Fixture Major', sapa_status: 'Major',
+      organisation_id: 'host', organiser_name: 'Host', organiser_email: 'info@example.test',
+      start_date: '2027-04-15', end_date: '2027-04-18', registration_opens_at: '2027-03-15T09:00',
+      registration_closes_at: '2027-04-12T17:00', venue: 'Fixture courts', venues: ['Fixture courts'],
+      city: 'Cape Town', contact_details: 'Host', rules_regs: '<p>Tournament rules</p>' }));
+    window.full.updateDivision(window.full.divisions[0]._key,
+      { name: 'Open', gender: 'Mixed', entry_fee: '650', format: 'Knockout' });
+  }, { calendarError, divisionError });
+  await fixture.page.waitForFunction(() => window.full.form.event_name === 'Fixture Major' && !window.full.reviewIssues.errors.length);
+  return fixture;
+}
+
+test('a rejected SAPA host contact can be corrected and resubmitted in the same event editor', { timeout: 35000 }, async t => {
+  const { page, errors, step } = await openMajorTournament(t, { calendarError: hostAgreementRejection });
+  await page.evaluate(() => window.showBuilder(true));
+  await step('Review & Publish');
+  await step('List and send agreement');
+  await page.waitForFunction(message => [...document.querySelectorAll('[role="status"]')]
+    .some(element => element.textContent.includes(message)), {}, hostAgreementRejection.message);
+  assert.deepEqual(await page.evaluate(() => window.writes.map(write => write.table)), ['calendar']);
+
+  await step('Basics');
+  assert.equal(await page.$eval('input[name="event_name"]', element => element.value), 'Fixture Major');
+  await page.locator('input[name="organiser_email"]').fill('owner@example.test');
+  await step('Review & Publish');
+  await step('List and send agreement');
+  await page.waitForFunction(() => document.querySelector('[role="dialog"] h2')?.textContent.trim() === 'Edit Event');
+  const writes = await page.evaluate(() => window.writes);
+  assert.deepEqual(writes.map(write => write.table), ['calendar', 'calendar', 'tournament_divisions']);
+  const [rejected, saved, division] = writes;
+  assert.equal(rejected.row.organiser_email, 'info@example.test');
+  assert.equal(saved.row.organiser_email, 'owner@example.test');
+  assert.equal(saved.row.event_name, 'Fixture Major');
+  assert.equal(saved.row.sapa_rules_status, 'pending');
+  assert.equal(saved.row.is_visible, true);
+  assert.deepEqual([division.row.event_id, division.row.name, division.row.entry_fee], [15, 'Open', 650]);
+  assert.deepEqual(errors, []);
+});
+
+for (const [name, failure, writes] of [
+  ['an unconfirmed calendar insert', { calendarError: { code: '', message: 'Failed to fetch' } }, ['calendar']],
+  ['a division failure after inserting the calendar event', { divisionError: hostAgreementRejection }, ['calendar', 'tournament_divisions']],
+]) {
+  test(`the event editor blocks a retry after ${name}`, { timeout: 35000 }, async t => {
+    const { page, errors } = await openMajorTournament(t, failure);
+    const failed = await page.evaluate(() => window.full.handleSave('publish'));
+    assert.equal(failed.success, false);
+    assert.equal(failed.mutationAttempted, true);
+    const retry = await page.evaluate(() => window.full.handleSave('publish'));
+    assert.equal(retry.success, false);
+    assert.match(retry.error, /close and refresh/i);
+    assert.deepEqual(await page.evaluate(() => window.writes.map(write => write.table)), writes);
+    assert.deepEqual(errors, []);
+  });
 }
 
 test('both event builders keep license defaults under Federation when creating and editing', { timeout: 35000 }, async t => {
@@ -233,7 +315,7 @@ test('both event builders recognise poster uploads and preview the cover or post
 });
 
 test('a league can request SAPA approval with no ranking tier or winner points', { timeout: 35000 }, async t => {
-  const { page, errors, step } = await openHostBuilder(t, true);
+  const { page, errors, step } = await openHostBuilder(t, { league: true });
   assert.equal(await page.evaluate(() => window.full.form.points_breakdown), '');
   await page.evaluate(() => {
     window.full.setForm(prev => ({ ...prev, event_name: 'Winter league', description: '<p>League rules</p>',
