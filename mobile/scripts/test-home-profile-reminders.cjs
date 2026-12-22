@@ -2,6 +2,56 @@ const test=require('node:test'),assert=require('node:assert/strict'),fs=require(
 function load(file,deps={}){const m={exports:{}};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{module:m,exports:m.exports,require:id=>id==='react'?React:id==='react/jsx-runtime'?require(id):deps[id]||{},__DEV__:false,console,Date,Intl,atob,Promise,Map,Set});return m.exports;}
 const settle=async()=>{for(let i=0;i<4;i++)await new Promise(r=>setTimeout(r,0));};
 const bannerTheme = load('src/theme/tokens.ts');
+
+test('the blocking profile prompt supports cancel, failed logout and retry without editing the account', async () => {
+  const alerts = [], routes = [], attempts = [];
+  const native = {
+    Alert: { alert: (title, message, buttons) => alerts.push({ title, message, buttons }) },
+    StyleSheet: { create: styles => styles },
+    Modal: 'Modal', ScrollView: 'ScrollView', Pressable: 'Pressable', Text: 'Text', View: 'View',
+  };
+  const logout = load('src/hooks/use-logout.ts', {
+    'react-native': native,
+    'expo-router': { useRouter: () => ({ replace: path => routes.push(path) }) },
+    '@/lib/auth': { signOut: () => new Promise((resolve, reject) => attempts.push({ resolve, reject })) },
+  });
+  const { ProfileCompletionPrompt } = load('src/components/home-reminders.tsx', {
+    'react-native': native, '@expo/vector-icons': { Ionicons: 'Icon' },
+    '@/theme/tokens': bannerTheme, '@/components/pressable-scale': { PressableScale: 'Pressable' },
+    '@/hooks/use-logout': logout,
+  });
+  let renderer, edits = 0;
+  const button = label => renderer.root.findByProps({ accessibilityRole: 'button', accessibilityLabel: label });
+  const confirm = () => alerts.at(-1).buttons.find(b => b.text === 'Log out').onPress();
+  try {
+    await act(async () => {
+      renderer = create(React.createElement(ProfileCompletionPrompt, { onEdit: () => edits++ }));
+    });
+    button('Log out').props.onPress();
+    const cancel = alerts.at(-1).buttons.find(b => b.style === 'cancel');
+    assert.equal(cancel.text, 'Cancel');
+    cancel.onPress?.();
+    assert.equal(attempts.length, 0);
+    assert.equal(renderer.root.findByType('Modal').props.visible, true);
+
+    button('Log out').props.onPress();
+    await act(async () => confirm());
+    assert.equal(button('Logging out…').props.disabled, true);
+    assert.equal(button('Complete profile').props.disabled, true);
+    await act(async () => attempts[0].reject(new Error('offline')));
+    assert.equal(alerts.at(-1).title, 'Could not log out');
+    assert.deepEqual(routes, []);
+    assert.equal(button('Log out').props.disabled, false);
+    assert.equal(button('Complete profile').props.disabled, false);
+    button('Log out').props.onPress();
+    await act(async () => confirm());
+    assert.deepEqual(routes, []);
+    await act(async () => attempts[1].resolve());
+    assert.deepEqual(routes, ['/(auth)/sign-in']);
+    assert.equal(edits, 0);
+  } finally { if (renderer) await act(async () => renderer.unmount()); }
+});
+
 function updateBannerFixture(state, calls) {
   const native = {
     AppState: { currentState: 'active', addEventListener: () => ({ remove() {} }) },
