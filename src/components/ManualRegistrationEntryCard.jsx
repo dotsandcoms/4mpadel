@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowRightLeft, Check, CreditCard, User, UserPlus } from 'lucide-react';
+import { isDummyEventPlayerEmail } from '../utils/dummyEventPlayer.js';
 
 export const PaymentBadge = ({ paid, label, compact = false, className = '' }) => (
     <span
@@ -82,6 +83,7 @@ const ManualRegistrationEntryCard = ({
     const playerPaid = entry.isPaid;
     const playerLabel = playerPaid ? 'Paid & Confirmed' : 'Payment Pending';
     const partnerPaid = entry.partnerPaid;
+    const partnerAvatarUrl = isDummyEventPlayerEmail(entry.partnerEmail) ? null : partnerAvatar || entry.partnerAvatarUrl;
     const partnerLabel = entry.partnerPaymentLabel || (partnerPaid ? 'Paid & Confirmed' : 'Payment Pending');
     const showHeader = !hideDivision || (entry.wasAddedByPartner && entry.addedByName);
 
@@ -141,7 +143,7 @@ const ManualRegistrationEntryCard = ({
                         <PersonCell
                             role="Partner"
                             name={entry.partnerName}
-                            avatarUrl={partnerAvatar || entry.partnerAvatarUrl}
+                            avatarUrl={partnerAvatarUrl}
                             paid={partnerPaid}
                             label={partnerLabel}
                         />

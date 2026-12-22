@@ -11,6 +11,20 @@ test('4M rotation deep links show the actual players and scores for the requeste
   assert.deepEqual(Array.from(rounds[1].matches[0].one.players, p => p.name), ['Player B','Player C']);
   assert.equal(rounds[1].matches[0].winner, 2);
 });
+test('an Americano dummy keeps their name without matching a 4M profile by name', () => {
+  const rotation = { players: [
+    { id: 'a', name: 'Alex', is_dummy: true }, { id: 'b', name: 'Alex' },
+    { id: 'c', name: 'Chris' }, { id: 'd', name: 'Morgan' },
+  ], fixtures: [{ id: 'r1-m1', one: ['a', 'b'], two: ['c', 'd'] }] };
+  const sections = nativeDrawSections([{ id: 'm', americano_fixture_key: 'r1-m1', round_number: 1, status: 'pending' }], [], [], [], [],
+    [{ id: 42, name: 'Alex', image_url: 'https://test.invalid/alex.jpg' }], rotation);
+  const [dummy, linked] = sections[0].rounds[0].matches[0].one.players;
+  assert.equal(dummy.name, 'Alex');
+  assert.equal(dummy.id, null);
+  assert.equal(dummy.photo, null);
+  assert.equal(linked.id, '42');
+  assert.equal(linked.photo, 'https://test.invalid/alex.jpg');
+});
 
 const fixture = require('./fixtures/tournament-draw.json');
 const completedFixture = require('./fixtures/tournament-draw-results.json');
@@ -176,6 +190,17 @@ test('native draws preserve groups, round labels, scores, winners and local play
   const sections = nativeDrawSections([{ id: 'm', round_number: 1, round_label: 'Quarterfinal', bracket_position: 1, entry_one_id: 'a', entry_two_id: 'b', winner_entry_id: 'b', status: 'completed' }], [{ id: 'a', player_one_id: 454, player_one_name: 'Brett Hilarides' }, { id: 'b', player_one_name: 'Opponent' }], [{ match_id: 'm', set_number: 1, entry_one_games: 4, entry_two_games: 6 }], [], [], directory);
   const match = sections[0].rounds[0].matches[0]; assert.equal(match.winner, 2); assert.equal(match.one.players[0].id, '454'); assert.equal(match.scores[0][1], 6);
   assert.equal(sections[0].rounds[0].name, 'Quarterfinal');
+});
+test('a fixed-pair native entrant without a profile ID keeps the name without taking a namesake’s profile', () => {
+  const entries = [{ id: 'a', player_one_id: 454, player_one_name: 'Brett Hilarides' },
+    { id: 'b', player_one_name: 'Brett Hilarides', player_two_name: 'Pending' }];
+  const matches = [{ id: 'm', round_number: 1, entry_one_id: 'a', entry_two_id: 'b', status: 'pending' }];
+  const match = nativeDrawSections(matches, entries, [], [], [], directory)[0].rounds[0].matches[0];
+  assert.equal(match.one.players[0].id, '454');
+  assert.equal(match.two.players[0].name, 'Brett Hilarides');
+  assert.equal(match.two.players[0].id, null);
+  assert.equal(match.two.players[0].photo, null);
+  assert.equal(match.two.players[1].name, 'Pending');
 });
 test('native finals and third-place playoffs sharing a round number stay separate in either input order', () => {
   const matches = [

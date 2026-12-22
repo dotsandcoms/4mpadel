@@ -1,6 +1,7 @@
 // Native adapter for website ManualEventRegistration.jsx. Paystack confirmation
 // remains owned by the existing confirm-manual-payment and webhook functions.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { isDummyEventPlayerEmail } from '../../../../supabase/functions/_shared/dummyEventPlayer.js';
 import { countDivisionPlaces, divisionTeamLimit } from '../_shared/division-capacity.mjs';
 import { nativeAppReference, nativePaystackReference, nativeCheckoutReturn, nativeCheckoutDetailsMatch } from './references.mjs';
 
@@ -66,7 +67,11 @@ Deno.serve(async req => {
     if (!profile?.name || !profile.contact_number) fail('Add your name and phone number to your profile before registering.');
     const mine = await checked(client.from('event_registrations').select('*').eq('event_id', eventId).ilike('email', email).neq('status', 'withdrawn'));
     const createdPartners = payOnly ? await checked(client.from('event_registrations').select('*').eq('event_id', eventId).ilike('registered_by', email).neq('email', email).neq('status', 'withdrawn')) : [];
-    const linkedPartner = (r: any) => r.partner_email ? createdPartners.find((p: any) => norm(p.email) === norm(r.partner_email) && norm(p.partner_email) === email && p.status !== 'withdrawn' && p.division_id === r.division_id) : undefined;
+    const onlinePartnerEmail = (r: any) => isDummyEventPlayerEmail(r.partner_email) ? null : r.partner_email;
+    const linkedPartner = (r: any) => {
+      const address = norm(onlinePartnerEmail(r));
+      return address ? createdPartners.find((p: any) => norm(p.email) === address && norm(p.partner_email) === email && p.status !== 'withdrawn' && p.division_id === r.division_id) : undefined;
+    };
     const unpaid = (status: unknown) => ['pending', 'unpaid', 'failed'].includes(norm(status));
     const payPartner = (r: any) => (selectionFor(r.division_id)?.payForPartner ?? input.payForPartner) === true || ((selectionFor(r.division_id)?.payForPartner ?? input.payForPartner) == null && !!linkedPartner(r) && unpaid(linkedPartner(r).payment_status));
     const payable = mine.filter((r: any) => norm(r.email) === email && r.status !== 'withdrawn' && (unpaid(r.payment_status) || (!!linkedPartner(r) && unpaid(linkedPartner(r).payment_status))));
@@ -161,6 +166,7 @@ Deno.serve(async req => {
       const partnerEmail = payOnly ? '' : norm(selection?.partnerEmail ?? input.partnerEmail);
       const payForPartner = selection?.payForPartner ?? input.payForPartner;
       if (partnerEmail === email) fail('Choose a partner other than yourself.');
+      if (isDummyEventPlayerEmail(partnerEmail)) fail('Search and select a registered partner.');
       let partner: any = null;
       if (partnerEmail) {
         const partners = await checked(client.rpc('find_registration_partner', { p_email: partnerEmail, p_event_id: eventId }));
@@ -183,7 +189,7 @@ Deno.serve(async req => {
           base += fee; covers.push({ type: 'entry', email, division: d.name, event_id: eventId });
           lineItems.push({ label: `${d.name} — ${selfReg.full_name || profile.name}`, amount: fee });
         }
-        const otherEmail = norm(selfReg.partner_email || sponsorPartner?.email);
+        const otherEmail = norm(onlinePartnerEmail(selfReg));
         const other = sponsorPartner || active.find((r: any) => otherEmail && r.division === d.name && norm(r.email) === otherEmail);
         const paysPartnerEntry = !!otherEmail && payPartner(selfReg);
         const registrationClosesAt = d.entries_close_at || event.registration_closes_at;
@@ -304,9 +310,24 @@ Deno.serve(async req => {
     const total = money(base + fee + licenseTotal);
     lineItems.push(...licenceItems);
     if (fee) lineItems.push({ label: commerce.fee_label || 'Management fee', amount: fee });
+    const paymentEntries = payOnly ? payable.filter((r: any) => divisionIds.includes(r.division_id)).map((r: any) => {
+      const partnerEmail = onlinePartnerEmail(r) || null;
+      const partner = linkedPartner(r);
+      const entryCovers = covers.filter((c: any) => c.type === 'entry' && c.division === r.division);
+      return {
+        id: r.id, divisionId: r.division_id, division: r.division, playerName: r.full_name,
+        partnerEmail, partnerName: r.partner_email ? r.partner_name || partner?.full_name || null : null,
+        canCustomizePartner: !!partner, tshirtLogoUrl: r.tshirt_logo_url, tshirtSponsorName: r.tshirt_sponsor_name,
+        partnerTshirtLogoUrl: partner?.tshirt_logo_url, partnerTshirtSponsorName: partner?.tshirt_sponsor_name,
+        paymentStatus: r.payment_status, partnerPaymentStatus: partnerEmail ? partner?.payment_status || r.partner_payment_status || null : null,
+        payForSelf: entryCovers.some((c: any) => c.email === email),
+        payForPartner: entryCovers.some((c: any) => c.email === norm(partnerEmail)),
+        amount: money(entryCovers.length * divisionFees[r.division]), playerCount: entryCovers.length, unitFee: divisionFees[r.division],
+      };
+    }) : reviewEntries;
     const quote = { allowPayLater: !payOnly && event.weekly_payment_policy === 'allow_reserve' && method === 'platform', paymentIntent: reserving ? 'reserve' : 'pay', licenseTotal, licenseItems: licenceItems, total, base: money(base), fee, feeLabel: commerce.fee_label || 'Management fee', lineItems,
       eventName: event.event_name, profileName: profile.name, partnerName: [...new Set(partnerNames)].join(', ') || null, method,
-      mode: payOnly ? 'pay' : 'register', entries: payOnly ? payable.filter((r: any) => divisionIds.includes(r.division_id)).map((r: any) => ({ id: r.id, divisionId: r.division_id, partnerEmail: r.partner_email || linkedPartner(r)?.email || null, canCustomizePartner: !!linkedPartner(r), tshirtLogoUrl: r.tshirt_logo_url, tshirtSponsorName: r.tshirt_sponsor_name, partnerTshirtLogoUrl: linkedPartner(r)?.tshirt_logo_url, partnerTshirtSponsorName: linkedPartner(r)?.tshirt_sponsor_name, division: r.division, playerName: r.full_name, partnerName: r.partner_email ? r.partner_name || linkedPartner(r)?.full_name || null : null, paymentStatus: r.payment_status, partnerPaymentStatus: r.partner_email ? linkedPartner(r)?.payment_status || r.partner_payment_status || null : null, payForSelf: covers.some((c: any) => c.type === 'entry' && c.division === r.division && c.email === email), payForPartner: covers.some((c: any) => c.type === 'entry' && c.division === r.division && c.email === norm(r.partner_email || linkedPartner(r)?.email)), amount: money(covers.filter((c: any) => c.type === 'entry' && c.division === r.division).length * divisionFees[r.division]), playerCount: covers.filter((c: any) => c.type === 'entry' && c.division === r.division).length, unitFee: divisionFees[r.division] })) : reviewEntries,
+      mode: payOnly ? 'pay' : 'register', entries: paymentEntries,
       divisionNames: divisions.map((d: any) => d.name), isTest: input.isTest === true };
     if (input.action === 'quote') return json({ quote });
     if (input.action !== 'checkout') fail('Choose a valid registration action.');

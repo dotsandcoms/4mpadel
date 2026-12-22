@@ -88,6 +88,7 @@ export default function PlayerActionDialog({ player, client, userId, scopeId, on
         {event && divisions?.length === 0 && <p>No active divisions available for this event.</p>}
         {event && divisions?.length > 0 && <EventEntryForm key={event.id} event={event} divisions={divisions}
           fixedPlayer={player} onBusy={value => { if (active.current) setBusy(value); }}
+          entryAccess={{ client, expectedUserId: userId, scopeId }}
           save={draft => registerForPlayer(client, player, context, event, draft)}
           onReview={saved => { if (active.current) setReceipt(saved); }} />}
       </>}

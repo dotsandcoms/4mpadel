@@ -56,7 +56,7 @@ export async function createPendingRegistrations(client, payloads) {
         payment_status: 'pending',
         payment_method: null,
         status: 'registered',
-    }))).select('id, pay_token');
+    })), { defaultToNull: false }).select('id, pay_token');
     if (error?.code === '23505') throw new Error('A selected player is already entered in this division');
     if (error) throw error;
     return { data, replacedWithdrawn: withdrawn.length > 0 };

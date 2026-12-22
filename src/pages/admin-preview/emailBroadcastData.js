@@ -1,6 +1,7 @@
 import { readAll } from './playersData.js';
 import { verifyPublishingAccess } from './publishingAccess.js';
 import { hasTenantMembership } from '../../../supabase/functions/_shared/admin-finance-access.mjs';
+import { isDummyEventPlayerEmail } from '../../../supabase/functions/_shared/dummyEventPlayer.js';
 import { safeUrl } from '../../utils/sanitizeHtml.js';
 
 export const canReviewBroadcast = permissions => permissions?.role === 'super_admin' || (!hasTenantMembership(permissions)
@@ -17,7 +18,7 @@ export async function verifyBroadcastAccess(client, userId, scopeId, signal) {
   return grant;
 }
 export const normalizeBroadcastEmail = value => String(value || '').trim().toLowerCase();
-const valid = email => /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(email) && email.length <= 254;
+const valid = email => /^[^\s@,<>]+@[^\s@,<>]+\.[^\s@,<>]+$/.test(email) && email.length <= 254 && !isDummyEventPlayerEmail(email);
 export function parseBroadcastEmails(text) {
   const values = String(text || '').split(/[,\n]/).map(normalizeBroadcastEmail).filter(Boolean);
   return { emails: [...new Set(values.filter(valid))], invalid: [...new Set(values.filter(email => !valid(email)))] };

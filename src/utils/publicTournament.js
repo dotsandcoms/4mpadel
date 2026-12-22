@@ -109,7 +109,9 @@ export function publicRotations(draws) {
         rotation.fixtures.forEach(fixture => {
             const sides = [fixture.one, fixture.two].map((ids, index) => {
                 const pair = ids.map(id => players.get(id)).filter(Boolean);
-                const entry = { id: `${draw.id}:${fixture.id}:${index}`, draw_id: draw.id, player_one_id: pair[0]?.id, player_one_name: pair[0]?.name, player_two_id: pair[1]?.id, player_two_name: pair[1]?.name, team_name: pair.map(player => player.name).join(' / ') };
+                // A rotation ID identifies an event registration, not a player profile.
+                const entry = { id: `${draw.id}:${fixture.id}:${index}`, draw_id: draw.id,
+                    player_one_name: pair[0]?.name, player_two_name: pair[1]?.name, team_name: pair.map(player => player.name).join(' / ') };
                 entries.push(entry);
                 return entry.id;
             });

@@ -3,12 +3,15 @@ import { supabase } from '../../supabaseClient';
 import { toast } from 'sonner';
 import { Bell, Mail, Users, UserPlus, Send, AlertCircle, Loader, CheckCircle, Search, Bold, Italic, Underline, List, ListOrdered, Link as LinkIcon, RemoveFormatting, X } from 'lucide-react';
 import PushBroadcastManager from './PushBroadcastManager';
+import { isDummyEventPlayerEmail } from '../../../supabase/functions/_shared/dummyEventPlayer.js';
+
+const canEmail = (email) => email && email.includes('@') && !isDummyEventPlayerEmail(email);
 
 const parseEmailList = (text) =>
     (text || '')
         .split(/[,\n]/)
         .map(e => e.trim())
-        .filter(e => e && e.includes('@'));
+        .filter(canEmail);
 
 const CustomWysiwyg = ({ value, onChange }) => {
     const editorRef = React.useRef(null);
@@ -184,7 +187,7 @@ const EmailComposer = ({ onBusyChange }) => {
                     allEmails = [...allEmails, ...(tpData || []).map(r => r.email)];
                 }
 
-                const uniqueEmails = [...new Set(allEmails.filter(e => e && e.includes('@')))];
+                const uniqueEmails = [...new Set(allEmails.filter(canEmail))];
                 setEventRecipients(uniqueEmails);
             } catch (error) {
                 console.error("Error fetching recipients:", error);

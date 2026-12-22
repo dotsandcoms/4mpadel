@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm';
 import { transform } from 'esbuild';
 import * as emailLayout from '../supabase/functions/_shared/email-layout.ts';
 import * as authority from '../supabase/functions/send-email/broadcast-authority.mjs';
+import { isDummyEventPlayerEmail } from '../supabase/functions/_shared/dummyEventPlayer.js';
 
 const { emailBroadcastAuthorized, reviewedBroadcastBatch } = authority;
 
@@ -96,6 +97,7 @@ function endpoint({ sender, ...permissions } = {}) {
   runInNewContext(handlerCode, {
     ...authority,
     ...emailLayout,
+    isDummyEventPlayerEmail,
     exports: {}, Response, Request,
     serve: fn => { handle = fn; },
     createClient: (_url, key) => key === 'provider-server-key' ? mock.admin : mock.caller,
@@ -116,6 +118,21 @@ function endpoint({ sender, ...permissions } = {}) {
     }));
   } };
 }
+
+test('dummy player addresses are omitted from the provider request and delivery audit', async () => {
+  const dummy = 'event-player@dummy.4mpadel.invalid';
+  const edge = endpoint({ superAdmin: true });
+  const skipped = await edge.post({ ...batch, bcc: [dummy] });
+  assert.equal(skipped.status, 200);
+  assert.deepEqual(await skipped.json(), { success: true, skipped: true, reason: 'dummy_event_player' });
+  assert.deepEqual(edge.deliveries, []);
+  assert.deepEqual(edge.queued, []);
+
+  const delivered = await edge.post({ ...batch, bcc: [dummy, 'reader@example.test'] });
+  assert.equal(delivered.status, 200);
+  assert.deepEqual(edge.deliveries[0].body.bcc, ['reader@example.test']);
+  assert.equal(edge.queued[0].recipient_email, 'reader@example.test');
+});
 
 test('the deployed handler contract checks capability without sending and forwards the same provider key on a retry', async () => {
   const edge = endpoint({ superAdmin: true });

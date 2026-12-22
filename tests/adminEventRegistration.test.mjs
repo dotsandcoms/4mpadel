@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPendingRegistrations, searchRegistrationPlayers } from '../src/utils/adminEventRegistration.js';
+import { createDummyEventPlayer } from '../src/utils/dummyEventPlayer.js';
+import { addProvisionalEntries, registrationPaymentLink } from '../src/utils/provisionalEntry.js';
 
 function mockClient(rows = [], insertError = null) {
     const writes = [];
@@ -10,9 +12,15 @@ function mockClient(rows = [], insertError = null) {
             return {
                 select() { return { eq() { return { async eq() { return { data: rows }; } }; } }; },
                 update(values) { return { async eq(_, id) { writes.push({ update: values, id }); return {}; } }; },
-                insert(values) {
+                insert(values, options) {
                     writes.push({ insert: values });
-                    return { async select() { return { data: insertError ? null : values.map((_, i) => ({ id: i + 1 })), error: insertError }; } };
+                    return { async select() {
+                        const data = values.map((row, i) => ({
+                            id: i + 1,
+                            pay_token: row.pay_token === undefined && options?.defaultToNull === false ? `token-${i + 1}` : row.pay_token,
+                        }));
+                        return { data: insertError ? null : data, error: insertError };
+                    } };
                 },
             };
         },
@@ -68,6 +76,35 @@ test('preserves single-player registration', async () => {
     const result = await createPendingRegistrations(client, [{ ...team[0], partner_email: null, partner_payment_status: null }]);
     assert.equal(result.data.length, 1);
     assert.equal(client.writes[0].insert[0].partner_email, null);
+});
+
+test('adds a dummy teammate without sending email or giving them a payment link', async () => {
+    const client = mockClient();
+    const event = { id: 1, event_name: 'Club Open' };
+    const dummy = createDummyEventPlayer('   Morgan Guest   ');
+    const player = { name: 'Avery Player', email: 'avery@example.com' };
+    const emails = [];
+    const activities = [];
+    const { registrations, warnings } = await addProvisionalEntries({
+        client, event, division: { id: 2, name: 'Open', entry_fee: 250 },
+        players: [dummy, player], registrations: [], adminEmail: 'staff@example.com',
+        sendEmail: async (...args) => { emails.push(args); return { success: true }; },
+        logEventActivity: async activity => { activities.push(activity); },
+    });
+    const [dummyRow, playerRow] = client.writes[0].insert;
+    assert.equal(client.writes.length, 1);
+    assert.equal(dummyRow.full_name, 'Morgan Guest');
+    assert.equal(dummyRow.partner_email, player.email);
+    assert.equal(playerRow.partner_email, dummy.email);
+    assert.equal(dummyRow.payment_status, 'pending');
+    assert.equal(registrationPaymentLink(event, registrations[0]), null);
+    assert.equal(registrationPaymentLink(event, { email: dummy.email, pay_token: 'old-token' }), null);
+    assert.equal(activities[0].details.player_email, null);
+    assert.equal(emails.length, 1);
+    assert.equal(emails[0][0], player.email);
+    assert.equal(emails[0][2].partnerName, dummy.name);
+    assert.match(emails[0][2].eventUrl, /pay_token=token-2$/);
+    assert.deepEqual(warnings, []);
 });
 
 

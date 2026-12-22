@@ -89,14 +89,12 @@ export default function NativeTournamentDraw({ event, preview = false }) {
                     publicRows('draw_groups', 'draw_id', ids), publicRows('draw_standings', 'draw_id', ids),
                 ]);
                 const playerIds = [...new Set(entries.flatMap(entry => [entry.player_one_id, entry.player_two_id]).filter(Boolean))];
-                const names = [...new Set(entries.flatMap(entry => [entry.player_one_name, entry.player_two_name]).filter(Boolean))];
-                const [sets, byId, byName] = await Promise.all([
+                const [sets, profiles] = await Promise.all([
                     publicRows('draw_match_sets', 'match_id', matches.map(match => match.id)),
-                    playerIds.length ? supabase.from('players').select('id, name, image_url').in('id', playerIds) : { data: [] },
-                    names.length ? supabase.from('players').select('id, name, image_url').in('name', names) : { data: [] },
+                    playerIds.length ? supabase.from('players_public').select('id, name, image_url').in('id', playerIds) : { data: [] },
                 ]);
                 if (!active) return;
-                setData({ ids: drawIds, entries, matches, sets, groups, standings, profiles: [...(byId.data || []), ...(byName.data || [])] });
+                setData({ ids: drawIds, entries, matches, sets, groups, standings, profiles: profiles.data || [] });
                 setLastUpdated(new Date());
             } catch (failure) {
                 if (active) setDetailError(failure.message || 'Please try again.');
@@ -171,9 +169,8 @@ export default function NativeTournamentDraw({ event, preview = false }) {
     const openMatch = match => changeParams({ tab, draw: match.draw_id, match: match.id });
     const card = (match, showDivision = false, compact = false) => <MatchCard key={match.id} match={match} sets={data.sets} entryById={entryById} sideName={sideName} division={colors.get(match.division_id)} onOpen={openMatch} showDivision={showDivision} compact={compact} />;
 
-    const openPlayer = async player => {
-        const summary = data.profiles.find(profile => profile.id === player.id || profile.name?.trim().toLowerCase() === player.name?.trim().toLowerCase());
-        const id = summary?.id || player.id;
+    const profilesById = useMemo(() => new Map(data.profiles.map(profile => [String(profile.id), profile])), [data.profiles]);
+    const openPlayer = async (id, summary) => {
         if (!id || openingPlayerKey) return;
         if (selectedMatch) changeParams({ match: null }, { replace: true });
         setOpeningPlayerKey(String(id));
@@ -190,9 +187,9 @@ export default function NativeTournamentDraw({ event, preview = false }) {
         const players = [{ id: entry.player_one_id, name: entry.player_one_name }, { id: entry.player_two_id, name: entry.player_two_name }].filter(player => player.name);
         if (!players.length) return <span>{entry.team_name || 'Team'}</span>;
         return <span className="pt-player-links">{players.map((player, index) => {
-            const profile = data.profiles.find(item => item.id === player.id || item.name?.trim().toLowerCase() === player.name.trim().toLowerCase());
+            const profile = profilesById.get(String(player.id));
             const content = <><span className="pt-avatar" aria-hidden="true">{player.name.split(/\s+/).slice(0, 2).map(part => part[0]).join('')}{profile?.image_url && <img loading="lazy" src={profile.image_url} alt="" onError={e => { e.currentTarget.style.display = 'none'; }} />}</span><span>{player.name}</span></>;
-            return player.id || profile?.id ? <button key={index} type="button" title={`View ${player.name}'s profile`} disabled={Boolean(openingPlayerKey)} onClick={() => openPlayer(player)}>{content}<ArrowLeft className="pt-profile-arrow" size={13} aria-hidden="true" /></button> : <span key={index}>{content}</span>;
+            return player.id ? <button key={index} type="button" title={`View ${player.name}'s profile`} disabled={Boolean(openingPlayerKey)} onClick={() => openPlayer(player.id, profile)}>{content}<ArrowLeft className="pt-profile-arrow" size={13} aria-hidden="true" /></button> : <span key={index}>{content}</span>;
         })}</span>;
     };
     const share = async () => {

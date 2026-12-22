@@ -55,6 +55,15 @@ test('another division awards cannot complete this division, and missing profile
     assert.equal(divisionWorkflow(division, completed).complete, false);
     assert.equal(divisionWorkflow(division, { ...completed, entries: [{ ...entries[0], player_two_id: null }] }).pointsComplete, false);
 });
+test('dummy slots need no ranking award while linked teammates still do', () => {
+    const mixed = { ...entries[0], player_two_id: null, snapshot: { player_two_is_dummy: true } };
+    const dummyTeam = { ...entries[1], player_one_id: null, player_two_id: null,
+        snapshot: { player_one_is_dummy: true, player_two_is_dummy: true } };
+    const completed = { ...data, draws: [{ ...draw, status: 'completed' }], entries: [mixed, dummyTeam] };
+    assert.equal(divisionWorkflow(division, completed).pointsComplete, false);
+    assert.equal(divisionWorkflow(division, { ...completed, awards: [{ division_id: division.id, player_id: 1 }] }).pointsComplete, true);
+    assert.equal(divisionWorkflow(division, { ...completed, entries: [dummyTeam] }).pointsComplete, true);
+});
 test('completed Americano has no knockout points approval requirement', () => {
     assert.equal(divisionWorkflow(division, { draws: [{ ...draw, format: 'americano', status: 'completed' }] }).complete, true);
 });

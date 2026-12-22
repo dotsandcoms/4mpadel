@@ -1,3 +1,5 @@
+import { isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer.js';
+
 const columns = [
   ['Registration ID', 'id'], ['Player', 'full_name'], ['Email', 'email'], ['Partner', 'partner_name'],
   ['Division', 'division'], ['Payment state', 'payment_status'], ['Entry state', 'status'], ['Submitted', 'created_at'],
@@ -10,7 +12,9 @@ export function safeCsvCell(value) {
 }
 
 export function registrationCsv(rows) {
-  return [columns.map(([label]) => label), ...rows.map(row => columns.map(([, field]) => row[field]))]
+  return [columns.map(([label]) => label), ...rows.map(row => columns.map(([, field]) => (
+    field === 'email' && isDummyEventPlayerEmail(row.email) ? '' : row[field]
+  )))]
     .map(row => row.map(safeCsvCell).join(',')).join('\r\n');
 }
 

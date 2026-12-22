@@ -1,5 +1,6 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { isDummyEventPlayerEmail } from '../_shared/dummyEventPlayer.js';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -269,7 +270,7 @@ serve(async (req: Request) => {
     for (const reg of registrations) {
       const cal = reg.calendar as CalendarRow | null;
 
-      if (!reg.email) {
+      if (!reg.email || isDummyEventPlayerEmail(reg.email)) {
         skipped++;
         continue;
       }

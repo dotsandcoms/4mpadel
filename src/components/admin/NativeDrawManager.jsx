@@ -2,7 +2,8 @@ import { sapaScheduleVersion } from '../../utils/sapaSchedule.js';
 import './draw-workflow.css';
 import DrawSideDrawer from './DrawSideDrawer';
 import { DrawDivisionNavigation, DrawWorkflowOverview } from './DrawWorkflowNavigation';
-import { divisionWorkflow } from '../../utils/drawWorkflow';
+import { divisionWorkflow, drawEntryPlayers } from '../../utils/drawWorkflow';
+import { isDummyEventPlayerEmail } from '../../utils/dummyEventPlayer';
 import { dedupePairRegistrations, pairRegistrations } from '../../utils/drawPairing';
 import DrawProgression from './DrawProgression';
 import DrawPlayerReview from './DrawPlayerReview';
@@ -68,8 +69,10 @@ const playerClub = player => player?.club_id || player?.home_club?.trim().toLowe
 const registrationToEntry = (registration, index, playersByEmail, rankingSource, rankedInClassSeedings) => {
     const playerOne = registration.full_name || registration.email || `Entry ${index + 1}`;
     const playerTwo = registration.partner_name || null;
-    const playerOneProfile = playersByEmail.get(normaliseEmail(registration.email));
-    const playerTwoProfile = playersByEmail.get(normaliseEmail(registration.partner_email));
+    const playerOneIsDummy = isDummyEventPlayerEmail(registration.email);
+    const playerTwoIsDummy = isDummyEventPlayerEmail(registration.partner_email);
+    const playerOneProfile = playerOneIsDummy ? null : playersByEmail.get(normaliseEmail(registration.email));
+    const playerTwoProfile = playerTwoIsDummy ? null : playersByEmail.get(normaliseEmail(registration.partner_email));
     const playerOneRanking = resolvePlayerRanking(playerOneProfile, rankingSource);
     const playerTwoRanking = resolvePlayerRanking(playerTwoProfile, rankingSource);
     const linkedClassRanking = rankingSource === 'rankedin_class'
@@ -94,6 +97,8 @@ const registrationToEntry = (registration, index, playersByEmail, rankingSource,
         snapshot: {
             registration_email: registration.email || null,
             partner_email: registration.partner_email || null,
+            ...(playerOneIsDummy && { player_one_is_dummy: true }),
+            ...(playerTwoIsDummy && { player_two_is_dummy: true }),
             payment_status: registration.payment_status || null,
             ranking_source: rankingSource,
             player_one_points: playerOneRanking.points,
@@ -136,7 +141,7 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
             supabase.from('draw_player_reviews').select('division_id,state').eq('event_id', event.id),
             supabase.from('draws').select('id,division_id,draw_kind,status,format,scoring_rules').eq('event_id', event.id),
             supabase.from('draw_matches').select('id,draw_id,stage,round_number,round_code,entry_one_id,entry_two_id,winner_entry_id,loser_entry_id,winner_to_match_id,winner_to_slot,loser_to_match_id,loser_to_slot,result_type,status,scheduled_start,court_name,draws!inner(event_id)').eq('draws.event_id', event.id),
-            supabase.from('draw_entries').select('id,draw_id,player_one_id,player_two_id,player_two_name,draws!inner(event_id)').eq('draws.event_id', event.id),
+            supabase.from('draw_entries').select('id,draw_id,player_one_id,player_two_id,player_two_name,snapshot,draws!inner(event_id)').eq('draws.event_id', event.id),
             supabase.from('player_ranking_points').select('division_id,player_id,points').eq('event_id', event.id),
         ]).then(([reviews, draws, matches, entries, awards]) => {
             if (!active) return;
@@ -447,22 +452,19 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
             .map((proposal) => {
                 const priced = pricePlacement(proposal, rankingPointsTable, savedDraw.scoring_rules?.ranking_points);
                 const selectedRoundCode = placementOverrides[proposal.entry_id] || priced.selectedRoundCode;
-                return { ...priced, selectedRoundCode, pointsRule: selectedRoundCode === priced.selectedRoundCode ? priced.pointsRule : pointsByRound.get(selectedRoundCode) || null };
+                const players = drawEntryPlayers(proposal.entry);
+                return { ...priced, players, requiresPointsReview: players.some(player => player.id || !player.dummy), selectedRoundCode,
+                    pointsRule: selectedRoundCode === priced.selectedRoundCode ? priced.pointsRule : pointsByRound.get(selectedRoundCode) || null };
             });
     }, [activeDrawKind, savedDraw?.status, draft, hasKnockoutStage, rankingPointsTable, rankingTier, event.start_date, placementOverrides, savedDraw?.scoring_rules]);
 
     const rankingAwardsByPlayerId = useMemo(() => new Map(rankingAwards.map((award) => [String(award.player_id), award])), [rankingAwards]);
-    const unpricedRankingReview = useMemo(() => rankingReview.filter((proposal) => !proposal.pointsRule || !proposal.selectedRoundCode), [rankingReview]);
-    const missingPlayerProfiles = useMemo(() => rankingReview.flatMap((proposal) => [
-        proposal.entry.player_one_name && !proposal.entry.player_one_id ? proposal.entry.player_one_name : null,
-        proposal.entry.player_two_name && !proposal.entry.player_two_id ? proposal.entry.player_two_name : null,
-    ].filter(Boolean)), [rankingReview]);
+    const unpricedRankingReview = useMemo(() => rankingReview.filter((proposal) => proposal.requiresPointsReview && (!proposal.pointsRule || !proposal.selectedRoundCode)), [rankingReview]);
+    const missingPlayerProfiles = useMemo(() => rankingReview.flatMap((proposal) => proposal.players
+        .filter(player => player.name && !player.id && !player.dummy).map(player => player.name)), [rankingReview]);
     const awardablePlayerRows = useMemo(() => rankingReview.flatMap((proposal) => {
         if (!proposal.pointsRule || !proposal.selectedRoundCode) return [];
-        return [
-            { id: proposal.entry.player_one_id, name: proposal.entry.player_one_name },
-            { id: proposal.entry.player_two_id, name: proposal.entry.player_two_name },
-        ].filter((player) => player.id).map((player) => ({ ...player, proposal }));
+        return proposal.players.filter((player) => player.id).map((player) => ({ ...player, proposal }));
     }), [rankingReview]);
     const pendingAwardablePlayerRows = useMemo(() => awardablePlayerRows.filter((player) => !rankingAwardsByPlayerId.has(String(player.id))), [awardablePlayerRows, rankingAwardsByPlayerId]);
 
@@ -1951,9 +1953,33 @@ const NativeDrawManager = ({ event, divisions, registrations, playersByEmail, on
                     </div>
                     {rankingPointsLoading || rankingAwardsLoading ? <div className="mt-4 flex items-center gap-2 text-sm text-gray-400"><Loader2 size={15} className="animate-spin" /> Loading points configuration…</div> : !division?.ranking_tier_id || !division?.ranking_category ? <div className="mt-4 rounded-xl border border-amber-300/30 bg-amber-300/5 px-4 py-3 text-sm text-amber-100">Set this division’s ranking tier and category in Event Builder before its final placements can be priced.</div> : !rankingTier || rankingPointsTable.length === 0 ? <div className="mt-4 rounded-xl border border-amber-300/30 bg-amber-300/5 px-4 py-3 text-sm text-amber-100">The selected ranking configuration could not be found. No points can be awarded.</div> : rankingReview.length === 0 ? <div className="mt-4 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-gray-400">No complete knockout placements are available to review.</div> : <>
                         {savedDraw.scoring_rules?.ranking_points?.source_url && <p className="mt-4 text-sm text-sky-200">Event points schedule: {savedDraw.scoring_rules.ranking_points.basis} · <a className="underline" href={savedDraw.scoring_rules.ranking_points.source_url} target="_blank" rel="noreferrer">Official standings</a></p>}<div className="mt-4 overflow-x-auto rounded-xl border border-white/10 bg-black/20"><table className="w-full min-w-[560px] text-left text-sm"><thead className="border-b border-white/10 text-[10px] font-black uppercase tracking-widest text-gray-500"><tr><th className="px-4 py-3">Team</th><th className="px-4 py-3">Final placement</th><th className="px-4 py-3 text-right">Points each</th><th className="px-4 py-3 text-right">Award status</th></tr></thead><tbody className="divide-y divide-white/10">{rankingReview.map((proposal) => {
-                            const playerIds = [proposal.entry.player_one_id, proposal.entry.player_two_id].filter(Boolean);
+                            const playerIds = proposal.players.map(player => player.id).filter(Boolean);
                             const awardedCount = playerIds.filter((id) => rankingAwardsByPlayerId.has(String(id))).length;
-                            return <tr key={proposal.entry_id}><td className="px-4 py-3 font-semibold text-white">{proposal.entry.team_name}</td><td className="px-4 py-3"><span className="rounded-full bg-white/10 px-2 py-1 text-xs font-bold text-gray-200">{proposal.placement}</span>{proposal.requiresManualPlacement ? <label className="mt-2 block max-w-xs text-xs font-semibold text-amber-100">Confirm official placement<select value={proposal.selectedRoundCode} onChange={(item) => { setPlacementOverrides((current) => ({ ...current, [proposal.entry_id]: item.target.value })); setAwardConfirmed(false); }} className="mt-1 block w-full rounded-lg border border-amber-300/30 bg-black/30 px-2.5 py-2 text-xs text-white outline-none focus-visible:border-amber-200"><option value="">Choose placement…</option>{rankingPointsTable.map((rule) => <option key={rule.id} value={rule.round_code}>{rule.round_label} · {rule.points.toLocaleString('en-ZA')} pts</option>)}</select></label> : proposal.note && <p className="mt-1 max-w-xs text-xs text-amber-200">{proposal.note}</p>}</td><td className="px-4 py-3 text-right font-black text-padel-green">{proposal.pointsRule ? proposal.pointsRule.points.toLocaleString('en-ZA') : 'Review needed'}</td><td className="px-4 py-3 text-right text-xs font-bold">{awardedCount === playerIds.length && playerIds.length > 0 ? <span className="text-padel-green">Awarded</span> : awardedCount > 0 ? <span className="text-amber-200">{awardedCount}/{playerIds.length} recorded</span> : <span className="text-gray-500">Pending</span>}</td></tr>;
+                            const awardStatus = !proposal.requiresPointsReview ? <span className="text-gray-500">Dummy entry</span>
+                                : awardedCount === playerIds.length && playerIds.length > 0 ? <span className="text-padel-green">Awarded</span>
+                                    : awardedCount > 0 ? <span className="text-amber-200">{awardedCount}/{playerIds.length} recorded</span>
+                                        : <span className="text-gray-500">Pending</span>;
+                            const points = proposal.requiresPointsReview ? proposal.pointsRule?.points.toLocaleString('en-ZA') ?? 'Review needed' : '—';
+                            return <tr key={proposal.entry_id}>
+                                <td className="px-4 py-3 font-semibold text-white">{proposal.entry.team_name}</td>
+                                <td className="px-4 py-3">
+                                    <span className="rounded-full bg-white/10 px-2 py-1 text-xs font-bold text-gray-200">{proposal.placement}</span>
+                                    {proposal.requiresPointsReview && (proposal.requiresManualPlacement ? (
+                                        <label className="mt-2 block max-w-xs text-xs font-semibold text-amber-100">
+                                            Confirm official placement
+                                            <select value={proposal.selectedRoundCode} onChange={(item) => {
+                                                setPlacementOverrides((current) => ({ ...current, [proposal.entry_id]: item.target.value }));
+                                                setAwardConfirmed(false);
+                                            }} className="mt-1 block w-full rounded-lg border border-amber-300/30 bg-black/30 px-2.5 py-2 text-xs text-white outline-none focus-visible:border-amber-200">
+                                                <option value="">Choose placement…</option>
+                                                {rankingPointsTable.map((rule) => <option key={rule.id} value={rule.round_code}>{rule.round_label} · {rule.points.toLocaleString('en-ZA')} pts</option>)}
+                                            </select>
+                                        </label>
+                                    ) : proposal.note && <p className="mt-1 max-w-xs text-xs text-amber-200">{proposal.note}</p>)}
+                                </td>
+                                <td className="px-4 py-3 text-right font-black text-padel-green">{points}</td>
+                                <td className="px-4 py-3 text-right text-xs font-bold">{awardStatus}</td>
+                            </tr>;
                         })}</tbody></table></div>
                         {missingPlayerProfiles.length > 0 && <p className="mt-3 rounded-xl border border-red-300/30 bg-red-400/5 px-4 py-3 text-xs leading-5 text-red-100">Points cannot be awarded until these draw players have linked 4M profiles: <strong>{missingPlayerProfiles.join(' · ')}</strong>.</p>}
                         {unpricedRankingReview.length > 0 && <p className="mt-3 rounded-xl border border-amber-300/30 bg-amber-300/5 px-4 py-3 text-xs leading-5 text-amber-100">{unpricedRankingReview.length} {unpricedRankingReview.length === 1 ? 'team needs' : 'teams need'} an official placement selected before points can be awarded.</p>}

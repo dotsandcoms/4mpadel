@@ -25,6 +25,10 @@ if(window.__extraDivision)tables.tournament_divisions.push({id:'mixed',event_id:
 window.__tables=tables;window.__writes=[];
 export const supabase={async rpc(name,args){
  if(name==='find_registration_partner')return {data:[{id:'new-player',name:'New Player',email:'new@example.com'}]};
+ if(name==='can_add_event_dummy_players'){
+  window.__dummyAccessChecks=(window.__dummyAccessChecks||[]).concat(args.p_event_id);
+  return {data:args.p_event_id===1&&window.__allowDummyPlayers===true,error:null};
+ }
  if(name!=='correct_manual_event_payment')throw new Error('Unexpected RPC '+name);
  window.__rpcCalls=(window.__rpcCalls||[]).concat({name,args});
  if(window.__failCorrection)return {error:{message:'Payment correction denied.'}};
@@ -58,7 +62,10 @@ before(async () => {
         plugins: [{ name: 'isolated-financial-records', setup(builder) {
             builder.onResolve({ filter: /supabaseClient$/ }, () => ({ path: 'supabase', namespace: 'mock' }));
             for (const [filter, name] of [[/useAdminPermissions$/, 'permissions'], [/\/utils\/playerLookup$/, 'players'], [/\/utils\/commerce$/, 'commerce'], [/\/utils\/eventActivityLog$/, 'activity'], [/\/utils\/emails$/, 'emails'], [/\/utils\/eventFinanceExport$/, 'export']]) builder.onResolve({ filter }, () => ({ path: name, namespace: 'mock' }));
-            builder.onResolve({ filter: /^\.\/[A-Z][^/]*$/ }, args => args.importer.endsWith('ManualEventRegistrations.jsx') ? ({ path: 'component', namespace: 'mock' }) : null);
+            builder.onResolve({ filter: /^\.\/[A-Z][^/]*$/ }, args => (
+                args.importer.endsWith('ManualEventRegistrations.jsx') && args.path !== './EventEntryPlayerPicker'
+                    ? { path: 'component', namespace: 'mock' } : null
+            ));
             builder.onLoad({ filter: /.*/, namespace: 'mock' }, args => ({ contents: {
                 supabase: mock, permissions: "export const useAdminPermissions=()=>({permissions:{role:'super_admin'}})",
                 players: 'export const fetchPlayersByEmails=async()=>[];export const buildPlayersByEmailMap=()=>new Map();',
@@ -72,7 +79,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
 
-async function open({ extraDivision = false } = {}) {
+async function open({ extraDivision = false, allowDummyPlayers = false } = {}) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1600, height: 1100 });
     await page.setContent('<!doctype html><html><body style="background:#0a0a0a"><div id="root"></div></body></html>');
@@ -80,7 +87,10 @@ async function open({ extraDivision = false } = {}) {
     const css = fs.existsSync(assets) ? fs.readdirSync(assets).find(name => /^index-.*\.css$/.test(name)) : null;
     if (css) await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'dist/assets', css), 'utf8') });
     page.on('pageerror', error => { throw error; });
-    await page.evaluate(extraDivision => { window.__extraDivision = extraDivision; }, extraDivision);
+    await page.evaluate(({ extraDivision, allowDummyPlayers }) => {
+        window.__extraDivision = extraDivision;
+        window.__allowDummyPlayers = allowDummyPlayers;
+    }, { extraDivision, allowDummyPlayers });
     await page.addScriptTag({ path: output });
     await page.waitForFunction(() => document.body.textContent.includes('R 940,00'));
     return page;
@@ -97,6 +107,8 @@ test('Add Player defaults to the sole division and submits the entry in that div
     try {
         await clickText(page, 'Add Player / Team');
         await page.waitForSelector('#add-player-division');
+        await page.waitForFunction(() => window.__dummyAccessChecks?.includes(1));
+        assert.equal(await page.evaluate(() => [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Dummy player')), false);
         assert.equal(await page.$eval('#add-player-division', select => select.value), 'Open');
         await page.type('input[placeholder="Name or email…"]', 'New Player');
         await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.includes('new@example.com')));
@@ -116,6 +128,31 @@ test('Add Player leaves the division choice to the manager when several are avai
         assert.equal(await page.$eval('#add-player-division', select => select.value), '');
         await page.select('#add-player-division', 'Mixed');
         assert.equal(await page.$eval('#add-player-division', select => select.value), 'Mixed');
+    } finally { await page.close(); }
+});
+
+test('Add Player saves a name-only dummy registration with no payment token', async () => {
+    const page = await open({ allowDummyPlayers: true });
+    try {
+        await page.evaluate(() => {
+            // This fixture runs at about:blank, where randomUUID is unavailable.
+            crypto.randomUUID ??= () => '00000000-0000-4000-8000-000000000001';
+        });
+        await clickText(page, 'Add Player / Team');
+        await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Dummy player'));
+        await clickText(page, 'Dummy player');
+        await page.waitForSelector('input[placeholder="Full name"]');
+        await page.type('input[placeholder="Full name"]', 'Avery Guest');
+        await clickText(page, 'Use name');
+        await clickText(page, 'Add player (pending)');
+        await page.waitForSelector('#add-player-division', { hidden: true });
+        const [entry] = await page.evaluate(() => window.__writes.find(write => write.table === 'event_registrations' && write.operation === 'insert').values);
+        assert.equal(entry.full_name, 'Avery Guest');
+        assert.equal(entry.division, 'Open');
+        assert.equal(entry.payment_status, 'pending');
+        assert.equal(entry.pay_token, null);
+        assert.match(entry.email, /@dummy\.4mpadel\.invalid$/);
+        assert.deepEqual(await page.evaluate(() => window.__dummyAccessChecks), [1, 1]);
     } finally { await page.close(); }
 });
 
