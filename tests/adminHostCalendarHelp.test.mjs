@@ -116,12 +116,12 @@ test('the Calendar buttons use the host builders and Help never opens the operat
       import Calendar from './src/pages/admin-preview/CalendarWorkspace.jsx';
       import Help from './src/pages/admin-preview/HelpRequestsWorkspace.jsx';
       const props = { session: { user: window.actor }, scope: window.scope, scopeId: window.scope.id,
-        permissions: window.permissions, checkPlayerAccess: async () => {} };
+        permissions: window.permissions };
       createRoot(document.getElementById('app')).render(<MemoryRouter initialEntries={['/calendar?day=2027-03-24']}>
         <Link to="/calendar?calendarEvent=21" id="invitation">Review host agreement</Link>
         <Link to="/calendar?calView=month&month=2027-03" id="month">Month</Link>
         <Link to="/help" id="help">Queue</Link><Link to="/help?event=23" id="outside">Other event</Link>
-        <Routes><Route path="/calendar" element={<Calendar {...props} />} /><Route path="/help" element={<Help {...props} />} /></Routes>
+        <Routes><Route path="/calendar" element={<Calendar {...props} />} /><Route path="/help" element={<Help {...props} checkPlayerAccess={async () => {}} />} /></Routes>
       </MemoryRouter>);
     ` },
   });

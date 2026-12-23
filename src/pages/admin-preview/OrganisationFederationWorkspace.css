@@ -299,6 +299,7 @@
 .of-event-columns { padding-block: 9px; background: var(--ap-surface-2); }
 .of-event-row > :nth-child(2) { color: var(--ap-muted); }
 .of-event-columns span:last-child { text-align: right; }
+.of-event-agreement { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; }
 .of-event-status { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 .of-profile-dialog .ap-status { max-width: 100%; white-space: normal; text-transform: none; }
 .of-event-more { width: 100%; justify-content: center; border-top: 1px solid var(--ap-line); }
@@ -341,7 +342,7 @@
   .of-profile-shortcuts button { flex-direction: column; gap: 6px; font-size: 12px; padding: 10px 5px; line-height: 1.3; }
   .of-profile-facts dl > div { padding-block: 5px; }
   .of-linked-group .of-event-row { grid-template-columns: minmax(0,1fr) auto; gap: 7px; padding: 12px; }
-  .of-event-row strong { grid-column: 1 / -1; }
+  .of-event-name { grid-column: 1 / -1; }
   .of-event-columns { display: flex; flex-wrap: wrap; gap: 4px 14px; }
   .of-event-status { flex-direction: column; align-items: flex-end; max-width: 152px; }
   .of-linked-group li:first-child { border: none; }

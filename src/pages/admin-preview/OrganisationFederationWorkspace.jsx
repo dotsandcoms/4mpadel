@@ -24,6 +24,7 @@ import EntityDecisionPanel from './EntityDecisionPanel';
 import './EventPaymentDialog.css';
 import './OrganisationFederationWorkspace.css';
 import { canOpenOrganisationHostEvents } from './organisationHostEvents.js';
+import { canRespondToSapaHostAgreement } from './sapaHostAgreementNavigation.js';
 
 const OrganisationHostEventsWorkspace = lazy(() => import('./OrganisationHostEventsWorkspace.jsx'));
 const OrganisationActivityLog = lazy(() => import('./OrganisationActivityLog.jsx'));
@@ -31,13 +32,13 @@ const SapaMainPublicationWorkspace = lazy(() => import('./SapaMainPublicationWor
 
 const safeMedia=value=>{try{const url=new URL(value);return ['https:','http:'].includes(url.protocol)?url.href:undefined;}catch{return undefined;}};
 const labels={...organisationLabels,status:'Publishing status',verified:'Verified federation',is_national_governing_body:'National governing body',socials:'Social links',personnel:'Personnel',committees:'Committees',name:'Name',short_name:'Short name',slug:'Public page slug',about:'About',website_url:'Website',brand_color:'Brand colour',contact_email:'Contact email',contact_phone:'Contact phone',whatsapp_number:'WhatsApp number',logo_url:'Logo URL',cover_image_url:'Cover image URL',rankedin_events_org_id:'RankedIn events organisation ID',rankedin_rankings_org_id:'RankedIn rankings organisation ID'};
-export default function OrganisationFederationWorkspace({kind,client,session,scopeId='all',refreshRevision=0,onOpenPayouts,queue,onReviewed}){
+export default function OrganisationFederationWorkspace({kind,client,session,permissions,scopeId='all',refreshRevision=0,onOpenPayouts,queue,onReviewed}){
   const [reload,setReload]=useState(0),userId=session?.user?.id;
   const [identity,setIdentity]=useState({kind,client,userId,scopeId,refreshRevision,reload,key:0});
   if(identity.kind!==kind||identity.client!==client||identity.userId!==userId||identity.scopeId!==scopeId||identity.refreshRevision!==refreshRevision||identity.reload!==reload){setIdentity({kind,client,userId,scopeId,refreshRevision,reload,key:identity.key+1});return null;}
-  return <Directory key={identity.key} {...{kind,client,session,scopeId,setReload,onOpenPayouts,queue,onReviewed}}/>;
+  return <Directory key={identity.key} {...{kind,client,session,permissions,scopeId,setReload,onOpenPayouts,queue,onReviewed}}/>;
 }
-function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:liveQueue,onReviewed}){
+function Directory({kind,client,session,permissions,scopeId,setReload,onOpenPayouts,queue:liveQueue,onReviewed}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[query,setQuery]=useState(''),[status,setStatus]=useState(''),[selected,setSelected]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState('');
   const [newFederation,setNewFederation]=useState(null);
   const table = useTableSort([
@@ -175,7 +176,9 @@ function Directory({kind,client,session,scopeId,setReload,onOpenPayouts,queue:li
       <p className="of-result-count">{rows.length} of {data.rows.length} {data.rows.length === 1 ? 'record' : 'records'}</p>
     </>}
 
-    {selected&&<ProfileDialog key={selected.id} {...{kind,client,session,scopeId}} row={selected} canManageLinks={platformOrganisations} canManageFederationLinks={platformFederations} canManageFederationMembers={platformFederations||data.federationOwnerIds.includes(selected.id)} canSearchDirectory={platformFederations} onRecordAction={platformOrganisations&&canManageRecords ? mode=>openRecordAction(mode,selected) : undefined} onOpenPayouts={onOpenPayouts} onOpenHost={canOpenHost(selected) ? openHost : undefined} readOnly={!data.superAdmin&&(!data.editableIds.includes(String(selected.id))||selected.status!=='approved')} onBusyChange={setBusy} onClose={({refresh})=>{setSelected(null);if(refresh)setReload(value=>value+1);}} onSaved={saved=>{setData(current=>({...current,rows:current.rows.map(row=>row.id===saved.id?saved:row)}));setNotice('Profile saved.');}} onDecisionSaved={decisionSaved}/>}
+    {selected&&<ProfileDialog key={selected.id} {...{kind,client,session,scopeId}} row={selected}
+      canReviewHostAgreement={eventId => canRespondToSapaHostAgreement(permissions, selected.id, eventId)}
+      canManageLinks={platformOrganisations} canManageFederationLinks={platformFederations} canManageFederationMembers={platformFederations||data.federationOwnerIds.includes(selected.id)} canSearchDirectory={platformFederations} onRecordAction={platformOrganisations&&canManageRecords ? mode=>openRecordAction(mode,selected) : undefined} onOpenPayouts={onOpenPayouts} onOpenHost={canOpenHost(selected) ? openHost : undefined} readOnly={!data.superAdmin&&(!data.editableIds.includes(String(selected.id))||selected.status!=='approved')} onBusyChange={setBusy} onClose={({refresh})=>{setSelected(null);if(refresh)setReload(value=>value+1);}} onSaved={saved=>{setData(current=>({...current,rows:current.rows.map(row=>row.id===saved.id?saved:row)}));setNotice('Profile saved.');}} onDecisionSaved={decisionSaved}/>}
     {platformFederations&&newFederation&&<ProfileDialog key={`new-federation:${newFederation.id}`} {...{kind,client,session,scopeId}} row={newFederation} creating
       onBusyChange={setBusy} onClose={({refresh})=>{
         setNewFederation(null);
@@ -239,7 +242,7 @@ function FederationFields({draft,change,firstField,files,onFile,onValidation}) {
   </div>;
 }
 
-function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,onOpenCreated,onOpenPayouts,onOpenHost,onRecordAction,canManageLinks,canManageFederationLinks,canManageFederationMembers,canSearchDirectory,onClose,onSaved,onBusyChange,onDecisionSaved}){
+function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,onOpenCreated,onOpenPayouts,onOpenHost,onRecordAction,canManageLinks,canManageFederationLinks,canManageFederationMembers,canSearchDirectory,canReviewHostAgreement,onClose,onSaved,onBusyChange,onDecisionSaved}){
   const [related,setRelated]=useState(null),[relatedError,setRelatedError]=useState('');
   const [linkedRecordsOpened, setLinkedRecordsOpened] = useState(false);
   const [linkedRevision, setLinkedRevision] = useState(0);
@@ -354,7 +357,8 @@ function ProfileDialog({kind,client,session,scopeId,row,creating=false,readOnly,
             {canManageFederationLinks && linkedRecordsOpened && <FederationOrganisationLinks {...{ client, session, scopeId }}
               federation={displayed} onBusyChange={changeDecisionBusy} onChanged={() => setRelationshipRevision(value => value + 1)} />}
             {relatedError ? <p role="alert">{relatedError}</p> : !related ? <p role="status">Loading linked records…</p> :
-              <LinkedRecords events={related.events} organisations={!organisation && !canManageFederationLinks ? related.organisations : null} />}
+              <LinkedRecords events={related.events} organisations={!organisation && !canManageFederationLinks ? related.organisations : null}
+                hostOrganisationId={organisation ? row.id : undefined} canReviewHostAgreement={canReviewHostAgreement} />}
           </details>
           {organisation && decisions}
           {organisation && canManageLinks && !result && !decisionDone && <OrganisationRelationships client={client} organisation={row} session={session}

@@ -41,6 +41,18 @@ export const supabase = {
     },
   },
   from(table) {
+    if (window.hostAgreement && table === 'calendar') {
+      let rows = [{ ...event, sapa_status: 'Major', sapa_review_key: 'review',
+        sapa_rules_status: window.agreementAccepted ? 'accepted' : 'pending' }];
+      return {
+        select() { return this; }, order() { return this; }, abortSignal() { return this; },
+        eq(field, value) { rows = rows.filter(row => String(row[field]) === String(value)); return this; },
+        in(field, values) { rows = rows.filter(row => values.includes(row[field])); return this; },
+        range(start, end) { rows = rows.slice(start, end + 1); return this; },
+        maybeSingle() { return { data: rows[0] || null }; },
+        then(resolve) { return Promise.resolve({ data: rows }).then(resolve); },
+      };
+    }
     return {
       select() { return this; }, order() { return this; }, limit() { return this; }, eq() { return this; }, in() { return this; },
       range(start) { this.data = table === 'calendar' && !start ? [event] : []; return this; },
@@ -70,6 +82,10 @@ export const supabase = {
       unread[channel] = 0;
     }
     if (name === 'admin_live_inbox') return { abortSignal: async () => ({ data: { items: [], counts: {} } }) };
+    if (name === 'decide_sapa_event' && window.hostAgreement) {
+      window.agreementAccepted = true;
+      return { data: { event_id: args.p_event_id, action: args.p_action, status: 'accepted' } };
+    }
     if (name === 'help_api') {
       if (action === 'list') return { data: { rows: [ticket,
         { ...ticket, id: '00000000-0000-4000-8000-000000000078', eventId: 78, reference: 'HELP-78' },
@@ -112,8 +128,14 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import AdminPreview from './src/pages/AdminPreview.jsx';
 import { session } from './src/supabaseClient.js';
 const root = createRoot(document.getElementById('root'));
+const hostOrganisations = [
+  { id: 'west', name: 'West', member_role: 'admin', status: 'approved' },
+  { id: 'north', name: 'North', member_role: 'owner', status: 'approved' },
+];
 const permissions = {
   admin: { role: 'super_admin' },
+  platformHost: { role: 'super_admin', orgs: hostOrganisations },
+  multiHost: { role: 'org_owner', orgs: hostOrganisations },
   assigned: { role: 'custom', module_permissions: { 'event-mgmt': { allowedEvents: [77] } }, tournamentAssignments: [{ id: 77 }] },
   manager: { role: 'custom', allowed_tabs: ['event-mgmt'], tournamentAssignments: [{ id: 77 }] },
   organiser: { role: 'org_owner', orgs: [{ id: 'north', name: 'North', member_role: 'owner', status: 'approved' }] },
@@ -173,6 +195,47 @@ test('a club dashboard link keeps Event Manager on the selected club and rejects
   await visit('clubManager', '/admin/clubs?club=expired');
   await page.waitForSelector('.ap-recovery');
   assert.equal(await page.$('main table'), null);
+  assert.deepEqual(errors, []);
+});
+
+test('existing invitation links open the authorised host agreement and keep normal platform event navigation', async t => {
+  const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
+  await page.evaluate(() => { window.hostAgreement = true; });
+  const invitation = '/admin/calendar?calendarEvent=77';
+  const hostLink = invitation + '&org=north';
+  const confirmation = '.cw-record-body details[open] .ap-sapa-confirm input';
+
+  for (const role of ['platformHost', 'multiHost']) {
+    await visit(role, invitation);
+    await page.waitForSelector(confirmation);
+    assert.equal(await page.evaluate(() => window.route), hostLink);
+    assert.equal(await page.$eval('.ap-scope-trigger b', el => el.textContent), 'North');
+  }
+
+  await visit('admin', invitation);
+  await waitForText('Sign in as an owner or admin of the host organisation');
+  assert.equal(await page.$(confirmation), null);
+  await visit('multiHost', invitation + '&org=unrelated');
+  await page.waitForSelector('.ap-recovery');
+  assert.equal(await page.$(confirmation), null);
+
+  await visit('platformHost', '/admin/calendar');
+  const agendaRow = await page.waitForSelector('.cw-agenda-row');
+  await agendaRow.evaluate(row => row.click());
+  await page.waitForFunction(() => window.route === '/admin/calendar?calendarEvent=77');
+  await page.waitForSelector('.cw-record-body');
+  assert.equal(await page.evaluate(() => window.route), invitation);
+  assert.equal(await page.$eval('.ap-scope-trigger b', el => el.textContent), 'All 4M Padel');
+  await page.click('.cw-record-body a[href="' + hostLink + '"]');
+  await page.waitForSelector(confirmation);
+  assert.equal((await calls('accept')).length, 0);
+  await page.click(confirmation);
+  await click('Accept agreement');
+  await waitForText('Host agreement accepted.');
+  const [decision] = await calls('accept');
+  assert.equal(decision.p_event_id, 77);
+  assert.equal(decision.p_review_key, 'review');
+  assert.equal(decision.p_confirmed, true);
   assert.deepEqual(errors, []);
 });
 

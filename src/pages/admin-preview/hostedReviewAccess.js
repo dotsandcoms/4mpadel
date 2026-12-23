@@ -60,7 +60,9 @@ export async function workspaceDirectory(client, {
     const created = read(await client.from('organisations').select(organisationFields).eq('created_by', ownPlayer.id).eq('status', 'approved').order('name'));
     const membershipIds = new Set(orgs.map(org => org.id));
     for (const org of created || []) {
-      if (org.id && String(org.created_by) === String(ownPlayer.id) && !membershipIds.has(org.id)) orgs.push({ ...org, member_role: 'owner' });
+      if (org.id && String(org.created_by) === String(ownPlayer.id) && !membershipIds.has(org.id)) {
+        orgs.push({ ...org, member_role: 'owner', legacy_owner: true });
+      }
     }
   }
   check();
