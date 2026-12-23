@@ -341,14 +341,41 @@ test('entry timers use current structured deadlines and distinguish closed, futu
   assert.equal(feed.feedDeadline({...item,payload:{...item.payload,changes:[{field:'venue'}]}}),null);
   assert.equal(feed.feedDeadline({...item,kind:'entry'}),null);
 });
-test('media lookups match provider player IDs and cannot assign another person’s portrait', async () => {
-  const worker=load('supabase/functions/deliver-push/following-activity.ts',()=>model);let saved;
-  const db={rpc:async(name,args)=>{if(name==='finish_following_source')saved=args;return {data:name==='claim_following_sources'?[{source:'pro_match',target_id:'77',source_key:'pro_match:77',lease_id:'one'}]:null,error:null};}};
-  await worker.refreshFollowingActivity(db,'server-token',async url=>({ok:true,headers:new Headers(),json:async()=>String(url).includes('/api/players?')?{data:[{id:1,name:'Mark',photo_url:'https://photos.test/mark.jpg',nationality:'ZA'},{id:999,name:'Paul',photo_url:'https://photos.test/wrong.jpg',nationality:'GB'}]}:{data:{...match,status:'finished'}}}));
-  const players=saved.p_items[0].payload.participants;
-  assert.equal(players[0][0].photo_url,'https://photos.test/mark.jpg');assert.equal(players[0][0].nationality,'ZA');assert.equal(players[0][1].photo_url,null);
-});
+test('Following uses cached player media without searching the provider', async () => {
+  const worker = load('supabase/functions/deliver-push/following-activity.ts', () => model);
+  const source = { source: 'pro_match', target_id: '77', source_key: 'pro_match:77', lease_id: 'one' };
+  const providerCalls = [];
+  const fetchMatch = async url => {
+    providerCalls.push(url);
+    return Response.json({ data: { ...match, status: 'finished' } });
+  };
+  let saved;
+  const db = { rpc: async (name, args) => {
+    if (name === 'claim_following_sources') return { data: [source] };
+    if (name === 'finish_following_source') saved = args;
+    if (name === 'cached_padel_players') {
+      assert.equal([...args.p_ids].join(','), '1,2,3,4');
+      return { data: [
+        { id: 1, self: '/api/players/1', photo_url: 'https://photos.test/mark.jpg', nationality: 'ZA' },
+        { id: 2, self: '/api/players/999', photo_url: 'https://photos.test/wrong.jpg', nationality: 'GB' },
+      ] };
+    }
+    return { data: null };
+  } };
+  assert.deepEqual({ ...await worker.refreshFollowingActivity(db, 'server-token', fetchMatch) }, { processed: 1, failed: 0 });
+  assert.deepEqual(providerCalls, ['https://padelapi.org/api/matches/77']);
+  const players = saved.p_items[0].payload.participants;
+  assert.equal(players[0][0].photo_url, 'https://photos.test/mark.jpg');
+  assert.equal(players[0][0].nationality, 'ZA');
+  assert.equal(players[0][1].photo_url, null);
 
+  const rpc = db.rpc;
+  db.rpc = (name, args) => name === 'cached_padel_players' ? Promise.resolve({ error: new Error('Cache offline') }) : rpc(name, args);
+  await worker.refreshFollowingActivity(db, 'server-token', fetchMatch);
+  assert.equal(saved.p_items[0].kind, 'result');
+  assert.equal(saved.p_items[0].payload.participants[0][0].photo_url, null);
+  assert.deepEqual(providerCalls, Array(2).fill('https://padelapi.org/api/matches/77'));
+});
 
 test('saved provider data cannot generate fresh Following updates',async()=>{
  const worker=load('supabase/functions/deliver-push/following-activity.ts',()=>model);const finished=[];

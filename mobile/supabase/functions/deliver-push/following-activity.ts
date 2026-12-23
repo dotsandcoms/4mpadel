@@ -77,30 +77,34 @@ async function rankedIn(source:Source,client:Database,fetcher:typeof fetch) {
 
 const tournamentCache=new Map<number,{until:number;value:any}>();
 const tournamentRequests=new Map<number,Promise<any>>();
-const playerMedia=new Map<number,{until:number;photo_url:string|null;nationality:string|null}>();
-/** Match references omit portraits/countries. Resolve exact player IDs in bounded batches. */
-async function withPlayers(rows:any[],token:string,fetcher:typeof fetch) {
-  const names=new Map<number,string>();
-  for(const row of rows)for(const team of ['team_1','team_2'])for(const p of Array.isArray(row.players?.[team])?row.players[team]:[]) {
-    if(Number.isSafeInteger(p?.id)&&p.id>0&&typeof p.name==='string'&&p.name.trim())names.set(p.id,p.name.trim());
+/** The shared player index supplies optional media without spending provider requests. */
+async function withPlayers(rows: any[], client: Database) {
+  const teams = ['team_1', 'team_2'];
+  const ids = new Set<number>(rows.flatMap(row => teams.flatMap(team =>
+    Array.isArray(row.players?.[team]) ? row.players[team].map((player: any) => player?.id) : [],
+  )).filter(id => Number.isSafeInteger(id) && id > 0 && id <= 2147483647));
+  if (!ids.size) return rows;
+
+  const cached = await checked(client.rpc('cached_padel_players', { p_ids: [...ids] })).catch(() => []);
+  const media = new Map<number, { photo_url?: string; nationality?: string }>();
+  for (const player of Array.isArray(cached) ? cached : []) {
+    if (ids.has(player?.id) && player.self === `/api/players/${player.id}`) {
+      media.set(player.id, {
+        photo_url: typeof player.photo_url === 'string' && player.photo_url.startsWith('https://') ? player.photo_url : undefined,
+        nationality: /^[A-Z]{2}$/.test(player.nationality || '') ? player.nationality : undefined,
+      });
+    }
   }
-  const missing=[...names].filter(([id])=>(playerMedia.get(id)?.until||0)<=Date.now());
-  const groups=Array.from({length:Math.ceil(missing.length/20)},(_,i)=>missing.slice(i*20,(i+1)*20));
-  for(let start=0;start<groups.length;start+=3)await Promise.all(groups.slice(start,start+3).map(async group=>{
-    const url=new URL('https://padelapi.org/api/players');
-    url.searchParams.set('name',group.map(([,name])=>name).join(','));url.searchParams.set('per_page','50');
-    try {
-      const value=await json(fetcher,url.href,{Authorization:`Bearer ${token}`});
-      if(!Array.isArray(value.data))return;
-      for(const p of value.data)if(Number.isSafeInteger(p?.id)&&names.has(p.id))playerMedia.set(p.id,{until:Date.now()+30*60000,
-        photo_url:typeof p.photo_url==='string'&&p.photo_url.startsWith('https://')?p.photo_url:null,
-        nationality:typeof p.nationality==='string'&&/^[A-Z]{2}$/.test(p.nationality)?p.nationality:null});
-    }catch{ /* Preserve real scores when optional player media is unavailable. */ }
-  }));
-  const enriched=rows.map(row=>({...row,players:row.players?Object.fromEntries(['team_1','team_2'].map(team=>[team,
-    (Array.isArray(row.players[team])?row.players[team]:[]).map((p:any)=>{const media=playerMedia.get(p.id);return {...p,photo_url:media?.photo_url||p.photo_url||null,nationality:media?.nationality||p.nationality||null};})])):row.players}));
-  if(playerMedia.size>4000)playerMedia.clear();
-  return enriched;
+  return rows.map(row => row.players ? {
+    ...row,
+    players: Object.fromEntries(teams.map(team => [team,
+      Array.isArray(row.players[team]) ? row.players[team].map((player: any) => {
+        const saved = media.get(player.id);
+        return { ...player, photo_url: player.photo_url || saved?.photo_url || null,
+          nationality: player.nationality || saved?.nationality || null };
+      }) : [],
+    ])),
+  } : row);
 }
 async function withTournament(match:any,token:string,fetcher:typeof fetch) {
   if(!objectRow(match)||match.tournament?.name)return match;
@@ -123,21 +127,20 @@ async function withTournament(match:any,token:string,fetcher:typeof fetch) {
   try{return {...match,tournament:await pending};}catch{return match;}
 }
 
-async function proSource(source:Source,token:string,fetcher:typeof fetch) {
+async function proSource(source:Source,client:Database,token:string,fetcher:typeof fetch) {
   const headers={Authorization:`Bearer ${token}`};
   const previous=source.snapshot||{};
   if(source.source==='pro_match') {
     const value=await json(fetcher,`https://padelapi.org/api/matches/${source.target_id}`,headers);
     const match=objectRow(value.data)?value.data:value;
     if(match.id!==Number(source.target_id))throw new Error('Invalid match response');
-    const [enriched]=await withPlayers([await withTournament(match,token,fetcher)],token,fetcher);
+    const [enriched]=await withPlayers([await withTournament(match,token,fetcher)],client);
     const item=proMatchActivity(enriched,previous.match);
     return {snapshot:{match:enriched},items:item?[item]:[]};
   }
   const value=await json(fetcher,`https://padelapi.org/api/players/${source.target_id}`,headers);
   const profile=objectRow(value.data)?value.data:value;
   if(profile.id!==Number(source.target_id))throw new Error('Invalid player response');
-  playerMedia.set(profile.id,{until:Date.now()+30*60000,photo_url:profile.photo_url||null,nationality:profile.nationality||null});
   const rows:any[]=[];
   for(let page=1;page<=3;page++) {
     const matches=await json(fetcher,`https://padelapi.org/api/players/${source.target_id}/matches?per_page=50&page=${page}&draw=all&sort_by=played_at&order_by=desc`,headers);
@@ -147,7 +150,7 @@ async function proSource(source:Source,token:string,fetcher:typeof fetch) {
   }
   const enriched:any[]=[];
   for(let start=0;start<rows.length;start+=5)enriched.push(...await Promise.all(rows.slice(start,start+5).map(match=>withTournament(match,token,fetcher))));
-  const presented=await withPlayers(enriched,token,fetcher);
+  const presented=await withPlayers(enriched,client);
   const items=presented.map(match=>proMatchActivity(match,previous.matches?.[match.id])).filter(Boolean) as ActivityItem[];
   items.push(...proProfileActivities(profile,previous.profile));
   const day=new Date().toISOString().slice(0,10);
@@ -166,7 +169,7 @@ export async function refreshFollowingActivity(client:Database,token:string|unde
     await Promise.all(sources.slice(start,start+3).map(async source=>{
       try {
         if(source.source!=='local'&&!token)throw new Error('Provider not configured');
-        const result=source.source==='local'?await rankedIn(source,client,fetcher):await proSource(source,token!,fetcher);
+        const result=source.source==='local'?await rankedIn(source,client,fetcher):await proSource(source,client,token!,fetcher);
         for(const item of result.items) {
           if(item.event_key.startsWith('rankedin-result:')) {
             const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(item.event_key));
