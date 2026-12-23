@@ -4,6 +4,7 @@ import { supabase } from '../../supabaseClient';
 import { toast } from 'sonner';
 import { Loader2, UserX, CheckCircle2, XCircle, Search, Mail, Phone, MapPin, Instagram, Youtube, Trash2, X, ExternalLink, Edit2, Save, FileSignature, AlertCircle, Clock, UploadCloud } from 'lucide-react';
 import CoachProfileModal from '../CoachProfileModal';
+import useVisibleRefresh from '../../hooks/useVisibleRefresh';
 import {
     PieChart,
     Pie,
@@ -55,28 +56,36 @@ const CoachManager = ({ onPendingCountChange }) => {
     const [newProfilePic, setNewProfilePic] = useState(null);
     const [newProfilePicPreview, setNewProfilePicPreview] = useState(null);
     const fileInputRef = useRef(null);
+    const [refreshTick, refreshApplications] = useVisibleRefresh(true, 30_000);
 
     useEffect(() => {
-        fetchApplications();
-    }, []);
+        const controller = new AbortController();
+        const loadApplications = async () => {
+            try {
+                const { data, error } = await supabase
+                    .from('coach_applications')
+                    .select('*')
+                    .order('created_at', { ascending: false })
+                    .abortSignal(controller.signal);
 
-    const fetchApplications = async () => {
-        try {
-            const { data, error } = await supabase
-                .from('coach_applications')
-                .select('*')
-                .order('created_at', { ascending: false });
+                if (controller.signal.aborted) return;
+                if (error) throw error;
+                const nextApplications = data || [];
+                setApplications(nextApplications);
+                onPendingCountChange?.(nextApplications.filter(app => app.status === 'pending').length);
+            } catch (error) {
+                if (!controller.signal.aborted) {
+                    console.error('Error fetching applications:', error);
+                    toast.error('Failed to load coach applications', { id: 'coach-applications-load' });
+                }
+            } finally {
+                if (!controller.signal.aborted) setLoading(false);
+            }
+        };
 
-            if (error) throw error;
-            setApplications(data || []);
-            onPendingCountChange?.((data || []).filter(app => app.status === 'pending').length);
-        } catch (error) {
-            console.error('Error fetching applications:', error);
-            toast.error('Failed to load coach applications');
-        } finally {
-            setLoading(false);
-        }
-    };
+        loadApplications();
+        return () => controller.abort();
+    }, [onPendingCountChange, refreshTick]);
 
     const handleStatusUpdate = async (id, newStatus) => {
         setIsUpdating(true);
@@ -89,7 +98,7 @@ const CoachManager = ({ onPendingCountChange }) => {
             if (error) throw error;
 
             toast.success(`Application ${newStatus} successfully`);
-            fetchApplications();
+            refreshApplications();
             if (selectedApp && selectedApp.id === id) {
                 setSelectedApp({ ...selectedApp, status: newStatus });
             }
@@ -126,7 +135,7 @@ const CoachManager = ({ onPendingCountChange }) => {
 
             toast.success('Application deleted');
             setSelectedApp(null);
-            fetchApplications();
+            refreshApplications();
         } catch (error) {
             console.error('Error deleting application:', error);
             toast.error('Failed to delete application');
