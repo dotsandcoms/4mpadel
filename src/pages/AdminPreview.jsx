@@ -807,8 +807,13 @@ export function EventDemoModal({ action, event, divisions, onClose, onExport, on
 export function LiveEventCommandCentre({ event, canOpenRegistrations = true, registrations, payments, divisions, activity, draws = [], refunds = [], go, financeRestricted = false, canReadEventStatement = false, canAwardQuickPoints = false, canManagePayments = false, canEditHostEvent = false, canCancelHostEvent = false, canOperateHostDraw = false, assignedDrawScoring = false, canManageTeamLeague = false, session, scopeId = 'all', client = supabase, canRehearse = false, eventMessages, eventHelp, onOpenTournament, tournamentWorkspaces = [], onOpenPayouts, onOpenFinance, initialTab, initialAction, initialRegistrationId, initialDivisionId, onOpenRegistrationSettings, onRefresh }) {
   const canManageLeague = Boolean(canManageTeamLeague && session?.user?.id && event.is_manual && event.is_league
     && !event.is_weekly && !event.is_quick_event && event.event_status !== 'cancelled');
-  const [requestedTab, setTab] = useState(({ statement: 'Income statement', teams: 'Teams', draws: 'Draws', messaging: 'Messaging', help: 'Help requests', registrations: 'Registrations', league: 'League',
-    'team-league': 'Team league', 'club-league': 'Club league' })[initialTab] || 'Overview');
+  const [requestedTab, setTab] = useState(() => {
+    const linkedViews = {
+      statement: 'Income statement', teams: 'Teams', draws: 'Draws', messaging: 'Messaging', help: 'Help requests',
+      registrations: 'Registrations', league: 'League', 'team-league': 'Team league', 'club-league': 'Club league',
+    };
+    return Object.hasOwn(linkedViews, initialTab) ? linkedViews[initialTab] : 'Overview';
+  });
   const [leagueView, setLeagueView] = useState(null);
   const [leagueReload, setLeagueReload] = useState(0);
   const leagueContext = useMemo(() => ({ client, event, scopeId, actorId: session?.user?.id }), [client, event, scopeId, session?.user?.id]);
@@ -1193,9 +1198,17 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
   const phase = event.event_status === 'cancelled' ? { label: stage, tone: stage === 'Archive' ? 'neutral' : 'danger' }
     : completion.loading || completion.error ? { label: completion.loading ? 'Loading status…' : 'Status unavailable', tone: 'neutral' }
     : { label: stage, tone: { Complete: 'positive', Live: 'positive', Upcoming: 'info', 'Check dates': 'amber' }[stage] || 'neutral' };
-  const tabs = ['Overview', ...(canManageLeague && tab === 'League' ? ['League'] : []),
-    ...(showTeamLeague ? ['Team league'] : []), ...(showClubLeague ? ['Club league'] : []),
-    'Teams', 'Solo entries', 'Registrations', 'Needs attention', 'Draws', ...(eventMessages ? ['Messaging'] : []), ...(eventHelp ? ['Help requests'] : []), 'Income statement', 'Activity log'];
+  const eventSections = [
+    { name: 'Overview', label: 'Event overview sections', views: ['Overview', 'Activity log'] },
+    { name: 'Players', label: 'Event player sections', views: ['Teams', 'Solo entries', 'Registrations', 'Needs attention'] },
+    { name: 'Draws', label: 'Event draw sections', views: ['Draws',
+      ...(canManageLeague && tab === 'League' ? ['League'] : []),
+      ...(showTeamLeague ? ['Team league'] : []), ...(showClubLeague ? ['Club league'] : [])] },
+    ...(eventMessages || eventHelp ? [{ name: 'Messaging', label: 'Event messaging sections',
+      views: [...(eventMessages ? ['Messaging'] : []), ...(eventHelp ? ['Help requests'] : [])] }] : []),
+    { name: 'Finances', views: ['Income statement'] },
+  ];
+  const activeSection = eventSections.find(section => section.views.includes(tab));
   const paymentDisplayFor = (row) => {
     const recordedMethod = recordedHostMethods?.get(row.id);
     if (recordedMethod === 'comp' || registrationIsCompedEntry(row, successPayments)) {
@@ -1253,6 +1266,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
       setAction({ type: 'add', divisionId: initialDivisionId });
     } else if (initialAction === 'add') {
       if (!canAddEntry) return;
+      setTab(current => current === 'Overview' ? 'Teams' : current);
       setAction({ type: 'add' });
     } else {
       const linked = registrations.find(row => String(row.id) === initialRegistrationId && String(row.event_id) === String(event.id)
@@ -1347,7 +1361,7 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     const eligibility = registrationEligibility(member);
     return <Status key={member.id} tone={eligibility.tone}>{eligibility.label}</Status>;
   };
-  const players = <><div className="ap-tab-heading"><div><h2>Teams</h2><button className="ap-text-button" onClick={() => setTab('Solo entries')}>{soloEntries.length} solo entries · View players <ArrowRight size={15} /></button><p>Teams, payments, licence types and management actions in one operational view.</p></div>{canAddEntry && <button className="ap-primary" onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}</div>{toolbar}<EventTeamDivisions groups={teamGroups} personName={personName} registrationEligibility={registrationEligibility} formatMoney={formatMoney} renderTeam={({ players: team, seed, totalPoints }) => {
+  const players = <><div className="ap-tab-heading"><h2>Teams</h2></div>{toolbar}<EventTeamDivisions groups={teamGroups} personName={personName} registrationEligibility={registrationEligibility} formatMoney={formatMoney} renderTeam={({ players: team, seed, totalPoints }) => {
     const lead = team[0];
     return <div className="ap-team-row" key={team.map((member) => member.id).join('-')}><button className="ap-team-ident" onClick={() => setAction({ type: 'team', registration: lead, team })}><span>{seed ?? '—'}</span><i>{totalPoints?.toLocaleString('en-ZA') ?? '—'}</i></button>
       <div className="ap-team-names">{team.map(member => <div className="ap-team-member-entry" key={member.id}>
@@ -1463,7 +1477,27 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
     'Solo entries': { count: soloEntries.length, tone: 'solo' },
     'Needs attention': { count: paymentIssues.length, tone: 'attention' },
   };
-  return <><section className="ap-event-demo-header"><div className="ap-event-demo-top"><button className="ap-back-button" onClick={() => go('events')}><ArrowLeft size={16} /> Events</button><div className="ap-event-title"><span>Operate / Events</span><h1>{eventName(event)}</h1><p><CalendarDays size={14} /> {formatDate(event.start_date)} - {formatDate(event.end_date || event.start_date)}<i /><MapPin size={14} /> {event.venue || event.city || 'Venue to confirm'}</p></div><div className="ap-event-demo-actions">{!canManageLeague && operationAccess && !completion.loading && !completion.error && <EventCompletionControl client={client} session={session} scopeId={scopeId} event={managedEvent} onSaved={receipt => setCompletion({ loading: false, value: receipt.completed_at })} onClose={result => { if (result?.refresh) onRefresh?.(); }} />}{canManageLeague ? (tab !== leagueTab && <button className="ap-primary" onClick={() => setTab(leagueTab)}><Users size={16} />{leagueTab === 'Team league' ? 'Manage team league' : leagueTab === 'Club league' ? 'Manage Club League' : 'Manage league'}</button>) : canAddEntry && <button className="ap-primary" data-tour="add-entry" onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}{canSyncRankedin && <button className="ap-secondary" data-tour="event-sync" onClick={() => setAction({ type: 'sync' })}><RefreshCw size={16} /> Sync</button>}<button className="ap-secondary" data-tour="event-export" onClick={() => setAction({ type: 'export' })}><Download size={16} /> Export</button><button ref={eventOptionsTrigger} className="ap-icon-button" onClick={() => setAction({ type: 'settings' })} aria-label="Event options"><MoreHorizontal size={18} /></button></div></div>
+  return <><section className="ap-event-demo-header">
+    <div className="ap-event-demo-top">
+      <button className="ap-back-button" onClick={() => go('events')}><ArrowLeft size={16} /> Events</button>
+      <div className="ap-event-title">
+        <span>Operate / Events</span><h1>{eventName(event)}</h1>
+        <p><CalendarDays size={14} /> {formatDate(event.start_date)} - {formatDate(event.end_date || event.start_date)}<i />
+          <MapPin size={14} /> {event.venue || event.city || 'Venue to confirm'}</p>
+      </div>
+      <div className="ap-event-demo-actions">
+        {!canManageLeague && operationAccess && !completion.loading && !completion.error &&
+          <EventCompletionControl client={client} session={session} scopeId={scopeId} event={managedEvent}
+            onSaved={receipt => setCompletion({ loading: false, value: receipt.completed_at })}
+            onClose={result => { if (result?.refresh) onRefresh?.(); }} />}
+        {canManageLeague && tab !== leagueTab && <button className="ap-primary" onClick={() => setTab(leagueTab)}>
+          <Users size={16} />{leagueTab === 'Team league' ? 'Manage team league' : leagueTab === 'Club league' ? 'Manage Club League' : 'Manage league'}
+        </button>}
+        {canSyncRankedin && <button className="ap-secondary" data-tour="event-sync" onClick={() => setAction({ type: 'sync' })}><RefreshCw size={16} /> Sync</button>}
+        <button className="ap-secondary" data-tour="event-export" onClick={() => setAction({ type: 'export' })}><Download size={16} /> Export</button>
+        <button ref={eventOptionsTrigger} className="ap-icon-button" onClick={() => setAction({ type: 'settings' })} aria-label="Event options"><MoreHorizontal size={18} /></button>
+      </div>
+    </div>
     <div className={clubRound ? "ap-event-demo-meta ap-club-event-meta" : "ap-event-demo-meta"}>
       <Status tone={phase.tone}>{phase.label}</Status>
       {stage === 'Cancelled' && <small>{event.cancellation_refund_status === 'needs_attention' ? 'Refunds need attention' : 'Refunds pending'}</small>}
@@ -1478,12 +1512,28 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
       </> : summaryMetrics}
     </div>
     <div className="ap-record-tabs" role="tablist" aria-label="Event record sections">
-      {tabs.map(item => <button key={item} role="tab" data-tour-tab={item} aria-selected={tab === item} onClick={() => setTab(item)}>
-        {item}{tabCounts[item] && <span className="ap-tab-count" data-tone={tabCounts[item].count ? tabCounts[item].tone : 'neutral'}>{tabCounts[item].count}</span>}
-        {item === 'Messaging' && <EventTabCount kind="messaging" />}
-        {item === 'Help requests' && <EventTabCount kind="help" />}
+      {eventSections.map(section => <button type="button" key={section.name} role="tab" data-tour-tab={section.name}
+        aria-selected={activeSection === section} onClick={() => setTab(section.views[0])}>
+        {section.name}
+        {section.name === 'Messaging' && <>
+          {eventMessages && <EventTabCount kind="messaging" />}
+          {eventHelp && <EventTabCount kind="help" />}
+        </>}
       </button>)}
     </div>
+    {activeSection.views.length > 1 && <div className="ap-event-subnav">
+      <div className="ap-record-tabs" role="tablist" aria-label={activeSection.label}>
+        {activeSection.views.map(view => <button type="button" key={view} role="tab" data-tour-tab={view}
+          aria-selected={tab === view} onClick={() => setTab(view)}>
+          {({ Overview: 'Summary', Draws: 'Tournament draws', Messaging: 'Event messages' })[view] || view}
+          {tabCounts[view] && <span className="ap-tab-count" data-tone={tabCounts[view].count ? tabCounts[view].tone : 'neutral'}>{tabCounts[view].count}</span>}
+          {view === 'Messaging' && <EventTabCount kind="messaging" />}
+          {view === 'Help requests' && <EventTabCount kind="help" />}
+        </button>)}
+      </div>
+      {activeSection.name === 'Players' && canAddEntry && <button type="button" className="ap-primary" data-tour="add-entry"
+        onClick={() => setAction({ type: 'add' })}><UserPlus size={16} /> Add player / team</button>}
+    </div>}
   </section>
   <SapaLifecycle key={[event.id,event.sapa_review_key,session?.user?.id,scopeId].join('/')} {...{event, client, session, scopeId}}
     platform={canManagePayments} refresh={onRefresh} cancel={openCancellation}

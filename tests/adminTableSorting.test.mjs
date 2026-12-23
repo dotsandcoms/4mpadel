@@ -16,7 +16,7 @@ test('Admin sorting is stable, natural, numeric and keeps missing values last in
   assert.equal(rows[0].name, 'Court 10');
 });
 
-test('registration grids and native Admin tables sort before pagination with keyboard controls', { timeout: 60000 }, async t => {
+test('event sections stay reachable and Admin tables sort before pagination with keyboard controls', { timeout: 90000 }, async t => {
   const { outputFiles } = await build({
     bundle: true, write: false, platform: 'browser', jsx: 'automatic', outdir: 'out',
     loader: { '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty', '.woff2': 'empty' },
@@ -35,6 +35,15 @@ test('registration grids and native Admin tables sort before pagination with key
       import Preparation from './src/pages/admin-preview/tournament/Preparation.jsx';
       import Standings from './src/pages/admin-preview/SapaEditionStandings.jsx';
       const event = { id: 42, is_manual: true, event_name: 'Test Open' };
+      const session = { user: { id: 'event-admin' } };
+      const eventClient = {
+        auth: { getUser: async () => ({ data: session }) },
+        from: () => ({
+          select() { return this; }, eq() { return this; }, in() { return this; }, order() { return this; },
+          abortSignal() { return this; }, single: async () => ({ data: event }), range: async () => ({ data: [] }),
+        }),
+        rpc: name => ({ data: name === 'can_manage_event', abortSignal: async () => ({ data: name === 'can_manage_event' }) }),
+      };
       const rows = Array.from({ length: 52 }, (_, i) => ({
         id: i + 1, event_id: 42, full_name: i === 51 ? 'Ada' : 'Player ' + (i + 1),
         email: 'player' + i + '@example.test', partner_name: 'Partner ' + (52 - i),
@@ -54,6 +63,8 @@ test('registration grids and native Admin tables sort before pagination with key
         {view === 'partial' && <PartialData />}
         {view === 'event' && <LiveEventCommandCentre event={event} registrations={rows} payments={[]}
           activity={[]} divisions={[]} initialTab="registrations" go={() => {}} />}
+        {view === 'event-admin' && <LiveEventCommandCentre event={event} registrations={[]} payments={[]}
+          activity={[]} divisions={[]} session={session} client={eventClient} go={() => {}} />}
         {view === 'full' && <Registrations events={[event]} eventId={42} fixtureRows={rows} go={() => {}} />}
         {view === 'seeds' && <Preparation workspace="divisions" selectedDivision="d1" client={{}} data={{
           event, divisions: [{ id: 'd1', name: 'Open' }], settings: {}, players: [], draws: [], matches: [], entries: [], capabilities: [],
@@ -81,6 +92,17 @@ test('registration grids and native Admin tables sort before pagination with key
   const firstIs = (selector, name) => page.waitForFunction((s, n) => document.querySelector(s)?.textContent === n, {}, selector, name);
   const firstPlayer = 'button.ap-registration-demo-row b';
   await firstIs(firstPlayer, 'Player 1');
+  const eventSections = '[aria-label="Event record sections"]';
+  const playerSections = '[aria-label="Event player sections"]';
+  const addEntry = 'button[data-tour="add-entry"]';
+  const tabLabels = selector => page.$$eval(`${selector} [role="tab"]`, tabs => tabs.map(tab => tab.firstChild.textContent.trim()));
+  const selectedTab = selector => page.$eval(`${selector} [role="tab"][aria-selected="true"]`, tab => tab.firstChild.textContent.trim());
+  assert.deepEqual(await tabLabels(eventSections), ['Overview', 'Players', 'Draws', 'Finances']);
+  assert.deepEqual(await tabLabels(playerSections), ['Teams', 'Solo entries', 'Registrations', 'Needs attention']);
+  assert.equal(await selectedTab(eventSections), 'Players');
+  assert.equal(await selectedTab(playerSections), 'Registrations');
+  assert.deepEqual(await page.$$eval(`${playerSections} .ap-tab-count`, counts => counts.map(count => count.textContent)), ['52', '0', '51']);
+  assert.equal(await page.$(addEntry), null);
   const headings = '.ap-registration-demo-row.ap-event-demo-head button';
   assert.deepEqual(await page.$$eval(headings, cells => cells.map(cell => cell.textContent)),
     ['Player', 'Partner', 'Division', 'Licence', 'Payment', 'Submitted']);
@@ -99,7 +121,9 @@ test('registration grids and native Admin tables sort before pagination with key
     await page.setViewport({ width, height: 800 });
     await page.waitForSelector('.ap-event-demo-table .ap-mobile-sort select', { visible: true });
     assert.equal(await page.$eval('.ap-event-demo-table', el => el.scrollWidth <= el.clientWidth), true);
-    assert.equal(await page.$eval('.ap-record-tabs', el => el.scrollWidth <= el.clientWidth), true);
+    for (const selector of [eventSections, playerSections]) {
+      assert.equal(await page.$eval(selector, el => el.scrollWidth <= el.clientWidth), true);
+    }
   }
   await page.select('.ap-mobile-sort select', '0:1');
   await firstIs(firstPlayer, 'Ada');
@@ -112,7 +136,8 @@ test('registration grids and native Admin tables sort before pagination with key
   await page.click('.ap-registration-head input');
   await page.click('.ap-pagination button:last-child');
   await page.waitForSelector('.ap-pagination button:first-child:enabled');
-  await page.click('.ap-registration-head button[aria-label^="Submitted,"]');
+  await page.focus('.ap-registration-head button[aria-label^="Submitted,"]');
+  await page.keyboard.press('Enter');
   await page.waitForSelector('.ap-pagination button:first-child:disabled');
   await firstIs('.ap-person-cell b', 'Ada');
   assert.equal(await page.$eval('.ap-registration-row:not(.ap-registration-head) input', el => el.checked), true);
@@ -173,6 +198,36 @@ test('registration grids and native Admin tables sort before pagination with key
   await page.click(entry);
   await page.waitForSelector('th[aria-sort="ascending"] button[aria-label^="Name,"]');
   assert.deepEqual(await names(), ['Ada', 'Player 1']);
+
+  await page.evaluate(() => window.show('event-admin'));
+  await page.setViewport({ width: 320, height: 800 });
+  await page.waitForSelector(`${eventSections} [data-tour-tab="Overview"][aria-selected="true"]`);
+  assert.equal(await page.$(playerSections), null);
+  assert.equal(await page.$(addEntry), null);
+  const overviewSections = '[aria-label="Event overview sections"]';
+  await page.click(`${overviewSections} [data-tour-tab="Activity log"]`);
+  await firstIs('.ap-tab-heading h2', 'Activity log');
+  assert.equal(await selectedTab(eventSections), 'Overview');
+  await page.click(`${eventSections} [data-tour-tab="Finances"]`);
+  await firstIs('.ap-live-loading h2', 'Income statement access is required');
+  assert.equal(await selectedTab(eventSections), 'Finances');
+
+  await page.click(`${eventSections} [data-tour-tab="Players"]`);
+  await page.waitForSelector(`${playerSections} [data-tour-tab="Teams"][aria-selected="true"]`);
+  await page.waitForSelector(addEntry, { visible: true });
+  assert.equal(await page.$$eval(addEntry, buttons => buttons.length), 1);
+  assert.equal(await page.$eval(addEntry, button => {
+    const bounds = button.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth;
+  }), true);
+  await page.click(`${playerSections} [data-tour-tab="Solo entries"]`);
+  await firstIs('.ap-attention-list h2', 'Solo entries');
+  await page.click(`${playerSections} [data-tour-tab="Needs attention"]`);
+  await firstIs('.ap-attention-list h2', 'Registrations needing attention');
+  await page.click(addEntry);
+  await firstIs('[role="dialog"] #event-modal-title', 'Add player or team');
+  await page.keyboard.press('Escape');
+  await page.waitForSelector('[role="dialog"] #event-modal-title', { hidden: true });
   assert.deepEqual(errors, []);
 });
 

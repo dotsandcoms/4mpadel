@@ -3,6 +3,10 @@ import test from 'node:test';
 import { build } from 'esbuild';
 import puppeteer from 'puppeteer';
 
+const eventSections = '[aria-label="Event record sections"]';
+const eventMessagingSections = '[aria-label="Event messaging sections"]';
+const selectedTab = '[role="tab"][aria-selected="true"]';
+
 const database = `
 export const isSupabaseConfigured = () => true;
 export const session = { user: { id: 'staff', email: 'host@example.test' }, access_token: 'fixture' };
@@ -233,16 +237,17 @@ test('Messaging stays on the authorised event in tournament and organiser worksp
   await waitForText('6 eligible app accounts');
   assert.match(await page.evaluate(() => window.route), /^\/admin\/event\?event=77&action=host-draw&tab=draws&workspace=messaging&division=open$/);
   await visit('organiser', '/admin/event?event=77');
-  await page.waitForSelector('[aria-label="Event record sections"]');
-  await page.locator('[role="tab"]::-p-text(Messaging)').click();
+  await page.waitForSelector(eventSections);
+  await page.locator(eventSections + ' [role="tab"]::-p-text(Messaging)').click();
   await waitForText('6 eligible app accounts');
-  await page.locator('[role="tab"]::-p-text(Overview)').click();
+  await page.locator(eventSections + ' [role="tab"]::-p-text(Overview)').click();
   await page.waitForSelector('#em-message', { hidden: true });
   await page.click('[aria-label="Event options"]');
   await click('Event messages');
   await waitForText('6 eligible app accounts');
   assert.equal(await page.evaluate(() => window.route), '/admin/event?event=77');
-  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.firstChild.textContent), 'Messaging');
+  assert.equal(await page.$eval(eventSections + ' > ' + selectedTab, el => el.firstChild.textContent), 'Messaging');
+  assert.equal(await page.$eval(eventMessagingSections + ' > ' + selectedTab, el => el.firstChild.textContent), 'Event messages');
   assert.deepEqual(await calls('messaging_event_directory'), []);
   assert.ok((await calls('messaging_event_analytics')).every(row => row.p_event === 77));
   await page.evaluate(() => window.switchAccount());
@@ -277,7 +282,7 @@ test('Messaging stays on the authorised event in tournament and organiser worksp
   assert.deepEqual(errors, []);
 });
 
-test('Help requests stays beside Messaging and only manages tickets for the current event', async t => {
+test('event messaging includes Help requests and only manages tickets for the current event', async t => {
   const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
   const tournament = '/admin/tournaments?event=77&division=open&workspace=';
   const ticket = '00000000-0000-4000-8000-000000000077';
@@ -337,17 +342,20 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
   assert.ok(await page.$eval('.ap-communications', el => el.scrollWidth <= el.clientWidth));
   await page.setViewport({ width: 1512, height: 980 });
   await visit('organiser', '/admin/event?event=77');
-  await page.waitForSelector('[aria-label="Event record sections"]');
-  await page.locator('[role="tab"]::-p-text(Help requests)').click();
+  await page.waitForSelector(eventSections);
+  await page.locator(eventSections + ' [role="tab"]::-p-text(Messaging)').click();
+  await page.locator(eventMessagingSections + ' [role="tab"]::-p-text(Help requests)').click();
   await page.waitForSelector(queue);
-  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.previousElementSibling.firstChild.textContent), 'Messaging');
-  await page.locator('[role="tab"]::-p-text(Overview)').click();
+  assert.equal(await page.$eval(eventSections + ' > ' + selectedTab, el => el.firstChild.textContent), 'Messaging');
+  assert.equal(await page.$eval(eventMessagingSections + ' > ' + selectedTab, el => el.firstChild.textContent), 'Help requests');
+  await page.locator(eventSections + ' [role="tab"]::-p-text(Overview)').click();
   await page.waitForSelector(queue, { hidden: true });
   await page.click('[aria-label="Event options"]');
   await page.locator('[role="dialog"] button::-p-text(Help requests)').click();
   await page.waitForSelector(queue);
   assert.equal(await page.evaluate(() => window.route), '/admin/event?event=77');
-  assert.equal(await page.$eval('[role="tab"][aria-selected="true"]', el => el.firstChild.textContent), 'Help requests');
+  assert.equal(await page.$eval(eventSections + ' > ' + selectedTab, el => el.firstChild.textContent), 'Messaging');
+  assert.equal(await page.$eval(eventMessagingSections + ' > ' + selectedTab, el => el.firstChild.textContent), 'Help requests');
 
   await visit('organiser', '/admin/event?event=77&tab=help&ticket=00000000-0000-4000-8000-000000000078');
   await waitForText('This help request is unavailable for this event.');
@@ -371,12 +379,13 @@ test('Help requests stays beside Messaging and only manages tickets for the curr
 test('organisers can search for one event player, send privately and read replies from the same event', async t => {
   const { page, visit, waitForText, click, calls, errors } = await openAdmin(t);
   await page.evaluate(() => { window.staffOnly = true; window.privateMessaging = true; });
-  const badge = label => page.waitForSelector('[role="tab"] [title="' + label + '"]');
+  const badgeSelector = label => '[role="tab"] [title="' + label + '"]';
+  const badge = label => page.waitForSelector(eventMessagingSections + ' ' + badgeSelector(label));
   await visit('organiser', '/admin/event?event=77');
-  await badge('3 unread messages');
-  await badge('1 open help request');
+  await page.waitForSelector(eventSections + ' ' + badgeSelector('3 unread messages'));
+  await page.waitForSelector(eventSections + ' ' + badgeSelector('1 open help request'));
   assert.deepEqual(await calls('mark_read'), []);
-  await page.locator('[role="tab"]::-p-text(Messaging)').click();
+  await page.locator(eventSections + ' [role="tab"]::-p-text(Messaging)').click();
   await badge('2 unread messages');
   await waitForText('6 eligible app accounts');
   await waitForText('Player messages');
@@ -438,7 +447,7 @@ test('organisers can search for one event player, send privately and read replie
   assert.deepEqual(await calls('send'), []);
   assert.ok((await calls('event_communication_counts')).every(row => row.p_event === 77));
   await page.evaluate(() => { window.wrongCounts = true; window.dispatchEvent(new Event('focus')); });
-  await page.waitForSelector('[role="tab"] [title="0 unread messages"]', { hidden: true });
+  await page.waitForSelector(eventMessagingSections + ' ' + badgeSelector('0 unread messages'), { hidden: true });
   await page.evaluate(() => { window.privateMessaging = false; });
   await visit('admin', '/admin/tournaments?event=77&workspace=messaging');
   await waitForText('Private messaging is unavailable for this event.');

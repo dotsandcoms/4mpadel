@@ -170,7 +170,6 @@ const event = {
     ['.ap-back-button', 'Back to events', 'Return to the event list to choose another tournament. Finish any changes to the current record first.'],
     ['.ap-event-demo-meta', 'Check the event', 'Compare the event stage, paid entries, net income and outstanding amount before following up.'],
     ['[data-tour="event-completion"]', 'Complete or reopen', 'Check final results before marking the event complete. Reopening can put a payout on hold. This control does not transfer funds.'],
-    ['.ap-event-demo-actions [data-tour="add-entry"]', 'Add a player or team', 'Choose the division and look up each player. Check the partner and fee before saving the registration.'],
     ['[data-tour="event-sync"]', 'Sync entries', 'Review the linked RankedIn competition and division before syncing entries.'],
     ['[data-tour="event-export"]', 'Export event records', 'Choose the report that matches your task. Registration lists include private player information, so share them only with authorised staff.'],
     ['[aria-label="Event options"]', 'Event options', 'Open the three dots for event setup and management. Check which event and dates you are editing before confirming changes.'],
@@ -178,18 +177,33 @@ const event = {
   ],
   'Event tabs': tabs('Event record sections', {
     Overview: 'Read the event totals, check each division and follow outstanding work from entry health and recent activity.',
+    Players: 'Open teams, solo entries, registrations and payment exceptions. Add a player or team from this section.',
+    Draws: 'Check the status of each division. Open the relevant draw, schedule or results tool to continue the competition.',
+    Messaging: 'Read event conversations, write updates for entrants and reply to help requests.',
+    Finances: 'Trace billed fees through collections, deductions and payouts in the income statement.',
+  }),
+  'Overview tabs': tabs('Event overview sections', {
+    Overview: ['Summary', 'Review event status, divisions, entry health and recent activity.'],
+    'Activity log': 'Look up an action and check who made the change and when it happened.',
+  }),
+  'Event players': [
+    ...tabs('Event player sections', {
+      Teams: 'Find a pair by player or division. Open either player to compare payments, licences and the actions available for the team.',
+      'Solo entries': 'Find players without a recorded partner. Check the division and eligibility before arranging a pairing or move.',
+      Registrations: 'View individual entries, including the partner and payment source. Select a row to review the booking.',
+      'Needs attention': 'Start with the flagged issue. Check the player’s payment and eligibility before changing a registration.',
+    }),
+    ['.ap-event-subnav [data-tour="add-entry"]', 'Add a player or team', 'Choose the division and look up each player. Check the partner and fee before saving the registration.'],
+  ],
+  'Event draws': tabs('Event draw sections', {
+    Draws: ['Tournament draws', 'Open the draw for the relevant division.'],
     League: 'Choose a club or team format. The first saved setup determines which league tools this event uses.',
     'Team league': 'Set team rules and pools, manage signups, then plan fixtures and review captain reports.',
     'Club league': 'Select a round to manage pools, player registration, fixtures and standings for that round.',
-    Teams: 'Find a pair by player or division. Open either player to compare payments, licences and the actions available for the team.',
-    'Solo entries': 'Find players without a recorded partner. Check the division and eligibility before arranging a pairing or move.',
-    Registrations: 'View individual entries, including the partner and payment source. Select a row to review the booking.',
-    'Needs attention': 'Start with the flagged issue. Check the player’s payment and eligibility before changing a registration.',
-    Draws: 'Check the status of each division. Open the relevant draw, schedule or results tool to continue the competition.',
-    Messaging: 'Choose an event channel to read the latest messages or write an update for entrants.',
+  }),
+  'Event conversations': tabs('Event messaging sections', {
+    Messaging: ['Event messages', 'Choose an event channel to read the latest messages or write an update for entrants.'],
     'Help requests': 'Open a ticket for this event, check the requester’s details and reply in the same thread.',
-    'Income statement': 'Trace billed fees through collections, deductions and payments to the organiser. Use the ledger to investigate differences.',
-    'Activity log': 'Look up an action and check who made the change and when it happened.',
   }),
   'Imported participants': [
     ...tabs('Participant views', {
