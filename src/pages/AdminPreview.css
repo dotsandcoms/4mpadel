@@ -275,6 +275,21 @@
 .ap-event-demo-meta b[data-tone="attention"] { color: var(--ap-danger); }
 .ap-event-demo-header .ap-record-tabs { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0 5px; border-top: 1px solid var(--ap-line); border-bottom: 0; }
 .ap-event-demo-header .ap-record-tabs button { min-height: 44px; font-size: 12px; }
+.ap-event-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 0 10px;
+  border-top: 1px solid var(--ap-line);
+  background: var(--ap-surface-2);
+}
+.ap-event-demo-header .ap-event-subnav .ap-record-tabs { flex: 1 1 auto; border-top: 0; padding-inline: 0; }
+.ap-event-subnav > .ap-primary { margin-block: 6px; }
+@media (max-width: 640px) {
+  .ap-event-demo-header .ap-event-subnav .ap-record-tabs { flex-basis: 100%; }
+}
 .ap-root .ap-tab-count {
   display: inline-grid; place-items: center; flex: none; min-width: 20px; min-height: 20px;
   padding: 2px 6px; border-radius: 7px; vertical-align: middle;
