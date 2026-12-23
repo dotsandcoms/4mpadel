@@ -5,6 +5,11 @@ import * as dotenv from 'dotenv';
 
 dotenv.config();
 
+if (process.env.FOURM_ONLY_CALENDAR?.toLowerCase() === 'true') {
+    console.log('Legacy RankedIn Calendar sync is disabled in 4M-only mode.');
+    process.exit(0);
+}
+
 // Requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY environment variables
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_SERVICE_ROLE_KEY;
