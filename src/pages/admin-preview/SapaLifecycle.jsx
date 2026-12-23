@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ChevronDown, FileText } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import {
   agreementTitle, agreementIntro, agreementTerms, agreementConfirmation, agreementText,
@@ -53,24 +54,33 @@ export default function SapaLifecycle({ event, session, client, scopeId, refresh
   const feedback = status.error && <p role="alert">{status.error}</p>;
   if (status.saved) return <p role="status" className="pp-notice">Decision saved. Refreshing the event…</p>;
   if (event.cancelled_at || event.event_status === 'cancelled') return null;
-  if (rules === 'pending' && host) return <details className="ap-section ap-sapa-review" open={expanded}>
-    <summary>Review host agreement · {event.event_name} · {event.sapa_status} · {dateLabel(event.start_date)}
-      {event.end_date && event.end_date !== event.start_date && ' – ' + dateLabel(event.end_date)}</summary>
-    <div className="ap-sapa-terms">
-      <h3>{agreementTitle}</h3>
-      <p>{agreementIntro}</p>
-      <ol>{agreementTerms.map(([heading, text]) => <li key={heading}>
-        <strong>{heading}</strong><p>{text}</p>
-      </li>)}</ol>
+  if (rules === 'pending' && host) return <details className="ap-section ap-sapa-review ap-host-agreement" open={expanded}>
+    <summary>
+      <span className="ap-host-agreement-icon"><FileText size={20} aria-hidden="true" /></span>
+      <span className="ap-host-agreement-label">
+        <strong>Review host agreement</strong>
+        <span>{event.event_name} · {event.sapa_status} · {dateLabel(event.start_date)}
+          {event.end_date && event.end_date !== event.start_date && ' – ' + dateLabel(event.end_date)}</span>
+      </span>
+      <ChevronDown className="ap-host-agreement-chevron" size={18} aria-hidden="true" />
+    </summary>
+    <div className="ap-host-agreement-body">
+      <div className="ap-sapa-terms">
+        <h3>{agreementTitle}</h3>
+        <p>{agreementIntro}</p>
+        <ol>{agreementTerms.map(([heading, text]) => <li key={heading}>
+          <strong>{heading}</strong><p>{text}</p>
+        </li>)}</ol>
+      </div>
+      <p>Registration can open once you accept the agreement and the scheduled opening date arrives. Every player needs a valid SAPA licence.</p>
+      <label className="ap-sapa-confirm"><input type="checkbox" checked={checked} disabled={status.busy}
+        onChange={e => setChecked(e.target.checked)} /><span>{agreementConfirmation}</span></label>
+      <div className="ap-heading-actions">
+        <button type="button" className="ap-primary" disabled={!checked || status.busy} onClick={() => decide('accept')}>Accept agreement</button>
+        <input aria-label="Reason for declining" placeholder="Reason for declining" maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} />
+        <button type="button" className="ap-secondary" disabled={!notes.trim() || status.busy} onClick={() => decide('decline')}>Decline offer</button>
+      </div>{feedback}
     </div>
-    <p>Registration can open once you accept the agreement and the scheduled opening date arrives. Every player needs a valid SAPA licence.</p>
-    <label className="ap-sapa-confirm"><input type="checkbox" checked={checked} disabled={status.busy}
-      onChange={e => setChecked(e.target.checked)} /><span>{agreementConfirmation}</span></label>
-    <div className="ap-heading-actions">
-      <button type="button" className="ap-primary" disabled={!checked || status.busy} onClick={() => decide('accept')}>Accept agreement</button>
-      <input aria-label="Reason for declining" placeholder="Reason for declining" maxLength={2000} value={notes} onChange={e => setNotes(e.target.value)} />
-      <button type="button" className="ap-secondary" disabled={!notes.trim() || status.busy} onClick={() => decide('decline')}>Decline offer</button>
-    </div>{feedback}
   </details>;
   if (rules === 'pending') return <p className="pp-notice">Registration is on hold until the organiser accepts the agreement in the host Calendar.</p>;
   if (event.sanction_status !== 'approved') return <div className="pp-notice">
