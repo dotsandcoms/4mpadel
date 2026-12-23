@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { transform } from 'esbuild';
 
+const cutoverFlag = 'FOURM_DISABLE_RANKEDIN_TOURNAMENT_SYNC';
 const functionUrl = new URL('../supabase/functions/sync-to-rankedin/index.ts', import.meta.url);
 const rankingUrl = new URL('../supabase/functions/sync-to-rankedin/ranking-sync.mjs', import.meta.url).href;
 const original = await fs.readFile(functionUrl, 'utf8');
@@ -14,10 +15,11 @@ const { code } = await transform(source, { loader: 'ts', format: 'esm' });
 
 async function runSync(body = {}, {
   invalidRankings = false, unauthorized = false, userEmail = 'brad@dotsandcoms.co.za',
-  canManageEvent = true, permissionError = null,
+  canManageEvent = true, permissionError = null, cutover, method = 'POST',
 } = {}) {
   const previous = { fetch: globalThis.fetch, Deno: globalThis.Deno, log: console.log, warn: console.warn, error: console.error };
   const posts = []; const requests = []; const permissionCalls = []; const databaseCalls = [];
+  const environmentReads = []; const clientCreations = [];
   let handler; let savedSettings;
   let rankings = { selectedRankings: [{ id: 7 }], seedRankingId: 7 };
   const rows = [
@@ -50,6 +52,7 @@ async function runSync(body = {}, {
     } };
   globalThis.__rankedinTestServe = (callback) => { handler = callback; };
   globalThis.__rankedinTestCreateClient = (_url, key, options) => {
+    clientCreations.push(key);
     if (key === 'test-anon-key') {
       assert.equal(options.global.headers.Authorization, 'Bearer test');
       return userClient;
@@ -57,10 +60,14 @@ async function runSync(body = {}, {
     assert.equal(key, 'test-service-key');
     return adminClient;
   };
-  globalThis.Deno = { env: { get: (name) => ({
-    SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'test-anon-key',
-    SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
-  }[name] || 'test-value') } };
+  globalThis.Deno = { env: { get: (name) => {
+    environmentReads.push(name);
+    if (name === cutoverFlag) return cutover;
+    return {
+      SUPABASE_URL: 'https://example.test', SUPABASE_ANON_KEY: 'test-anon-key',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-key',
+    }[name] || 'test-value';
+  } } };
   console.log = console.warn = console.error = () => {};
   globalThis.fetch = async (url, options = {}) => {
     const path = new URL(url).pathname.replace(/\/$/, ''); requests.push(path);
@@ -78,14 +85,51 @@ async function runSync(body = {}, {
   };
   try {
     await import(`data:text/javascript;base64,${Buffer.from(code + `\n// ${Math.random()}`).toString('base64')}`);
-    const response = await handler(new Request('https://example.test/sync', { method: 'POST', headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' }, body: JSON.stringify({ eventId: 479, ...body }) }));
-    return { status: response.status, result: await response.json(), posts, requests, settings, permissionCalls, databaseCalls };
+    const response = await handler(new Request('https://example.test/sync', {
+      method, headers: { Authorization: 'Bearer test', 'Content-Type': 'application/json' },
+      ...(method === 'POST' ? { body: JSON.stringify({ eventId: 479, ...body }) } : {}),
+    }));
+    const result = method === 'OPTIONS' ? await response.text() : await response.json();
+    return { status: response.status, result, posts, requests, settings, permissionCalls, databaseCalls,
+      environmentReads, clientCreations, cors: response.headers.get('Access-Control-Allow-Origin') };
   } finally {
     globalThis.fetch = previous.fetch; globalThis.Deno = previous.Deno;
     console.log = previous.log; console.warn = previous.warn; console.error = previous.error;
     delete globalThis.__rankedinTestServe; delete globalThis.__rankedinTestCreateClient;
   }
 }
+
+test('the 4M cutover stops all sync modes before reading credentials or making any request', async () => {
+  for (const payload of [{}, { pushEntries: false, pushDetails: false },
+    { pushEntries: false, pushDetails: false, pushSeeds: true }]) {
+    const response = await runSync(payload, { cutover: 'true' });
+    assert.equal(response.status, 409);
+    assert.equal(response.result.ok, false);
+    assert.equal(response.result.code, 'rankedin_tournament_sync_disabled');
+    assert.match(response.result.error, /Manage this tournament in 4M/);
+    assert.deepEqual(response.environmentReads, [cutoverFlag]);
+    for (const calls of [response.clientCreations, response.permissionCalls, response.databaseCalls, response.requests, response.posts]) {
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
+test('the 4M cutover keeps browser preflight available', async () => {
+  const response = await runSync({}, { method: 'OPTIONS', cutover: 'true' });
+  assert.equal(response.status, 200);
+  assert.equal(response.result, 'ok');
+  assert.equal(response.cors, '*');
+  assert.deepEqual(response.environmentReads, []);
+  assert.deepEqual(response.clientCreations, []);
+});
+
+test('explicitly switching off cutover preserves the reviewed tournament sync', async () => {
+  const response = await runSync({}, { cutover: 'false' });
+  assert.equal(response.status, 200);
+  assert.equal(response.result.ok, true);
+  assert.equal(response.result.seedsPush.updated, 2);
+  assert(response.posts.some(call => call.path.endsWith('/UpdatePlayerSettingsAsync')));
+});
 
 test('default sync saves seeds even when there are no new paid entries', async () => {
   const { result, posts } = await runSync();
