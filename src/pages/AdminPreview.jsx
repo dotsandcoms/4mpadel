@@ -79,7 +79,7 @@ import useVisibleRefresh from '../hooks/useVisibleRefresh';
 import { adminPublicEventUrl } from '../utils/adminPublicLinks.js';
 import { LEGACY_ADMIN_PATH } from '../utils/adminRoutes.js';
 import { helpTicketFromSearch } from '../utils/helpLinks.js';
-import { EventInbox, EventTabCount } from './admin-preview/EventInbox.jsx';
+import { EventInbox, EventMessagingTabCount, EventTabCount } from './admin-preview/EventInbox.jsx';
 import { eventContext } from './admin-preview/communicationEvent.js';
 import { canOpenPlayerPage, canOpenPreviewEventRecord, canOpenReviewPage, canReadHelpEvents, canReadPreviewEvents, canRequestAssignedDrawScoring, restrictPreviewEvents, previewScopes } from './admin-preview/access';
 import {
@@ -1515,10 +1515,8 @@ export function LiveEventCommandCentre({ event, canOpenRegistrations = true, reg
       {eventSections.map(section => <button type="button" key={section.name} role="tab" data-tour-tab={section.name}
         aria-selected={activeSection === section} onClick={() => setTab(section.views[0])}>
         {section.name}
-        {section.name === 'Messaging' && <>
-          {eventMessages && <EventTabCount kind="messaging" />}
-          {eventHelp && <EventTabCount kind="help" />}
-        </>}
+        {section.name === 'Messaging' && <EventMessagingTabCount
+          showEventMessages={Boolean(eventMessages)} showHelpRequests={Boolean(eventHelp)} />}
       </button>)}
     </div>
     {activeSection.views.length > 1 && <div className="ap-event-subnav">

@@ -428,7 +428,10 @@ test('event messaging includes Help requests and only manages tickets for the cu
   assert.deepEqual(await page.$$eval(queue, els => els.map(el => el.textContent)), ['HELP-77']);
   assert.deepEqual(await calls('inbox'), []);
   assert.ok((await calls('list')).every(data => data.staff && data.eventId === '77'));
-  assert.ok((await calls('read')).every(data => data.id === ticket));
+  const helpReads = await page.evaluate(() => window.calls
+    .filter(row => row.name === 'help_api' && row.action === 'read')
+    .map(row => row.data.id));
+  assert.ok(helpReads.length > 0 && helpReads.every(id => id === ticket));
   const checks = (await calls('list')).length;
   for (const role of ['manager', 'scorer']) {
     await visit(role, tournament + 'help');
@@ -444,9 +447,16 @@ test('organisers can search for one event player, send privately and read replie
   await page.evaluate(() => { window.staffOnly = true; window.privateMessaging = true; });
   const badgeSelector = label => '[role="tab"] [title="' + label + '"]';
   const badge = label => page.waitForSelector(eventMessagingSections + ' ' + badgeSelector(label));
+  const parentMessaging = eventSections + ' > [data-tour-tab="Messaging"]';
+  const parentBadges = parentMessaging + ' > .ap-tab-count';
+  const expectParentBadge = async (label, count) => {
+    await page.waitForSelector(parentBadges + '[title="' + label + '"]');
+    assert.deepEqual(await page.$$eval(parentBadges, nodes => nodes.map(node => [
+      node.querySelector('[aria-hidden="true"]').textContent, node.querySelector('.ap-visually-hidden').textContent,
+    ])), [[count, label]]);
+  };
   await visit('organiser', '/admin/event?event=77');
-  await page.waitForSelector(eventSections + ' ' + badgeSelector('3 unread messages'));
-  await page.waitForSelector(eventSections + ' ' + badgeSelector('1 open help request'));
+  await expectParentBadge('3 unread messages and 1 open help request', '4');
   assert.deepEqual(await calls('mark_read'), []);
   await page.locator(eventSections + ' [role="tab"]::-p-text(Messaging)').click();
   await badge('2 unread messages');
@@ -466,6 +476,12 @@ test('organisers can search for one event player, send privately and read replie
   await page.setViewport({ width: 320, height: 800 });
   assert.ok(await page.$eval('[aria-label="Event channel"]', el => el.scrollWidth <= el.clientWidth));
   assert.ok(await page.$eval('[aria-label="Compose event message"]', el => el.scrollWidth <= el.clientWidth));
+  await expectParentBadge('2 unread messages and 1 open help request', '3');
+  assert.ok(await page.$eval(parentBadges, el => {
+    const badge = el.getBoundingClientRect();
+    const tab = el.parentElement.getBoundingClientRect();
+    return badge.left >= tab.left && badge.right <= tab.right && badge.right <= innerWidth;
+  }));
   await page.setViewport({ width: 1512, height: 980 });
   assert.ok((await calls('admin_players')).every(row => row.scope === 'event:77'));
   await click('Sam West');
@@ -506,9 +522,17 @@ test('organisers can search for one event player, send privately and read replie
   await click('Sam Hill');
   await waitForText('See you on court');
   await badge('0 unread messages');
+  await expectParentBadge('1 open help request', '1');
   assert.deepEqual(await calls('admin_scopes'), []);
   assert.deepEqual(await calls('send'), []);
   assert.ok((await calls('event_communication_counts')).every(row => row.p_event === 77));
+  await page.locator(eventMessagingSections + ' [role="tab"]::-p-text(Help requests)').click();
+  await page.locator('.ap-comms-table .ap-comms-row-button').click();
+  await click('Mark resolved');
+  await waitForText('This request is resolved.');
+  await badge('0 open help requests');
+  await badge('0 unread messages');
+  assert.equal(await page.$(parentBadges), null);
   await page.evaluate(() => { window.wrongCounts = true; window.dispatchEvent(new Event('focus')); });
   await page.waitForSelector(eventMessagingSections + ' ' + badgeSelector('0 unread messages'), { hidden: true });
   await page.evaluate(() => { window.privateMessaging = false; });
