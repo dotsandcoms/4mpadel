@@ -81,7 +81,8 @@ test('host can accept or decline current rules, check entries and open cancellat
         window.requests.push([name,args]);
         return {data:{event_id:42,action:args.p_action,status:args.p_action==='accept'?'accepted':'declined',reviewed_at:'2026-01-01'}};
       }};
-      const event = {id:42, event_name:'Test Gold',sapa_status:'Gold',organisation_id:'club',sapa_review_key:'first',sapa_rules_status:'pending',
+      const event = {id:42, event_name:'Test Gold Tournament - Age Groups',sapa_status:'Gold',start_date:'2027-09-02',end_date:'2027-09-05',
+        organisation_id:'club',sapa_review_key:'first',sapa_rules_status:'pending',
         rules_regs:'<p>Check in on time</p><img src=x onerror="window.unsafe=true">',registration_closes_at:'2020-01-01'};
       const read = async()=>({all_time_temporary:14,series:[{month:'2025-11-01',total:4},{month:'2026-02-01',total:7}]});
       window.openStage = key => root.render(<MemoryRouter>
@@ -101,12 +102,21 @@ test('host can accept or decline current rules, check entries and open cancellat
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   page.setDefaultTimeout(4500);
+  await page.setViewport({width:320,height:760});
   await page.setContent('<!doctype html><div class="ap-root" id="app"></div>');
   await page.addStyleTag({content:outputFiles.find(f=>f.path.endsWith('.css')).text});
   await page.addScriptTag({content:outputFiles.find(f=>f.path.endsWith('.js')).text});
   await page.waitForSelector('summary');
   assert.equal(await page.$$eval('summary', nodes=>nodes.length),1);
-  await page.click('summary');
+  assert.equal(await page.$eval('summary', node => {
+    const bounds = node.getBoundingClientRect();
+    return !node.parentElement.open && bounds.right <= innerWidth && node.scrollWidth <= node.clientWidth;
+  }), true);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.$eval('summary', node => node === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.ap-host-agreement[open] .ap-sapa-terms', {visible:true});
+  await page.setViewport({width:800,height:600});
   assert.equal(await page.$('.ap-sapa-terms img'),null);
   assert.deepEqual(await page.$$eval('.ap-sapa-terms li', nodes=>nodes.map(n=>[n.firstChild.textContent,n.lastChild.textContent])),agreementTerms);
   assert.equal(await page.$eval('.ap-sapa-confirm',n=>n.textContent.trim()),agreementConfirmation);
