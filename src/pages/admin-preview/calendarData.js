@@ -1,6 +1,7 @@
 import { adminPublicEventUrl } from '../../utils/adminPublicLinks.js';
 import { readAll } from './playersData.js';
 import { resolveEventWorkspace, scopeCalendarQuery } from '../../utils/adminCalendarScope.js';
+import { canRespondToSapaHostAgreement } from './sapaHostAgreementNavigation.js';
 
 // Deliberately independent of CalendarManager: that module promotes results on load.
 // Only SELECTs belong here. No sync, promotion, RPC, storage upload or database writes.
@@ -34,6 +35,20 @@ export async function loadCalendar(client, signal, options) {
 
 export async function loadCalendarDivisions(client, eventId, signal) {
   return readAll(() => client.from('tournament_divisions').select('*').eq('event_id', eventId).order('sort_order').order('id'), signal);
+}
+
+export function hostAgreementOrganisations(permissions, eventId) {
+  if (!/^[1-9]\d*$/.test(eventId || '') || !Number.isSafeInteger(Number(eventId))) return [];
+  return (permissions?.orgs || []).filter(org => canRespondToSapaHostAgreement(permissions, org.id, eventId)).map(org => org.id);
+}
+
+export async function readHostAgreementOrganisation(client, eventId, organisationIds, signal) {
+  const { data, error } = await client.from('calendar').select('organisation_id')
+    .eq('id', eventId).in('organisation_id', organisationIds)
+    .in('sapa_rules_status', ['pending', 'accepted', 'declined'])
+    .abortSignal(signal).maybeSingle();
+  if (error) throw error;
+  return organisationIds.find(id => id === data?.organisation_id);
 }
 
 export function dayKey(value) {

@@ -1,6 +1,9 @@
 import { useTableSort } from './useTableSort.jsx';
 import { useState } from 'react';
 import { Building2, ChevronDown, Globe2, Mail, Phone, ShieldCheck, X } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { SAPA_LICENSE_TIERS } from '../../components/admin/eventSapaTier.js';
+import { sapaHostAgreementPath } from './sapaHostAgreementNavigation.js';
 
 const eventDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Johannesburg' });
 const labelStatus = value => value[0].toUpperCase() + value.slice(1).replace(/_/g, ' ');
@@ -40,7 +43,35 @@ export function ProfileSummary({ icon: Icon, children, count, pending = false })
     </summary>;
 }
 
-export function LinkedRecords({ events, organisations }) {
+const agreementStatuses = {
+    draft: ['Host agreement draft', 'neutral'],
+    pending: ['Awaiting host acceptance', 'warning'],
+    accepted: ['Host agreement accepted', 'positive'],
+    declined: ['Host agreement declined', 'danger'],
+};
+
+function EventHostAgreement({ event, organisationId, canReview }) {
+    if (!organisationId) return null;
+    const agreement = event.sapa_rules_status;
+    const cancelled = event.cancelled_at || event.event_status === 'cancelled';
+    if (cancelled && !['accepted', 'declined'].includes(agreement)) return null;
+    const eligible = event.is_manual && !event.is_league && !event.is_weekly
+        && SAPA_LICENSE_TIERS.has(event.sapa_status);
+    const status = agreementStatuses[agreement]
+        || (eligible && ['approved', 'draft'].includes(event.sanction_status)
+            ? ['No host agreement recorded', 'neutral'] : null);
+    if (!status) return null;
+    const [label, tone] = status;
+    return <div className="of-event-agreement">
+        <span className={`ap-status ap-status--${tone}`}>{label}</span>
+        {agreement === 'pending' && event.sapa_review_key && canReview?.(event.id) && <Link className="ap-text-button"
+            to={sapaHostAgreementPath(event.id, organisationId)} aria-label={`Review host agreement for ${event.event_name || `event #${event.id}`}`}>
+            Review host agreement
+        </Link>}
+    </div>;
+}
+
+export function LinkedRecords({ events, organisations, hostOrganisationId, canReviewHostAgreement }) {
     const table = useTableSort([
       ['Event', row => row.event_name || `Event #${row.id}`], ['Start date', row => Date.parse(row.start_date)],
       ['Sanction status', row => row.federation_sanction_status || row.sanction_status],
@@ -60,7 +91,10 @@ export function LinkedRecords({ events, organisations }) {
                 <ul>{table.order(events).slice(0, showAll ? events.length : previewSize).map(item => {
                     const date = item.start_date && new Date(item.start_date);
                     return <li className="of-event-row" key={item.id}>
-                        <strong>{item.event_name || `Event #${item.id}`}</strong>
+                        <div className="of-event-name">
+                            <strong>{item.event_name || `Event #${item.id}`}</strong>
+                            <EventHostAgreement event={item} organisationId={hostOrganisationId} canReview={canReviewHostAgreement} />
+                        </div>
                         {date && Number.isFinite(date.getTime()) ? <time dateTime={item.start_date}>{eventDate.format(date)}</time>
                             : <span>Date not recorded</span>}
                         <div className="of-event-status">

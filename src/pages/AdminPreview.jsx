@@ -1704,7 +1704,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   const tourRequest = useRef(null);
   const storedScopeId = useMemo(() => readWorkspacePreference(userId), [userId]);
   // Keep the linked membership when moving on to Event Manager, without changing the saved preference.
-  const scopeKey = page === 'organisations' ? 'org' : page === 'clubs' ? 'club' : null;
+  const scopeKey = ['organisations', 'calendar'].includes(page) ? 'org' : page === 'clubs' ? 'club' : null;
   const hasScopeLink = !acting && scopeKey && queryParams.has(scopeKey);
   const linkedScope = hasScopeLink && scopes.find(item => item.id === scopeKey + ':' + queryParams.get(scopeKey));
   const [scopeSelection, setScopeSelection] = useState(() => linkedScope ? { id: linkedScope.id, identity: userId } : null);
@@ -1910,7 +1910,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   else if (page === 'coaches') content = <CoachesWorkspace pendingCount={pageQueue?.total} key={`${session?.user?.id || 'signed-out'}-${scope.id}-${permissions?.role || 'pending'}-${playerRefresh}`} session={session} permissions={permissions} scopeId={scope.id} onPendingCountChange={refreshCoachCount} />;
   else if (page === 'organisations') {
     const bankingScope = payoutScope(session, permissions, scope.id);
-    content = <OrganisationsWorkspace queue={pageQueue} onReviewed={inbox.retry} key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh}
+    content = <OrganisationsWorkspace queue={pageQueue} onReviewed={inbox.retry} key={`${session?.user?.id || 'signed-out'}-${scope.id}`} client={supabase} session={session} permissions={acting ? null : permissions} scopeId={scope.id} refreshRevision={playerRefresh}
       onOpenPayouts={bankingScope && canOpen('payouts') ? organisation => {
         if (bankingScope.organisationId && bankingScope.organisationId !== organisation.id) return;
         go('payouts', { organisationId: organisation.id });

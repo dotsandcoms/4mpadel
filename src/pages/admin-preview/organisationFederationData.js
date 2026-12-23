@@ -233,7 +233,10 @@ export async function loadEntityRelated(client,kind,row,context,{includeOrganisa
   if(access.ids&&!access.ids.some(id=>String(id)===String(row.id)))throw new Error('This record is outside your memberships.');
   if(context.scopeId!=='all'&&context.scopeId.slice(4)!==String(row.id))throw new Error('This record is outside the selected workspace.');
   const organisations=kind==='federations'&&includeOrganisations?await readAll(()=>client.from('organisations').select('id,name,status,contact_email').eq('federation_id',row.id).order('name').order('id'),context.signal):[];
-  const events=await readAll(()=>client.from('calendar').select('id,event_name,start_date,sanction_status,federation_sanction_status,pending_changes_status').eq(kind==='federations'?'federation_id':'organisation_id',row.id).order('start_date').order('id'),context.signal);
+  const eventFields = 'id,event_name,start_date,sanction_status,federation_sanction_status,pending_changes_status';
+  const agreementFields = kind === 'organisations'
+    ? ',sapa_status,sapa_rules_status,sapa_review_key,event_status,cancelled_at,is_manual,is_weekly,is_league' : '';
+  const events=await readAll(()=>client.from('calendar').select(eventFields + agreementFields).eq(kind==='federations'?'federation_id':'organisation_id',row.id).order('start_date').order('id'),context.signal);
   check(context);return{organisations,events};
 }
 

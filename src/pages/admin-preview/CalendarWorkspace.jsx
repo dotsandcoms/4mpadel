@@ -8,13 +8,13 @@ import PendingTabCount from './PendingTabCount.jsx';
 import SearchableDropdown from "../../components/SearchableDropdown";
 import RecordLoading from './RecordLoading.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Download, ExternalLink, LockKeyhole, Plus, RefreshCw, Search } from 'lucide-react';
 import { supabase } from '../../supabaseClient';
 import DOMPurify from 'dompurify';
 import { AnimatedCount, Dialog, Facts } from './PlayersWorkspace';
 import { dateLabel, moneyLabel, textValue } from './playersData';
-import { dayKey, eventPhase, filterCalendar, loadCalendar, loadCalendarDivisions, localToday, monthDays, occursOn, publicEventUrl, setupGaps, tierTone } from './calendarData';
+import { dayKey, eventPhase, filterCalendar, hostAgreementOrganisations, loadCalendar, loadCalendarDivisions, localToday, monthDays, occursOn, publicEventUrl, readHostAgreementOrganisation, setupGaps, tierTone } from './calendarData';
 import './CalendarWorkspace.css';
 import AdvancedEventDetailsDialog from './AdvancedEventDetailsDialog';
 import CreateEventDialog from './CreateEventDialog';
@@ -32,6 +32,7 @@ import CalendarRankedinBulkDialog from './CalendarRankedinBulkDialog';
 import { calendarRankedinId, canShowCalendarEvent } from './calendarRecordActions.js';
 import CalendarEventApprovals from './CalendarEventApprovals.jsx';
 import { calendarApprovalPath } from './calendarApprovalNavigation.js';
+import { sapaHostAgreementPath } from './sapaHostAgreementNavigation.js';
 import { calendarCreationHost, calendarEditMode } from './calendarEditing';
 import { canOpenPreviewEventRecord } from './access.js';
 import CalendarImportedDetailsDialog from './CalendarImportedDetailsDialog.jsx';
@@ -73,7 +74,7 @@ function SponsorLogos({ logos }) {
   })}</div> : <p>No sponsor logos recorded.</p>}</section>;
 }
 
-function EventDrawer({ event, client, session, scopeId, onClose, onAction, canManageEvents, canManageRecords, eventManagerHref, hostTournamentHref, refreshing, onHandoverRefresh }) {
+function EventDrawer({ event, client, session, scopeId, onClose, onAction, canManageEvents, canManageRecords, canReviewHostAgreement, hostAgreementHref, eventManagerHref, hostTournamentHref, refreshing, onHandoverRefresh }) {
   const editMode = calendarEditMode(event, canManageEvents);
   const weekly = isLinkedWeeklyEvent(event);
   const canReviewWeekly = canReviewCalendarWeeklySeries(event, canManageRecords);
@@ -131,9 +132,18 @@ function EventDrawer({ event, client, session, scopeId, onClose, onAction, canMa
     {!canManageRecords && pendingApproval && <OrganiserReviewBanner events={[event]} />}
     <nav className="pp-tabs cw-record-tabs" aria-label="Calendar event sections">{['Overview', 'Registration', 'Divisions', 'Publishing', 'Source'].map(t => <button data-tour-tab={t} key={t} aria-current={t === tab ? 'page' : undefined} onClick={() => setTab(t)}>{t}</button>)}</nav>
     <div className="cw-record-body">
-      {tab === 'Overview' && scopeId === 'org:' + event.organisation_id &&
-        <RulesQueue expanded events={[event]} hostId={event.organisation_id}
-          client={client} session={session} refresh={onHandoverRefresh} />}
+      {tab === 'Overview' && !event.cancelled_at && phase !== 'Cancelled' && <>
+        {event.sapa_rules_status === 'pending' && (canReviewHostAgreement && event.sapa_review_key
+          ? <RulesQueue expanded events={[event]} hostId={event.organisation_id}
+            client={client} session={session} refresh={onHandoverRefresh} />
+          : <p className="pp-notice">Host agreement awaiting acceptance.{' '}
+            {!event.sapa_review_key && 'The agreement is unavailable for this event.'}
+            {event.sapa_review_key && (hostAgreementHref
+              ? <Link to={hostAgreementHref}>Review host agreement</Link>
+              : 'Sign in as an owner or admin of the host organisation to respond.')}</p>)}
+        {event.sapa_rules_status === 'accepted' && <p className="pp-notice">Host agreement accepted.</p>}
+        {event.sapa_rules_status === 'declined' && <p className="pp-notice">Host agreement declined.</p>}
+      </>}
       {tab === 'Overview' && <><Facts entries={['city', 'venue', 'address', 'start_time', 'end_time', 'event_dates', 'organiser_name', 'organiser_email', 'organiser_phone', 'organiser_website'].map(k => [label(k), event[k]])} /><h3>Event description</h3><div className="cw-description" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(textValue(event.description), { ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'ul', 'ol', 'li', 'h3', 'h4'], ALLOWED_ATTR: [] }) }} /><h3>Setup checks</h3><p>Checks highlight missing fields, not a guarantee of readiness.</p>{setupGaps(event).length ? <ul>{setupGaps(event).map(g => <li key={g}>{g}</li>)}</ul> : <p>No missing fields found in these checks.</p>}</>}
       {tab === 'Registration' && <><p>Times shown in South African time. A missing setting is not assumed to mean registrations are open.</p><Facts entries={['registration_opens_at', 'registration_closes_at', 'early_bird_ends_at'].map(k => [label(k), timestamp(event[k])])} /><Facts entries={['entry_fee', 'early_bird_fee'].map(k => [label(k), moneyLabel(event[k])])} /><Facts entries={['category_fees', 'entry_fee_notes', 'allow_payments', 'finance_managed', 'payment_method', 'allow_temporary_license', 'license_required_default', 'partner_requirement', 'max_teams_capacity', 'registered_players'].map(k => [label(k), event[k]])} /><p>Registered players is the calendar’s stored value, not a reconciled Event Manager entry count.</p></>}
       {tab === 'Divisions' && <>{error ? <p role="alert">{error} <button className="ap-text-button" onClick={() => { setError(''); setRetry(v => v + 1); }}>Retry</button></p> : divisions === null ? <p role="status">Loading divisions…</p> : divisions.length ? divisions.map(d => <details className="cw-division cw-division--priced" key={d.id}><summary><strong>{d.name || d.division_name || d.category || 'Division'}</strong><span className="cw-division-fee"><small>Entry fee</small><b>{moneyLabel(d.entry_fee)}</b></span><ChevronRight size={16} aria-hidden="true" /></summary><Facts entries={Object.entries(d).filter(([k]) => !['id', 'event_id'].includes(k)).map(([k, v]) => [label(k), v])} /></details>) : <p>No division records returned. Legacy category fees may still be recorded under Registration.</p>}</>}
@@ -232,6 +242,7 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
     ['Created by', row => row._audit?.creator_name || row._audit?.creator_email], [''],
   ], { onChange: () => update({ calPage: '' }) });
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   const [storedData, setData] = useState(null), [error, setError] = useState(''), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(true);
   const [action, setAction] = useState(null), [notice, setNotice] = useState(''), [exporting, setExporting] = useState(false);
   const listRef = useRef(null);
@@ -239,7 +250,7 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
   const view = ['dashboard', 'month', 'list'].includes(params.get('calView')) ? params.get('calView') : 'dashboard';
   const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(params.get('month') || '') ? params.get('month') : today.slice(0, 7);
   const selectedDay = dayKey(params.get('day'));
-  const update = values => setParams(previous => { const next = new URLSearchParams(previous); Object.entries(values).forEach(([k, v]) => v ? next.set(k, v) : next.delete(k)); return next; });
+  const update = (values, options) => setParams(previous => { const next = new URLSearchParams(previous); Object.entries(values).forEach(([k, v]) => v ? next.set(k, v) : next.delete(k)); return next; }, options);
   const sessionId = session?.user?.id;
   const canManageRecords = canManageEvents && scopeId === 'all' && permissions?.role === 'super_admin';
   const host = calendarCreationHost(permissions, scopeId);
@@ -280,7 +291,34 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
   const page = Math.min(pages, Math.max(1, Math.floor(Number(params.get('calPage'))) || 1));
   const filterKey = JSON.stringify(filters);
   useEffect(() => { if (listRef.current) listRef.current.scrollTop = 0; }, [page, filterKey]);
-  const selected = events.find(e => String(e.id) === params.get('calendarEvent'));
+  const eventId = params.get('calendarEvent');
+  const selected = events.find(e => String(e.id) === eventId);
+  const hostOrganisations = checkPlayerAccess ? [] : hostAgreementOrganisations(permissions, eventId);
+  const selectedHost = selected && hostOrganisations.includes(selected.organisation_id) ? selected.organisation_id : null;
+  const canReviewHostAgreement = Boolean(selectedHost && scopeId === `org:${selectedHost}`);
+  const hostAgreementHref = selectedHost ? sapaHostAgreementPath(eventId, selectedHost) : null;
+  // Existing invitations specify an event but no workspace. Resolve only that
+  // agreement, using the current account's approved host memberships.
+  const directLink = !params.has('org') && !create && state?.calendarRecord !== eventId;
+  const resolveInvitation = directLink && !loading && data && !selected;
+  const invitationHosts = resolveInvitation ? JSON.stringify(hostOrganisations) : '[]';
+  const invitationKey = JSON.stringify([sessionId, scopeId, eventId, invitationHosts, refresh]);
+  const [invitation, setInvitation] = useState(null);
+  useEffect(() => {
+    if (!sessionId || invitationHosts === '[]') return;
+    const controller = new AbortController();
+    readHostAgreementOrganisation(client, eventId, JSON.parse(invitationHosts), controller.signal)
+      .then(organisationId => {
+        if (!controller.signal.aborted) setInvitation({ key: invitationKey, organisationId });
+      }).catch(() => {
+        if (!controller.signal.aborted) setInvitation({ key: invitationKey, error: true });
+      });
+    return () => controller.abort();
+  }, [client, eventId, invitationHosts, invitationKey, sessionId]);
+  const resolvedInvitation = invitation?.key === invitationKey ? invitation : null;
+  const redirectHost = directLink && (resolvedInvitation?.organisationId
+    || (selectedHost && !canReviewHostAgreement
+      && ['pending', 'accepted', 'declined'].includes(selected.sapa_rules_status) && selectedHost));
   const selectedLeague = selected?.is_manual && selected.is_league && !selected.is_weekly && !selected.is_quick_event
     && selected.event_status !== 'cancelled';
   const eventManagerHref = canOpenPreviewEventRecord(permissions, scope || { id: scopeId }, selected)
@@ -293,7 +331,11 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
       && org.status === 'approved' && ['owner', 'admin'].includes(org.member_role));
   const hostTournamentHref = canOpenHostTournament ? `${eventManagerHref}&action=host-draw&tab=draws&workspace=draws` : null;
   const upcoming = events.filter(e => ['Upcoming', 'In progress'].includes(eventPhase(e, today))).sort((a,b) => String(a.start_date).localeCompare(String(b.start_date)));
-  const open = event => update({ calendarEvent: String(event.id) });
+  const selectEvent = (eventId, values = {}) => {
+    const id = String(eventId);
+    update({ ...values, calendarEvent: id }, { state: { calendarRecord: id } });
+  };
+  const open = event => selectEvent(event.id);
   const chooseAction = (mode, event, section) => {
     if (mode === 'edit' && !calendarEditMode(event, canManageEvents)) return;
     if (mode === 'duplicate' && !canDuplicateCalendarEvent(event, canManageRecords)) return;
@@ -330,7 +372,7 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
   };
   const closeEditor = result => {
     setAction(null);
-    if (result?.eventId) update({ calendarEvent: String(result.eventId), day: '' });
+    if (result?.eventId) selectEvent(result.eventId, { day: '' });
     if (result?.refresh) {
       setNotice('Reloading event records after an attempted change. Review the refreshed details.');
       setRefresh(value => value + 1);
@@ -353,6 +395,8 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
     } catch { setNotice('Export failed. Please try again.'); } finally { setExporting(false); }
   };
   if (!sessionId) return <section className="pp-gate"><LockKeyhole size={28} /><h1>Calendar</h1><p>Sign in to read the calendar using your existing admin permissions.</p><a className="ap-primary" href="/admin">Sign in</a></section>;
+  if (redirectHost) return <Navigate replace to={sapaHostAgreementPath(eventId, redirectHost)} />;
+  const findingInvitation = invitationHosts !== '[]' && !resolvedInvitation;
   return <div className="cw-workspace"><header className="pp-heading"><div><p className="ap-eyebrow">Operate / Calendar</p><h1>Calendar</h1><p>Plan dates. Check setup. Control what players see.</p></div><div className="cw-actions"><button className="ap-secondary" disabled={!data || exporting} onClick={exportCalendar}><Download size={16} />{exporting ? 'Exporting…' : 'Export Excel'}</button>{canManageRecords && <button className="ap-secondary" onClick={() => setAction({ mode: 'weekly-drafts' })}>Weekly drafts</button>}
       {canCreate && <>
         <button className="ap-secondary" data-tour="league" onClick={() => newEvent(false, true)}>Create league</button>
@@ -364,7 +408,7 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
       ? 'Create events and edit existing manual events with the live event editor. Saving, publishing and uploads affect live records.'
       : host ? 'New events will be hosted by ' + host.name + ' and follow the usual approval process.'
       : 'You can view this calendar. Creating events requires access to an approved host organisation.'}</div>
-    {host && !selected && <RulesQueue events={events} hostId={host.id} client={client} session={session} refresh={() => setRefresh(n => n + 1)} />}
+    {host && !host.legacy_owner && !selected && !checkPlayerAccess && <RulesQueue events={events} hostId={host.id} client={client} session={session} refresh={() => setRefresh(n => n + 1)} />}
     {host && !selected && <OrganiserReviewBanner events={pendingHostEvents(events, host.id)} />}
     <nav className="pp-tabs" aria-label="Calendar views">{[['dashboard','Dashboard'], ['month','Month view'], ['list','All events']].map(([id,name]) => <button data-tour-tab={name} key={id} aria-current={view === id ? 'page' : undefined} onClick={() => update({ calView: id, calPage: '' })}>{name}</button>)}
       {canManageRecords && <button type="button" data-tour-tab="Event approvals" onClick={() => update({ calView: 'approvals', calendarEvent: '', create: '' })}>
@@ -382,6 +426,10 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
     </CalendarTools>}
     {loading && <RecordLoading label="Loading calendar records…" detail="Reading accessible events and linked setup records. Existing results remain visible while refreshing."/>}
     {error && <p role="alert" className="cw-error">{error}</p>}{data?.warnings.map(w => <p className="pp-notice" key={w}>{w}</p>)}{notice && <p role="status" className="pp-notice">{notice}</p>}
+    {findingInvitation && <p role="status" className="pp-notice">Finding the host agreement…</p>}
+    {!loading && !error && eventId && !selected && !findingInvitation && <p role="alert" className="pp-notice">{resolvedInvitation?.error
+      ? 'The host agreement could not be checked. Refresh Calendar to try again.'
+      : 'This event is unavailable in your workspace. If you followed a host agreement link, sign in as an owner or admin of the host organisation.'}</p>}
     {data && <>{view === 'dashboard' ? <><div className="pp-stat-grid">{[['All events',events.length,{},'neutral'], ['Upcoming',events.filter(e=>eventPhase(e,today)==='Upcoming').length,{phase:'Upcoming'},'payment'], ['Homepage featured',events.filter(e=>e.featured_event).length,{flag:'featured_event'},'warning'], ['Featured live',events.filter(e=>e.featured_live).length,{flag:'featured_live'},'info']].map(([name,count,filter,tone]) => <button key={name} className={`pp-stat pp-stat--${tone}`} onClick={() => { update({cal_phase:'',cal_flag:'',cal_q:'',cal_tier:'',cal_source:'',cal_visibility:'',calView:'list',calPage:'',...Object.fromEntries(Object.entries(filter).map(([k,v])=>[`cal_${k}`,v]))}); }}><span>{name}<ArrowRight size={16} /></span><strong><AnimatedCount value={count} /></strong><small>{name==='Upcoming' ? 'Open upcoming events' : 'View matching events'}</small></button>)}</div>
     <div className="cw-dashboard"><section className="ap-section cw-panel"><div className="pp-section-title"><h2>Next on the calendar</h2><button className="ap-text-button" onClick={()=>update({calView:'month'})}>Month view <ArrowRight size={15}/></button></div>{upcoming.slice(0,8).map(e=><button className="cw-agenda-row" key={e.id} onClick={()=>open(e)}><span className="cw-date">{dateLabel(e.start_date)}</span><span><strong>{e.event_name}</strong><small>{e.venue || 'Venue not recorded'} · {e.city || 'City not recorded'}</small></span><Tag tone={tierTone(e.sapa_status)}>{e.sapa_status || 'Untiered'}</Tag><ChevronRight size={16}/></button>)}{!upcoming.length && <p>No upcoming dated events returned.</p>}</section><section className="ap-section cw-panel"><h2>Publishing & setup</h2><p>Calendar flags are separate from registration and payment status.</p>{[['Hidden events',events.filter(e=>e.is_visible===false).length,{visibility:'hidden'}],['Setup gaps',events.filter(e=>setupGaps(e).length).length,{flag:'gaps'}],['Past events',events.filter(e=>eventPhase(e,today)==='Past').length,{phase:'Past'}],['Unscheduled',events.filter(e=>eventPhase(e,today)==='Unscheduled').length,{phase:'Unscheduled'}],['Leagues',events.filter(e=>e.is_league).length,{flag:'is_league'}]].map(([name,count,f])=><button key={name} className="pp-summary-link" onClick={()=>pickFilter(f)}><span>{name}</span><strong>{count}</strong><ChevronRight size={15}/></button>)}</section></div></> : <>
     <CalendarTools collapse={view === 'month'} title={activeFilters ? `Search and filters (${activeFilters} active)` : 'Search and filters'}>
@@ -392,7 +440,7 @@ function CalendarRecordsWorkspace({ pendingApprovals, session, permissions, chec
     </button>{matches.slice(0,3).map(e=><button className={`cw-month-event cw-tier-${tierTone(e.sapa_status)}`} title={e.event_name} key={e.id} onClick={()=>open(e)}>{e.event_name}</button>)}{matches.length>3&&<button className="ap-text-button" onClick={()=>update({day})}>+{matches.length-3} more</button>}</div>;})}</div></div>{selectedDay&&!selected&&!action&&<Dialog kicker="4M Padel · Calendar" title={dateLabel(selectedDay)} onClose={()=>update({day:''})}><div className="cw-panel cw-day-list">{filtered.filter(e=>occursOn(e,selectedDay)).map(e=><button className="cw-agenda-row" key={e.id} onClick={()=>open(e)}><strong>{e.event_name}</strong><span>{e.venue}</span><ChevronRight size={16}/></button>)}{!filtered.some(e=>occursOn(e,selectedDay))&&<p>No matching events on this date.</p>}{canCreate && <button className="ap-secondary" onClick={()=>newEvent(false)}>Create event</button>}</div></Dialog>}<p className="cw-footnote">Multi-day events appear on each scheduled day. Unscheduled events remain in All events.</p></> : <><div className="cw-list-heading"><p>{filtered.length} matching events</p><label>Sort <SearchableDropdown value={table.label ? 'column' : filters.sort} onChange={e => { table.reset(); update({cal_sort:e.target.value,calPage:''}); }}>{table.label && <option value="column" disabled>{table.description}</option>}<option value="">Newest date first</option><option value="oldest">Oldest date first</option><option value="name">Event name</option></SearchableDropdown></label></div><div ref={listRef} className="ap-section pp-table-wrap"><RecordTable sort={table} className="pp-table cw-table">{table.order(filtered).slice((page-1)*50,page*50).map(e=><tr className="pp-player-row" key={e.id} onClick={ev=>{if(!ev.target.closest('button,a')&&!window.getSelection()?.toString())open(e);}}><td><button className="pp-person" onClick={()=>open(e)}><EventImage event={e}/><span><b>{e.event_name||'Unnamed event'}</b><small>{e._organisation?.name||e.organiser_name||'Organiser not recorded'}</small></span></button></td><td>{dateLabel(e.start_date)}{e.end_date&&e.end_date!==e.start_date&&<small>to {dateLabel(e.end_date)}</small>}<Tag tone={phaseTone(eventPhase(e,today))}>{eventPhase(e,today)}</Tag></td><td>{e.city||'Not recorded'}<small>{e.venue||'Venue not recorded'}</small></td><td><Tag tone={tierTone(e.sapa_status)}>{e.sapa_status||'Untiered'}</Tag><small>{e.rankedin_id?`RankedIn · ${e.rankedin_id}`:'Manual'}</small></td><td><div className="pp-tags">{e.is_sapa_pro_tour&&<Tag tone="spt">SPT</Tag>}<Tag tone={e.is_visible===false?'neutral':'positive'}>{e.is_visible===false?'Hidden':'Visible'}</Tag>{e.featured_event&&<Tag tone="warning">Featured</Tag>}{e.featured_live&&<Tag tone="violet">Live feature</Tag>}{e.is_league&&<Tag tone="info">League</Tag>}{e._demo&&<Tag tone="warning">Demo</Tag>}</div></td><td>{e._audit?.creator_name||e._audit?.creator_email||'Not recorded'}</td><td><button className="ap-icon-button" aria-label={`Open ${e.event_name}`} onClick={()=>open(e)}><ChevronRight size={16}/></button></td></tr>)}</RecordTable>{!filtered.length&&<p className="cw-panel">No matching events. Clear filters to see all accessible records.</p>}</div><div className="cw-pagination"><span>{filtered.length?`${(page-1)*50+1}–${Math.min(page*50,filtered.length)}`:'0'} of {filtered.length}</span><div className="cw-actions"><button className="ap-secondary" disabled={page===1} onClick={()=>update({calPage:String(page-1)})}>Previous</button><span>Page {page} of {pages}</span><button className="ap-secondary" disabled={page===pages} onClick={()=>update({calPage:String(page+1)})}>Next</button></div></div></>}
     </>}</>}
     {selected && !action && <EventDrawer key={`${sessionId}:${scopeId}:${selected.id}`} event={selected} client={client} session={session} scopeId={scopeId}
-      canManageEvents={canManageEvents} canManageRecords={canManageRecords} eventManagerHref={eventManagerHref} hostTournamentHref={hostTournamentHref} refreshing={loading}
+      canManageEvents={canManageEvents} canManageRecords={canManageRecords} canReviewHostAgreement={canReviewHostAgreement} hostAgreementHref={hostAgreementHref} eventManagerHref={eventManagerHref} hostTournamentHref={hostTournamentHref} refreshing={loading}
       onClose={()=>update({calendarEvent:''})} onAction={chooseAction} onHandoverRefresh={() => setRefresh(value => value + 1)} />}
     {host && (action?.mode === 'create' || action?.mode === 'create-quick') && <OrganisationHostEventEditor
       key={host.id} client={client} session={session} scopeId={scopeId} organisationId={host.id} checkPlayerAccess={checkPlayerAccess}
