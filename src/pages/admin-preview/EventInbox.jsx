@@ -50,13 +50,34 @@ export function EventInbox({ eventId, actor, children }) {
   return <EventInboxContext.Provider value={value}>{children}</EventInboxContext.Provider>;
 }
 
-export function EventTabCount({ kind }) {
-  const count = useEventInbox()[kind];
-  if (!valid(count)) return null;
+function describeCount(kind, count) {
   const label = kind === 'help' ? 'open help request' : 'unread message';
-  const description = count + ' ' + label + (count === 1 ? '' : 's');
+  return count + ' ' + label + (count === 1 ? '' : 's');
+}
+
+function EventCountBadge({ count, description }) {
   return <span className="ap-tab-count" data-tone={count ? 'entries' : 'neutral'} title={description}>
     <span aria-hidden="true">{count.toLocaleString('en-ZA')}</span>
     <span className="ap-visually-hidden">{description}</span>
   </span>;
+}
+
+export function EventTabCount({ kind }) {
+  const count = useEventInbox()[kind];
+  if (!valid(count)) return null;
+  return <EventCountBadge count={count} description={describeCount(kind, count)} />;
+}
+
+export function EventMessagingTabCount({ showEventMessages, showHelpRequests }) {
+  const { messaging, help } = useEventInbox();
+  const unreadMessages = showEventMessages && valid(messaging) ? messaging : 0;
+  const openRequests = showHelpRequests && valid(help) ? help : 0;
+  const total = unreadMessages + openRequests;
+  if (!valid(total) || total === 0) return null;
+
+  const description = [
+    unreadMessages > 0 && describeCount('messaging', unreadMessages),
+    openRequests > 0 && describeCount('help', openRequests),
+  ].filter(Boolean).join(' and ');
+  return <EventCountBadge count={total} description={description} />;
 }
