@@ -58,6 +58,19 @@
   background:linear-gradient(to right,var(--ap-on-accent) var(--share),#ffffff44 var(--share));
 }
 
+.pp-mobile-stats { margin-bottom:16px; padding:16px 20px; border-radius:14px; }
+.ap-root .pp-mobile-stats h2 { margin:0; font-size:17px; letter-spacing:-.02em; }
+.pp-mobile-stats p { margin:4px 0 12px; color:var(--ap-muted); font-size:12px; }
+.pp-mobile-stats dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:0; }
+.pp-mobile-stats dl > div + div { padding-inline-start:16px; border-inline-start:1px solid var(--ap-line); }
+.pp-mobile-stats dt { display:flex; align-items:center; gap:7px; color:var(--ap-muted); font-size:13px; font-weight:700; }
+.pp-mobile-stats dd { margin:2px 0 0; color:var(--ap-ink); font-size:25px; font-weight:800; line-height:1.15; }
+.pp-mobile-icon { flex:none; color:var(--ap-ink); }
+.pp-mobile-icon[data-platform="android"] { color:var(--ap-positive); }
+.pp-player-name { display:flex; align-items:baseline; gap:6px; }
+.pp-player-name > span { min-width:0; }
+.pp-player-name .pp-mobile-icon { align-self:flex-start; margin-top:1px; }
+
 .pp-dashboard-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:26px; }
 .pp-distribution { padding:20px; }
 .pp-dashboard-grid { align-items:start; }

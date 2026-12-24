@@ -13,7 +13,7 @@ import { ADMIN_PLAYER_TEAMS } from '../../utils/adminPlayerProfile.admin.js';
 import { FOURM_PUBLIC_ORIGIN } from '../../constants/site.js';
 import { findPaymentForRegistration, getRegistrationEntryFeePaid, normalizePaymentMetadata, resolveRegistrationPaymentMethod, resolveRegistrationPayer } from '../../utils/paymentRegistrationMatch.admin.js';
 import { resolveRegistrationLicenseDisplay } from '../../utils/registrationLicense';
-import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, isPublicPlayer, loadDirectory, loadMembershipPaymentDates, loadPlayerConnections, moneyLabel, playerStats, playerAccess, textValue } from './playersData';
+import { PAGE_SIZE, dateLabel, directoryLicense, distribution, filterPlayers, getPlayerMobilePlatform, isPublicPlayer, loadDirectory, loadMembershipPaymentDates, loadPlayerConnections, moneyLabel, playerStats, playerAccess, textValue } from './playersData';
 import { loadLatestPlayerSapaAwards } from './playerSapaAwards.js';
 import PlayerLicenceCoverage from './PlayerLicenceCoverage';
 import './PlayersWorkspace.css';
@@ -30,6 +30,24 @@ const emptyPlayers = [];
 const directoryPlayer = row => ({ ...row, category: playingLevel(row.category) });
 const publishedPoints = points => points == null ? '—' : Number(points).toLocaleString('en-ZA');
 const latestAwardLabel = ({ eventName, points }) => `${eventName} · ${points > 0 ? '+' : ''}${points.toLocaleString('en-ZA')} pts`;
+const mobilePlatformLabels = { ios: 'iOS', android: 'Android' };
+
+function MobilePlatformIcon({ platform, decorative = false }) {
+  if (!platform) return null;
+  const label = mobilePlatformLabels[platform];
+  return <svg className="pp-mobile-icon" data-platform={platform} width="16" height="16" viewBox="0 0 24 24"
+    role={decorative ? undefined : 'img'} aria-hidden={decorative || undefined} aria-label={decorative ? undefined : label}>
+    {!decorative && <title>{label}</title>}
+    {platform === 'ios'
+      ? <path fill="currentColor" d="M17.05 12.54c-.03-3.2 2.61-4.76 2.73-4.83-1.5-2.19-3.82-2.48-4.64-2.51-1.95-.2-3.84 1.17-4.83 1.17-1.01 0-2.54-1.15-4.18-1.11-2.12.03-4.11 1.26-5.2 3.16-2.25 3.9-.57 9.63 1.6 12.78 1.08 1.54 2.34 3.26 3.99 3.2 1.61-.07 2.21-1.03 4.15-1.03 1.93 0 2.49 1.03 4.17.99 1.74-.03 2.84-1.55 3.89-3.11 1.25-1.78 1.75-3.52 1.77-3.61-.04-.02-3.42-1.31-3.45-5.1ZM13.86 3.13c.87-1.08 1.46-2.55 1.29-4.04-1.25.06-2.81.86-3.72 1.92-.8.94-1.52 2.46-1.33 3.89 1.41.11 2.86-.71 3.76-1.77Z" transform="translate(2.1 1.4) scale(.94)" />
+      : <>
+        <path fill="currentColor" d="M2 17a10 10 0 1 1 20 0v2H2z" />
+        <path d="m5 5 2.4 4.2M19 5l-2.4 4.2" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="7.75" cy="13.5" r="1" fill="var(--ap-surface)" />
+        <circle cx="16.25" cy="13.5" r="1" fill="var(--ap-surface)" />
+      </>}
+  </svg>;
+}
 
 export function Avatar({ player, large = false }) {
   const [failed, setFailed] = useState(false);
@@ -85,6 +103,19 @@ export function AnimatedCount({ value }) {
   return <span className="pp-count" aria-label={value.toLocaleString()}><span ref={ref} aria-hidden="true">{value.toLocaleString()}</span></span>;
 }
 
+function MobilePlatformStats({ counts }) {
+  return <section className="ap-section pp-mobile-stats" aria-labelledby="pp-mobile-usage-title">
+    <h2 id="pp-mobile-usage-title">Mobile app usage</h2>
+    <p>Latest recorded device per player</p>
+    <dl>{Object.entries(mobilePlatformLabels).map(([platform, label]) => (
+      <div key={platform}>
+        <dt><MobilePlatformIcon platform={platform} decorative />{label}</dt>
+        <dd><AnimatedCount value={counts[platform]} /></dd>
+      </div>
+    ))}</dl>
+  </section>;
+}
+
 function Distribution({ title, values, total, onPick, tone = 'payment' }) {
   const reduceMotion = useReducedMotion();
   const storageKey = `4m:players:chart:${title}`;
@@ -127,7 +158,7 @@ export function PlayerDrawer({ player, latestAward, userId, scopeId, season, qui
   const ledgerPayments = selectedPayments.map(p => ({ ...p, metadata: normalizePaymentMetadata(p.metadata) }));
   const eventName = id => connections?.events.find(e => String(e.id) === String(id))?.event_name || `Event ${id}`;
   return <Dialog tour="Player profile" title="Player profile" kicker={`Network / Players / #${player.id}`} className="pp-player-drawer" drawer onClose={onClose}>
-    <div className="pp-profile-heading"><Avatar player={player} large /><div><h3>{player.name || 'Unnamed player'}</h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Published points not recorded' : `${publishedPoints(player.points)} published points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></div></div>
+    <div className="pp-profile-heading"><Avatar player={player} large /><div><h3 className="pp-player-name"><span>{player.name || 'Unnamed player'}</span><MobilePlatformIcon platform={getPlayerMobilePlatform(player)} /></h3><p>{player.rank_label || 'Rank not recorded'} · {player.points == null ? 'Published points not recorded' : `${publishedPoints(player.points)} published points`}</p><Badge tone={licence.tone}>{licence.label}</Badge> <Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></div></div>
     <nav className="pp-tabs" aria-label="Player record sections">{['Profile', 'Events & teams', ...(canManageLicences ? ['Licences'] : []), ...(quick ? [] : ['Payments', 'Manage'])].map(item => <button data-tour-tab={item} key={item} aria-current={tab === item ? 'page' : undefined} onClick={() => {
       setTab(item);
       if (usesPlayerConnections(item)) setLoadConnections(true);
@@ -328,6 +359,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
           </button>
         ))}
       </div>
+      {view === 'dashboard' && <MobilePlatformStats counts={stats.mobilePlatformCounts} />}
       {view === 'dashboard' && <><div className="pp-dashboard-grid"><Distribution title="Players by region" values={distribution(players, 'region')} total={players.length} onPick={region => filter({ region: region === 'Unassigned' ? '__unassigned' : region })} /><Distribution title="Playing level" values={distribution(players, 'category')} total={players.length} onPick={category => filter({ category: category === 'Unassigned' ? '__unassigned' : category })} tone="info" /><Distribution title="Gender" values={distribution(players, 'gender')} total={players.length} tone="info" /><Distribution title="New profiles by month" values={distribution(players.filter(p => p.created_at), 'created_at').reduce((acc, [date, count]) => { const month = date.slice(0, 7); const found = acc.find(a => a[0] === month); if (found) found[1] += count; else acc.push([month, count]); return acc; }, []).sort((a, b) => b[0].localeCompare(a[0]))} total={players.length} /></div><div className="pp-section-title"><h2><button type="button" className="ap-collapse-title" aria-expanded={recentOpen} onClick={() => setRecentOpen(open => !open)}>Recently registered <ChevronRight size={16} /></button></h2><button className="ap-text-button" onClick={() => update({ view: 'directory' })}>All players <ArrowRight size={16} /></button></div></>}
       {view === 'licences' && <section className="ap-section"><h2>Licences have moved to the register</h2><p>View annual coverage, purchase dates, temporary event licences and full change history in the dedicated module.</p><Link className="ap-primary" to="/admin/licenses">Open licence register <ArrowRight size={16}/></Link></section>}
       {showPlayerList && <div className="ap-section pp-directory">
@@ -340,7 +372,7 @@ export default function PlayersWorkspace({ session, client = supabase, scopeId, 
         if (event.target.closest('button, a, input, select, textarea')) return;
         if (window.getSelection()?.toString()) return;
         update({ player: player.id, detail: '' });
-      }}><td><button className="pp-person" onClick={() => update({ player: player.id })}><Avatar player={player} /><span><b>{player.name || 'Unnamed player'}</b><small>{player.email || `ID ${player.id}`}</small></span></button></td><td><Badge tone={licence.tone}>{licence.label}</Badge>{player.license_type === 'temporary' && <small>{player.temporary_licenses?.length || 0} event licence records</small>}{paidAt && <small>Paid {dateLabel(paidAt)}</small>}</td><td><Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></td><td>{dateLabel(player.created_at)}<small>Login: {dateLabel(player.last_login)}</small></td><td>{textValue(player.category, '—')}<small>{textValue(player.region, '—')}</small></td><td>{textValue(player.age_group, '—')}{player.age != null && <small>Age {player.age}</small>}</td><td>{textValue(player.home_club, '—')}</td>
+      }}><td><button className="pp-person" onClick={() => update({ player: player.id })}><Avatar player={player} /><span><b className="pp-player-name"><span>{player.name || 'Unnamed player'}</span><MobilePlatformIcon platform={getPlayerMobilePlatform(player)} /></b><small>{player.email || `ID ${player.id}`}</small></span></button></td><td><Badge tone={licence.tone}>{licence.label}</Badge>{player.license_type === 'temporary' && <small>{player.temporary_licenses?.length || 0} event licence records</small>}{paidAt && <small>Paid {dateLabel(paidAt)}</small>}</td><td><Badge tone={isPublicPlayer(player) ? 'positive' : 'neutral'}>{isPublicPlayer(player) ? 'Approved' : 'Unapproved'}</Badge></td><td>{dateLabel(player.created_at)}<small>Login: {dateLabel(player.last_login)}</small></td><td>{textValue(player.category, '—')}<small>{textValue(player.region, '—')}</small></td><td>{textValue(player.age_group, '—')}{player.age != null && <small>Age {player.age}</small>}</td><td>{textValue(player.home_club, '—')}</td>
         <td className="pp-points">{publishedPoints(player.points)}
           {latestAward && <small className="pp-latest-award"><strong>Latest SAPA award</strong>{latestAwardLabel(latestAward)}</small>}
         </td><td><button className="ap-icon-button" aria-label={`View ${player.name || 'player'}`} onClick={() => update({ player: player.id })}><ChevronRight size={18} /></button></td></tr>;
