@@ -54,9 +54,21 @@ export function filterPlayers(players, filters) {
         : String(b.created_at || '').localeCompare(String(a.created_at || '')));
 }
 
+export function getPlayerMobilePlatform(player) {
+  if (typeof player.mobilePlatform !== 'string') return null;
+  const platform = player.mobilePlatform.trim().toLowerCase();
+  return platform === 'ios' || platform === 'android' ? platform : null;
+}
+
 export function playerStats(players) {
-  const counts = { total: players.length, full: 0, temporary: 0, unpaid: 0, unknown: 0, visible: 0 };
-  for (const player of players) { counts[directoryLicense(player).key]++; if (isPublicPlayer(player)) counts.visible++; }
+  const mobilePlatformCounts = { ios: 0, android: 0 };
+  const counts = { total: players.length, full: 0, temporary: 0, unpaid: 0, unknown: 0, visible: 0, mobilePlatformCounts };
+  for (const player of players) {
+    counts[directoryLicense(player).key]++;
+    if (isPublicPlayer(player)) counts.visible++;
+    const platform = getPlayerMobilePlatform(player);
+    if (platform) mobilePlatformCounts[platform]++;
+  }
   return counts;
 }
 
@@ -73,7 +85,8 @@ export function playerAccess(permissions, scopeId) {
 }
 
 function readProfiles(client, signal, playerId) {
-  const fields = `${PLAYER_FIELDS},temporary_licenses(id,event_id,event_name,event_date,created_at,revoked_at)`;
+  // record_player_device keeps this snapshot in sync with each native app open.
+  const fields = `${PLAYER_FIELDS},mobilePlatform:last_app_device->>source,temporary_licenses(id,event_id,event_name,event_date,created_at,revoked_at)`;
   const readPlayers = selection => readAll(() => {
     const query = client.from('players').select(selection);
     return (playerId == null ? query : query.eq('id', playerId)).order('id');
