@@ -1,4 +1,5 @@
 import type { PublicRanking } from './players';
+import type { PointResult } from './rankings';
 import type { SapaMainPosition } from './sapa-main-ranking';
 import type { EventAward } from './website/sapa-event-points';
 
@@ -21,6 +22,36 @@ export function profileRanking(
   return { age_group: division, ...combined, rank: position.rank, points: position.points };
 }
 
+type Result = NonNullable<PublicRanking['details']>[number];
+
+function includesAward(results: Result[], award: EventAward, distinctEvents: boolean) {
+  // RankedIn and 4M use unrelated event IDs. Match the public result instead.
+  return results.some(result => day(result.date) === award.date
+    && label(result.name) === label(award.eventName)
+    && (distinctEvents || !result.class || label(result.class).endsWith(label(award.division))));
+}
+
+function awardResult(award: EventAward): PointResult {
+  return {
+    name: award.eventName, date: award.date.split('-').reverse().join('/'), class: award.division,
+    place: award.position.replace(/^(\d+)(st|nd|rd|th)$/i, '$1'), points: award.points, event_type: 'Tournament',
+  };
+}
+
+/** The full history includes older and displaced results. Only the counted list is capped. */
+export function sapaRankingResults(provider: { counted: PointResult[]; all: PointResult[] } | null, awards: EventAward[], now: number) {
+  const history = provider?.all ?? [];
+  const additions = awards.filter(award => award.rankingScope !== 'mens-40-plus' && !includesAward(history, award, false));
+  const counted = withAwards({ details: provider?.counted ?? [] }, awards, now)?.details ?? [];
+  return {
+    counted: counted.map(row => ({
+      name: row.name ?? '', date: row.date ?? '', class: row.class ?? '', place: String(row.place ?? ''),
+      points: Number(row.points), event_type: row.event_type || 'Tournament',
+    })),
+    all: [...history, ...additions.map(awardResult)].sort((a,b) => day(b.date).localeCompare(day(a.date))),
+  };
+}
+
 function withAwards(ranking: PublicRanking | null, awards: EventAward[] | undefined, now: number): PublicRanking | null {
   const base = ranking?.points;
   if (!awards?.length) return ranking;
@@ -34,20 +65,12 @@ function withAwards(ranking: PublicRanking | null, awards: EventAward[] | undefi
   for (const award of awards) {
     if (award.rankingScope === 'mens-40-plus') continue;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(award.date) || award.date <= cutoff || award.date > today) continue;
-    // RankedIn and 4M use unrelated event IDs. Match the public result instead.
-    const included = counted.some(result => day(result.date) === award.date
-      && label(result.name) === label(award.eventName)
-      && (distinctEvents || !result.class || label(result.class).endsWith(label(award.division))));
-    if (included) continue;
+    if (includesAward(counted, award, distinctEvents)) continue;
     const key = distinctEvents ? award.eventId : award.eventId + '/' + award.divisionId;
     if (award.points > (additions.get(key)?.points ?? -1)) additions.set(key, award);
   }
   if (!additions.size) return ranking;
-  const confirmed = Array.from(additions.values(), award => ({
-    name: award.eventName, date: award.date.split('-').reverse().join('/'), class: award.division,
-    place: award.position.replace(/^(\d+)(st|nd|rd|th)$/i, '$1'), points: award.points,
-  }));
-  type Result = NonNullable<PublicRanking['details']>[number];
+  const confirmed = Array.from(additions.values(), awardResult);
   const score = (row: Result) => Number(row.points) || 0;
   const best = (rows: Result[]) => rows.sort((a, b) => score(b) - score(a)).slice(0, limit);
   const total = (rows: Result[]) => rows.reduce((sum, row) => sum + score(row), 0);

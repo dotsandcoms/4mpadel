@@ -126,11 +126,17 @@ do $$begin
 end$$;
 
 alter table players add column rankedin_id text, add column approved boolean default true,
-  add column account_type text default 'player';
+  add column account_type text default 'player', add column name text;
+update players set name='Local '||id;
 create or replace view public.players_public as
-  select id,rankedin_id,gender,category,rankings from public.players where approved;
+  select id,rankedin_id,gender,category,rankings,name from public.players where approved;
 create table public.rankedin_cache(url text primary key,payload jsonb);
 \ir ../supabase/migrations/20261220073458_sapa_profile_points_position.sql
+create function public.get_public_native_sapa_main_ranking_edition(text,integer)
+returns jsonb language sql stable as $$
+  select current_setting('test.reviewed',true)::jsonb where $1='men'
+$$;
+\ir ../supabase/migrations/20261224191817_sapa_main_standings.sql
 
 update players set rankedin_id='R'||id,gender='Male';
 update players set rankedin_id=null where id=2;
@@ -145,7 +151,9 @@ select private.refresh_sapa_profile_points();
 insert into rankedin_cache
 select 'https://api.rankedin.com/v1/Ranking/GetRankingsAsync?rankingId=15809&rankingType=3&ageGroup=82&weekFromNow=0&language=en&skip=0&take=10000',
   jsonb_build_object('Complete',true,'TotalCount',4,'Edition',current_date-1,
-    'Payload',jsonb_agg(jsonb_build_object('RankedinId',provider_id,'Participant',jsonb_build_object('Id',provider_id),
+    'Payload',jsonb_agg(jsonb_build_object('RankedinId',provider_id,'Name','Player '||provider_id,
+      'Standing',case when provider_id='R98' then 1 else 4 end,'StandingDiff',-2,
+      'Participant',jsonb_build_object('Id',substring(provider_id from 2)),
       'ParticipantPoints',jsonb_build_object('Points',points))))
 from (values ('R98',400),('R3',312),('R99',250),('R1',12)) entrants(provider_id,points);
 
@@ -160,21 +168,76 @@ do $$begin
   assert public.get_public_sapa_profile_position(1,'women') is null;
   assert public.get_public_sapa_profile_position(98,'men') is null;
 end$$;
+do $$
+declare board jsonb := public.get_public_sapa_main_standings('men')->'rows';
+  roster jsonb := public.get_public_sapa_main_standings('men',array['1','3'])->'rows';
+begin
+  assert jsonb_array_length(board)=5;
+  assert board#>>'{0,rankedinId}'='R98' and board#>>'{0,playerId}' is null and board#>>'{0,change}'='-2';
+  assert board#>>'{1,name}'='Local 2' and board#>>'{1,points}'='320' and board#>>'{1,participantId}' is null;
+  assert jsonb_array_length(roster)=2 and roster= jsonb_build_array(board->2,board->3);
+  assert roster#>>'{0,playerId}'='1' and roster#>>'{0,points}'='312' and roster#>>'{0,change}' is null;
+  assert roster#>>'{0,rank}'='3' and roster#>>'{1,rank}'='3';
+  assert public.get_public_sapa_main_standings('women') is null;
+  assert public.get_public_sapa_main_standings('mens40') is null;
+  assert public.get_public_sapa_main_standings('men',array['98'])->'rows'='[]';
+  assert has_function_privilege('authenticated','public.get_public_sapa_main_standings(text,text[])','execute');
+  assert not has_function_privilege('service_role','public.get_public_sapa_main_standings(text,text[])','execute');
+end$$;
 reset role;
 update players set rankings=jsonb_set(rankings,'{0,ranking_date}',to_jsonb(current_date-2)) where id=1;
 do $$begin
   assert public.get_public_sapa_profile_position(1,'men') is null;
+  assert public.get_public_sapa_main_standings('men') is null;
+  assert not has_function_privilege('anon','private.sapa_main_standings(text,bigint)','execute');
 end$$;
 update player_ranking_points set awards='[]' where player_id=1;
 select private.refresh_sapa_profile_points();
 do $$begin
   assert public.get_public_sapa_profile_position(1,'men')->'rank'='5';
   assert public.get_public_sapa_profile_position(1,'men')->'points'='12';
+  assert public.get_public_sapa_main_standings('men',array['1'])#>>'{rows,0,points}'='12';
+  assert public.get_public_sapa_main_standings('men')#>>'{rows,4,playerId}'='1';
   assert has_function_privilege('authenticated','public.get_public_sapa_profile_position(bigint,text)','execute');
   assert not has_function_privilege('service_role','public.get_public_sapa_profile_position(bigint,text)','execute');
 end$$;
+-- A 500-point award moves a player from beyond the old 1,000-row cutoff to
+-- the gap between 514 and 510. Filtered event requests keep the national rank.
+update players set rankings=jsonb_set(rankings,'{0,ranking_date}',to_jsonb(current_date-1)) where id=1;
+update player_ranking_points set awards='[]';
+select private.refresh_sapa_profile_points();
+update rankedin_cache set payload=(
+  select jsonb_build_object('Complete',true,'TotalCount',1045,'Edition',current_date-1,
+    'Payload',jsonb_agg(jsonb_build_object(
+      'RankedinId','R'||n,'Name','Player '||n,'Participant',jsonb_build_object('Id',n),
+      'ParticipantPoints',jsonb_build_object('Points',case when n=1 then 12 when n<=129 then 514 else 510 end)
+    ))) from generate_series(1,1045) n
+);
+do $$begin
+  assert public.get_public_sapa_main_standings('men')#>>'{rows,1044,playerId}'='1';
+  assert public.get_public_sapa_profile_position(1,'men')->>'rank'='1045';
+end$$;
+update player_ranking_points set awards=jsonb_build_array(jsonb_build_object(
+  'eventId','5','divisionId','6','eventName','Cup','division','Open',
+  'date',(now() at time zone 'Africa/Johannesburg')::date,'points',500)) where player_id=1;
+select private.refresh_sapa_profile_points();
+set local role authenticated;
+do $$
+declare profile jsonb := public.get_public_sapa_profile_position(1,'men');
+  listed jsonb := public.get_public_sapa_main_standings('men')#>'{rows,128}';
+begin
+  assert listed->>'playerId'='1' and listed->>'rank'='129' and listed->>'points'='512';
+  assert listed->'points'=profile->'points' and listed->'rank'=profile->'rank';
+  assert listed=public.get_public_sapa_main_standings('men',array['1'])#>'{rows,0}';
+end$$;
+reset role;
 update rankedin_cache set payload=jsonb_set(payload,'{TotalCount}','5');
 do $$begin
   assert public.get_public_sapa_profile_position(1,'men') is null;
+  assert public.get_public_sapa_main_standings('men') is null;
+  perform set_config('test.reviewed','{"edition":"2026-12-24","revision":3,"sourceCount":1,"rows":[{"playerId":"3","rank":1,"points":900,"name":"Local 3"}]}',true);
+  assert public.get_public_sapa_main_standings('men')#>>'{rows,0,points}'='900';
+  assert public.get_public_sapa_main_standings('men')->>'revision'='3';
+  assert public.get_public_sapa_main_standings('men',array['1'])->'rows'='[]';
 end$$;
 rollback;

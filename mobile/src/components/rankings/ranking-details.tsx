@@ -7,8 +7,10 @@ import { useRouter } from 'expo-router';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventText as Text, EventIcon } from '@/components/events/website-ui';
-import { fetchTournamentWins, type TrophyGroup, type PointResult, type RankingPlayer } from '@/lib/rankings';
+import { fetchReviewedResults, fetchTournamentWins, type TrophyGroup, type PointResult, type RankingPlayer } from '@/lib/rankings';
 import { fetchPlayerTournamentResults } from '@/lib/player-results';
+import { loadProfilePoints } from '@/lib/website/sapa-event-points';
+import { sapaRankingResults } from '@/lib/profile-points';
 import { readMens40RankingPlayer } from '@/lib/website/mens-40-rankings';
 import { supabase } from '@/lib/supabase';
 import { lightSapaTone as sapaTone } from '@/theme/sapa';
@@ -20,33 +22,47 @@ export function RankingDetails({player,age,onClose}:{player:RankingPlayer;age:nu
  const [currentRanking,setCurrentRanking]=useState<{rank:number;points:number}|null>(null);
  const refreshKey=useForegroundClock(5*60*1000);
  const nativePlayerId = player.mens40 && player.mens40Combined ? player.playerId : undefined;
+ const mainPlayerId = player.sapaMain && player.playerId;
  const rankingAge = player.mens40 ? 3 : age;
  useEffect(() => {
   let active = true;
   setLoading(true); setError(''); setPartialError(false);
-  const provider = player.participantId || !player.mens40
+  const provider = player.sapaMain === 'reviewed' && mainPlayerId && player.editionRevision
+   ? fetchReviewedResults(mainPlayerId, rankingAge === 83 ? 'women' : 'men', player.editionRevision, player.points)
+   : player.participantId || (!player.mens40 && !mainPlayerId)
    ? fetchPlayerTournamentResults({ ranking_participant_id: player.participantId, age_group_id: rankingAge })
    : null;
   const native = nativePlayerId ? readMens40RankingPlayer(supabase, nativePlayerId) : null;
-  Promise.allSettled([provider, native]).then(([providerResult, nativeResult]) => {
+  const awards = mainPlayerId && player.sapaMain === 'calculated' ? loadProfilePoints(supabase, mainPlayerId) : null;
+  Promise.allSettled([provider, native, awards]).then(([providerResult, nativeResult, awardResult]) => {
    if (!active) return;
    const providerRows = providerResult.status === 'fulfilled' ? providerResult.value : null;
    const nativeSnapshot = nativeResult.status === 'fulfilled' ? nativeResult.value : null;
    const localRows = nativeSnapshot?.details || [];
-   const hasIssue = providerResult.status === 'rejected' || nativeResult.status === 'rejected';
+   const mainRows = awardResult.status === 'fulfilled' && awardResult.value
+    ? sapaRankingResults(providerRows, awardResult.value, refreshKey) : null;
+   const hasIssue = providerResult.status === 'rejected' || nativeResult.status === 'rejected' || awardResult.status === 'rejected';
    setCurrentRanking(nativeSnapshot);
-   setCounted([...localRows, ...(providerRows?.counted || [])]);
-   setAll([...localRows, ...(providerRows?.all || [])]);
-   if (hasIssue && !providerRows && !nativeSnapshot) setError('Could not load ranking details. Tap to retry.');
+   setCounted(mainRows?.counted ?? [...localRows, ...(providerRows?.counted || [])]);
+   setAll(mainRows?.all ?? [...localRows, ...(providerRows?.all || [])]);
+   if (hasIssue && !providerRows && !nativeSnapshot && !mainRows?.all.length) setError('Could not load ranking details. Tap to retry.');
    else if (hasIssue) setPartialError(true);
    setLoading(false);
   });
   return () => { active = false; };
- }, [player.participantId, player.mens40, nativePlayerId, rankingAge, retry, refreshKey]);
+ }, [player.participantId, player.mens40, nativePlayerId, mainPlayerId, player.sapaMain, player.editionRevision, player.points, rankingAge, retry, refreshKey]);
  const [selectedTrophy,setSelectedTrophy]=useState<string|null>(null);
  const [wins,setWins]=useState<TrophyGroup[]>([]);
  const [winsError,setWinsError]=useState(false);
- useEffect(()=>{if(player.mens40)return;let active=true;setWinsError(false);fetchTournamentWins(player).then(rows=>{if(active)setWins(rows);}).catch(()=>{if(active)setWinsError(true);});return()=>{active=false;};},[player,retry,refreshKey]);
+ useEffect(() => {
+  if (player.mens40) return;
+  let active = true;
+  setWinsError(false);
+  fetchTournamentWins({ profile: player.profile, rankedinId: player.rankedinId })
+   .then(rows => { if (active) setWins(rows); })
+   .catch(() => { if (active) setWinsError(true); });
+  return () => { active = false; };
+ }, [player.mens40, player.profile, player.rankedinId, retry, refreshKey]);
  const rank = currentRanking?.rank ?? player.rank, points = currentRanking?.points ?? player.points;
  const profileId = player.playerId ?? player.profile?.id;
  const share = () => {

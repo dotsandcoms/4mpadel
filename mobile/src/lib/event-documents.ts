@@ -1,6 +1,6 @@
 import { supabase } from './supabase';
 import { fetchDivisions, fetchEvent, fetchEventPlayerRankings, fetchPublicEntries, type EventDetail } from './events';
-import { buildEventTeams, type RankedPlayer } from './event-teams';
+import { buildEventTeams, fetchEventStandings, type RankedPlayer } from './event-teams';
 import { rankedinEventId } from './event-draws';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
@@ -66,8 +66,17 @@ export async function fetchEventEntrySheet(eventId: number, now = new Date()): P
   let divisions: EntrySheet['divisions'];
   if (event.is_manual) {
     const [classes, entries] = await Promise.all([fetchDivisions(event.id), fetchPublicEntries(event.id)]);
-    divisions = buildEventTeams(classes, entries, profiles).map(group => ({ name: group.division.name,
-      teams: group.teams.map((team, index) => { const players = team.players.map(player => sheetPlayer(player.name, profiles, player.id ? { localId: player.id } : undefined)); return { position: index + 1, players, total: total(players) }; }) }));
+    const positions = await fetchEventStandings(supabase, entries, profiles);
+    divisions = buildEventTeams(classes, entries, profiles, positions).map(group => ({
+      name: group.division.name,
+      teams: group.teams.map((team, index) => ({
+        position: index + 1, total: team.total,
+        players: team.players.map(player => ({
+          name: player.name, rank: player.rank ?? null, points: player.points,
+          country: sheetPlayer(player.name, profiles, player.id ? { localId: player.id } : undefined).country,
+        })),
+      })),
+    }));
   } else {
     const id = rankedinEventId(event);
     if (!id) throw new Error('The player list has not been published for this event.');

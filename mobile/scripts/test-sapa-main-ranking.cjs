@@ -71,6 +71,37 @@ test('event player badges, team total and default ordering use SAPA Main', () =>
  assert.deepEqual(Array.from(group.teams[0].players, p => p.points), [2712, 7672]);
  assert.equal(group.teams[0].total, 10384); assert.equal(group.teams[0].seed, 1);
 });
+test('event teams refresh public players in batches and clear awards without borrowing a stored score', async () => {
+ const division = [{id:'open',name:'Open'}];
+ const list = [{id:'a', division_id:'open', full_name:'Zareef Minty', partner_name:'Partner'},
+   {id:'b', division_id:'open', full_name:'Other'}, {id:'c', division_id:'open', full_name:'Withdrawn', status:'withdrawn'}];
+ const profiles = [
+   {id:55, name:'Zareef Minty', gender:'Male', rankings:[row('men',{points:12,rank:1045})]},
+   {id:56, name:'Partner', gender:'Female', rankings:[row('women')]},
+   {id:57, name:'Other', gender:'Male'}, {id:58, name:'Withdrawn', gender:'Male'},
+ ];
+ const calls = [];
+ let published = [{playerId:'55',name:'Zareef Minty',points:512,rank:129}];
+ const client = {rpc:async (name, {p_category, p_player_ids}) => {
+   assert.equal(name, 'get_public_sapa_main_standings');
+   calls.push([p_category,Array.from(p_player_ids)]);
+   const rows = p_category === 'men' ? [...published, {playerId:'57',name:'Other',points:510,rank:130}]
+     : [{playerId:'56',name:'Partner',points:0,rank:333}];
+   return {data:{category:p_category,edition:'2026-12-21',publication:'calculated',rows}};
+ }};
+ const refresh = async () => teams.buildEventTeams(division,list,profiles,await teams.fetchEventStandings(client,list,profiles))[0].teams;
+ const [first] = await refresh();
+ assert.deepEqual(calls,[['men',['55','57']],['women',['56']]]);
+ assert.equal(first.id,'a'); assert.equal(first.total,512);
+ assert.deepEqual(Array.from(first.players,p=>p.points),[512,0]);
+ published = [];
+ const [other,changed] = await refresh();
+ assert.equal(other.id,'b'); assert.equal(changed.players[0].points,null); assert.equal(changed.total,null);
+ assert.equal(changed.seed,null);
+ published = [{playerId:'58',name:'Withdrawn',points:900,rank:1}];
+ await assert.rejects(refresh(),/unavailable/);
+});
+
 test('team totals stay unavailable when one profile is missing or ambiguous', () => {
  for (const profiles of [[profile], [profile, { ...profile }]]) {
   const team = teams.buildEventTeams([{ id: 'open', name: 'Open' }], entries, profiles)[0].teams[0];
