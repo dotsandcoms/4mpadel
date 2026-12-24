@@ -43,6 +43,33 @@ export function organiserPayout({ collected4M, refundFeeBase = 0, interimPaid = 
     return { commissionBps, entryCommission, refundFeeBps, refundFeeBase, refundCommission, commission, dueBeforeInterim, dueToOrg };
 }
 
+// Calendar-only estimates use the end of the last playing day in South Africa.
+// Payout forms use the verified settlement stage, which can change during that day.
+export function eventPayoutRequestLimit(event, settlement, now = Date.now()) {
+    const endDay = String(event.end_date || event.start_date || '').slice(0, 10);
+    const eventEnded = now > new Date(`${endDay}T23:59:59.999+02:00`).getTime();
+    return organiserPayoutLimit(settlement, eventEnded);
+}
+
+export function organiserPayoutLimit(settlement, eventEnded, hold = '') {
+    const remainingDue = Math.max(0, money(settlement.dueToOrg || 0));
+    const totalDue = Math.max(0, money(settlement.dueBeforeInterim || 0));
+    const firstRequestCap = Math.floor(Math.round(totalDue * 100) / 2) / 100;
+    const hasFirstPartial = settlement.interimPaid > 0;
+    let blockedReason = hold || settlement.issues[0] || '';
+    if (!blockedReason && remainingDue <= 0) blockedReason = 'Nothing due to organiser yet';
+    if (!blockedReason && settlement.availableForPayout <= 0) blockedReason = 'No payout available while refunds or credits are reserved';
+    if (!blockedReason && !eventEnded && hasFirstPartial) blockedReason = 'A partial payment has already been recorded. You can request the remaining balance once the event is complete.';
+    const available = Math.min(remainingDue, settlement.availableForPayout);
+    const limit = eventEnded ? available : Math.min(available, firstRequestCap);
+    const maxRequestable = blockedReason ? 0 : limit;
+    const helperText = eventEnded ? 'The event is complete. You can request the full available balance.'
+        : 'Your first request is limited to 50% of the amount due. You can request the rest once the event is complete.';
+    return { hold, remainingDue, totalDue, firstRequestCap, eventEnded, hasFirstPartial, interimPaid: settlement.interimPaid,
+        maxRequestable, phase: eventEnded ? 'final' : 'first', blockedReason, canRequest: maxRequestable > 0,
+        helperText: blockedReason ? '' : helperText };
+}
+
 export function eventFeeLedgerRows(settlement) {
     const { entryCommission, commissionBps, refundCommission, refundFeeBps } = settlement;
     return [

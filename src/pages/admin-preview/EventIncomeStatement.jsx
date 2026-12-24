@@ -6,7 +6,7 @@ import EventInterimPayoutDialog, { EventInterimPayoutForm } from './EventInterim
 import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
 import { reviewableEventReceipts } from './eventReceiptRecipient.js';
 import { canRecordEventPayout, canRemoveRecordedPayout } from './payoutOperations.js';
-import { eventPayoutRequestLimit } from '../../utils/eventSettlement.admin.js';
+import { payoutRequestRules } from './settlementReview.js';
 import { buildEventIncomeLines, reconcileEventReceipts, summarizeEventCheckouts } from './eventIncomeCalculations.js';
 import { formatEventFee } from '../../utils/registrationFinance.js';
 import ManualCancellationRefunds from './ManualCancellationRefunds.jsx';
@@ -220,7 +220,7 @@ export default function EventIncomeStatement({
         <p>{current.error}</p>{openPayouts}<button type="button" className="ap-secondary" onClick={() => setRevision(value => value + 1)}>Retry finance records</button></section>;
 
     const { settlement } = data;
-    const payoutRules = eventPayoutRequestLimit(data.event, settlement);
+    const payoutRules = payoutRequestRules(data.settlementState, settlement);
     const issueRows = [...new Set([...settlement.issues, ...settlement.cashHistory.issues])];
     const cards = [
         ['Total billed', settlement.totalAmountBilled], ['Current entry fees collected', settlement.grossEntryFees],
@@ -257,7 +257,7 @@ export default function EventIncomeStatement({
                 </div>
                 <PayoutBreakdown event={data.event} settlement={settlement} platform={data.platform} />
                 {openPayouts && <div className="ap-settlement-actions">
-                    {!data.hold && <p>{payoutRules.blockedReason || payoutRules.helperText}</p>}
+                    {(!canRecordInterim || !payoutRules.hold) && <p>{payoutRules.blockedReason || payoutRules.helperText}</p>}
                     {openPayouts}
                 </div>}
             </section>
@@ -267,8 +267,8 @@ export default function EventIncomeStatement({
                 {settlement.subaccountPayouts.length > 0 && <SubaccountPayoutCheck key={key}
                     client={client} session={session} scopeId={scopeId} eventId={eventId} />}
                 <OrganiserPayments settlement={settlement} disabled={exporting} onRemove={canRecordInterim ? reviewRemoval : undefined} />
-                {canRecordInterim && data.hold && <div className="ap-settlement-actions"><p role="status">{data.hold}</p></div>}
-                {canRecordInterim && !data.hold && <EventInterimPayoutForm key={key} disabled={exporting}
+                {canRecordInterim && payoutRules.hold && <div className="ap-settlement-actions"><p role="status">{payoutRules.hold}</p></div>}
+                {canRecordInterim && !payoutRules.hold && <EventInterimPayoutForm key={key} disabled={exporting}
                     onReview={draft => setPayoutReview({ key, client, draft })} />}
             </section>
         </div>

@@ -86,7 +86,7 @@ test('Admin reconciles entry sales and records completed organiser transfers aga
             auth: { getUser: async () => ({ data: { user: { id: 'actor', email: 'actor@example.test' } } }) },
             rpc(name) {
                 if (name === 'event_settlement_status') return { data: [{
-                    event_id: 42, stage: 'Complete', days: 2, sapa: true, hold: window.hold || null,
+                    event_id: 42, stage: 'Complete', days: 0, sapa: true, hold: window.hold || null,
                     signed_at: window.hold ? null : '2025-12-02T09:00:00Z',
                 }] };
                 if (name === 'event_finance_overview_source') return { data: structuredClone({
@@ -185,11 +185,14 @@ test('Admin reconciles entry sales and records completed organiser transfers aga
     const platformStatement = await page.$(balance);
     await page.evaluate(() => {
         window.platform = false;
+        window.record.end_date = '2025-12-02';
+        Date.now = () => Date.parse('2025-12-02T15:00:00+02:00');
         window.record.organiser_interim_payments[0].request_id = 'processed';
         window.show('org:club');
     });
     await page.waitForFunction(node => !node.isConnected, {}, platformStatement);
     await waitBalance('R3799,00');
+    assert.match(await page.$eval('.ap-settlement-actions', node => node.textContent), /full available balance/);
     assert.equal(await page.$(form), null);
     assert.equal(await page.$('.ap-organiser-payments button'), null);
     await page.evaluate(() => { window.platform = true; window.show(); });
