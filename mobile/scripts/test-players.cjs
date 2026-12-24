@@ -87,7 +87,20 @@ test('player profile defaults rank and points to the SAPA main doubles ranking',
  ] }).rank, '2');
  assert.equal(players.sapaMainRanking({ category: "Men's Open", rankings: aidan.rankings.slice(0, 1) }), null);
 });
-const { profileRanking } = load('src/lib/profile-points.ts', {});
+const { profileRanking, sapaRankingResults } = load('src/lib/profile-points.ts', {});
+test('SAPA ranking details show 4M results once, even without provider history', () => {
+ const now = Date.parse('2026-12-24T14:00:00Z');
+ const award = { eventId:'8',divisionId:'9',eventName:'Cup',date:'2026-12-23',division:'Open',points:500,position:'1st' };
+ const base = {name:'Prior event',date:'20/12/2026',points:12,event_type:'Tournament',class:'Open',place:'5'};
+ const provider = {counted:[base],all:[base]};
+ const merged = sapaRankingResults(provider, [award,{...award,rankingScope:'mens-40-plus'}],now);
+ assert.deepEqual(Array.from(merged.counted,r=>r.points),[500,12]);
+ assert.deepEqual(Array.from(merged.all,r=>r.points),[500,12]);
+ assert.equal(sapaRankingResults(merged,[award],now).all.length,2);
+ assert.equal(sapaRankingResults(null,[award],now).counted[0].name,'Cup');
+ const old = sapaRankingResults(null,[{...award,date:'2025-12-22'}],now);
+ assert.equal(old.counted.length,0); assert.equal(old.all.length,1);
+});
 const profilePoints = (...args) => profileRanking(...args)?.points;
 test('profile totals count current confirmed awards once and preserve the published baseline', () => {
  const now = Date.parse('2026-12-18T22:30:00Z');

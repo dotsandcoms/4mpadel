@@ -137,14 +137,21 @@ export function rankedLocalPlayers(players: DirectoryPlayer[], men: RankingPlaye
   const rankings = [...men.map(r => ({ ...r, gender: 'men' as const })), ...women.map(r => ({ ...r, gender: 'women' as const }))];
   const names = new Map<string, number>();
   for (const p of players) names.set(normalizeName(p.name), (names.get(normalizeName(p.name)) || 0) + 1);
+  const byId = new Map<string, typeof rankings>();
+  for (const row of rankings) {
+    if (row.playerId) byId.set(row.playerId, [...(byId.get(row.playerId) ?? []), row]);
+  }
+  const legacy = rankings.filter(row => !row.sapaMain && !row.playerId);
   return players.map(p => {
     const local = localHubPlayer(p);
     // RankedIn can list one identity in both tables. Resolve within the
     // player's category so the second entry does not erase their national rank.
-    const categoryRankings = local.gender === 'unknown' ? rankings : rankings.filter(r => r.gender === local.gender);
-    const exact = p.rankedin_id ? categoryRankings.filter(r => r.rankedinId === String(p.rankedin_id)) : [];
-    const matchingNames = categoryRankings.filter(r => normalizeName(r.name) === normalizeName(p.name));
-    const match = exact.length === 1 ? exact[0] : !p.rankedin_id && matchingNames.length === 1 && names.get(normalizeName(p.name)) === 1 ? matchingNames[0] : undefined;
+    const scoped = (rows: typeof rankings) => local.gender === 'unknown' ? rows : rows.filter(r => r.gender === local.gender);
+    const linked = scoped(byId.get(String(p.id)) ?? []);
+    const candidates = linked.length ? linked : scoped(legacy).filter(r => p.rankedin_id
+      ? r.rankedinId === String(p.rankedin_id)
+      : names.get(normalizeName(p.name)) === 1 && normalizeName(r.name) === normalizeName(p.name));
+    const match = candidates.length === 1 ? candidates[0] : undefined;
     return { ...local, rank: match?.rank || null, rankChange: match && match.changeKnown !== false && Number.isFinite(match.change) ? match.change : null, points: match?.points ?? null, ...(match ? { gender: match.gender } : {}) };
   });
 }

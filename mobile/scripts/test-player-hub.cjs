@@ -241,6 +241,14 @@ test('a player listed in both national tables keeps the rank from their profile 
  assert.equal(rows[3].rank,2);assert.equal(rows[3].points,9000);assert.equal(rows[3].rankChange,3);
 });
 
+test('combined SAPA standings use only the verified 4M identity in Discover',()=>{
+ const players=[{id:'55',name:'Current Name',gender:'Male'},{id:'56',name:'Same Name',gender:'Male'}];
+ const linked={sapaMain:'calculated',playerId:'55',name:'Same Name',points:512,rank:129};
+ const rows=hub.rankedLocalPlayers(players,[linked],[]);
+ assert.equal(rows[0].points,512); assert.equal(rows[0].rank,129); assert.equal(rows[1].rank,null);
+ assert.equal(hub.rankedLocalPlayers(players,[{...linked,playerId:undefined}],[])[1].rank,null);
+});
+
 test('category matching preserves conservative identity and ambiguity checks',()=>{
  const women=[{rankedinId:'women-id',name:'Shared Name',rank:2,points:100,change:1}];
  const men=[{rankedinId:'men-id',name:'Shared Name',rank:500,points:5,change:-2}];

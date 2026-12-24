@@ -30,7 +30,8 @@ import { supabase } from '@/lib/supabase';
 import { eventLocation, eventWebUrl, formatEventRange } from '@/lib/home';
 import { openSitePath } from '@/lib/site';
 import { type EventDrawStatus } from '@/lib/event-draws';
-import { buildEventTeams, type RankedPlayer } from '@/lib/event-teams';
+import { buildEventTeams, fetchEventStandings, type EventStandings, type RankedPlayer } from '@/lib/event-teams';
+import { startForegroundTask } from '@/lib/foreground-task';
 import { TeamDivisionCard, TopSeedRows } from '@/components/events/event-teams';
 import { EventRichText } from '@/components/events/event-rich-text';
 import { EventLocation } from '@/components/events/event-location';
@@ -207,7 +208,27 @@ function EventContent() {
   ] : [];
   const tone = sapaTone(event?.sapa_status);
   const accent = tone.fill;
-  const teams = useMemo(() => buildEventTeams(divisions, entries, profiles), [divisions, entries, profiles]);
+  const [standings, setStandings] = useState<{ eventId: number; positions: EventStandings }>();
+  const [pointsError, setPointsError] = useState(false);
+  const teamTab = tab === 'Players' || tab === 'Overview' ? tab : null;
+  const eventId = event?.id;
+  useFocusEffect(useCallback(() => {
+    if (!teamTab || !eventId || !entries.length || !profiles.length || loading) return;
+    let live = true;
+    const stop = startForegroundTask(async () => {
+      try {
+        const positions = await fetchEventStandings(supabase, entries, profiles);
+        if (!live) return;
+        setStandings({ eventId, positions });
+        setPointsError(false);
+      } catch {
+        if (live) setPointsError(true);
+      }
+    }, 60_000);
+    return () => { live = false; stop(); };
+  }, [teamTab, eventId, entries, profiles, loading]));
+  const positions = standings && standings.eventId === eventId ? standings.positions : null;
+  const teams = useMemo(() => buildEventTeams(divisions, entries, profiles, positions), [divisions, entries, profiles, positions]);
   const pendingPayment = registrations.some(r => r.payment_status !== 'paid' && Number(divisions.find(d => d.id === r.division_id)?.entry_fee || 0) > 0);
   const posterUrl = event?.poster_image_url || event?.custom_image_url;
   const hasSapa = !!event?.sapa_status && event.sapa_status !== 'None';
@@ -330,6 +351,7 @@ function EventContent() {
           {media && !eventAlbum && <EventMedia key={event.id} event={event} album={null} onAction={runAction} />}
 
         </>}
+        {tab === 'Players' && pointsError && <Notice title="SAPA points could not be refreshed" onRetry={load} />}
         {tab === 'Players' && <>{publicError ? <LightEmpty title="Players could not load" text={publicError} /> : !event.is_manual ? <LightButton label="View entry list on website" onPress={() => void runAction(() => openSitePath(`/calendar/${event.slug || event.id}?tab=players`, { forceBrowser: true }))} /> : teams.length ? teams.map(group => <TeamDivisionCard key={group.division.id} group={group} />) : <LightEmpty title="No players yet" text="Registered players will appear here." />}</>}
         {(tab === 'Draws' || restrictedMatches) && <>
           {loading ? <ActivityIndicator accessibilityLabel={restrictedResults ? 'Loading published results' : 'Loading published draws'} color={loadingBlue} /> : drawError ? <LightEmpty title="Tournament draws unavailable" text={drawError} /> : <>

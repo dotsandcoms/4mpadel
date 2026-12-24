@@ -14,7 +14,7 @@ function setup({ row = event, profiles = [], divisions = [], entries = [], provi
   const draws = load('src/lib/event-draws.ts');
   const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
   const api = load('src/lib/event-documents.ts', {
-    './supabase': { supabase: { rpc: async (name, args) => { calls.push([name, args]); return { data: rpcData, error: rpcError }; } } },
+    './supabase': { supabase: { rpc: async (name, args) => { calls.push([name, args]); return name === 'get_public_sapa_main_standings' && !rpcData ? { error: {code:'PGRST202'} } : { data: rpcData, error: rpcError }; } } },
     './events': { fetchEvent: async () => row, fetchEventPlayerRankings: async () => { calls.push('profiles'); return profiles; }, fetchDivisions: async () => divisions, fetchPublicEntries: async () => entries },
     './event-teams': teams, './event-draws': draws, './sapa-main-ranking': sapa,
   }, { fetch: async url => { calls.push(url); const match = Object.entries(provider).find(([key]) => url.includes(key)); if (!match) throw Error('Unexpected URL: ' + url); return { ok: true, json: async () => match[1] }; } });
@@ -42,6 +42,15 @@ test('manual sheets deduplicate mirrored partners by division and never include 
   assert.equal(sheet.divisions[0].teams[0].players[0].rank, 1);
   assert.ok(!JSON.stringify(sheet).includes('private@test.invalid')); assert.ok(!JSON.stringify(sheet).includes('email_hash'));
 });
+test('the manual player download uses current positions and totals from the Players tab', async () => {
+  const api = setup({ divisions:[{ id:'open', name:'Open' }], entries:[{id:'e',division_id:'open',full_name:'Zareef Minty'}],
+    profiles:[{id:55,name:'Zareef Minty',gender:'Male',nationality:'ZA',rankings:ranking(1045,12)}],
+    rpcData:{ category:'men',edition:'2026-12-21',publication:'calculated',rows:[{playerId:'55',name:'Zareef Minty',rank:129,points:512}] } });
+  const team = (await api.fetchEventEntrySheet(1,now)).divisions[0].teams[0];
+  assert.equal(team.players[0].rank,129); assert.equal(team.players[0].points,512);
+  assert.equal(team.players[0].country,'ZA'); assert.equal(team.total,512);
+});
+
 test('entry sheets never borrow SAPA points from duplicate names or a mismatched provider ID', () => {
   const api = setup(), profiles = [{ id: 1, name: 'Same', rankedin_id: 'R1', rankings: ranking(1, 1000) }, { id: 2, name: 'Same', rankedin_id: 'R2', rankings: ranking(2, 900) }];
   assert.equal(api.sheetPlayer('Same', profiles).points, null);

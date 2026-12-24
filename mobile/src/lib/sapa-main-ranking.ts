@@ -1,7 +1,7 @@
 /** National summary statistics must never use the editable active-ranking fields. */
 export type SapaPlayer = { rankings?: unknown; gender?: unknown; category?: unknown };
 type Row = Record<string, unknown>;
-type SapaMainCategory = 'men' | 'women';
+export type SapaMainCategory = 'men' | 'women';
 export type SapaMainPosition = { category: SapaMainCategory; rank: number; points: number };
 export type SapaMainRanking = { row: Row; label: 'SAPA Men-Main' | 'SAPA Women-Main'; gender: SapaMainCategory; rank: number | null; points: number | null };
 const text = (value: unknown) => String(value ?? '').trim().toLowerCase();
@@ -121,4 +121,43 @@ export function recalculatedSapaMainPosition(playerId: string, category: SapaMai
   const row = record(response);
   if (row?.category !== category || !editionDate(row.edition)) return undefined;
   return rankingPosition(playerId, category, row);
+}
+
+type Standing = {
+  playerId?: string; rankedinId?: string; participantId?: string;
+  name: string; rank: number; points: number; change?: number | null;
+};
+type Standings = { category: SapaMainCategory; edition: string; revision?: number; publication: 'reviewed' | 'calculated'; rows: Standing[] };
+type StandingsClient = {
+  rpc(name: 'get_public_sapa_main_standings', args: { p_category: SapaMainCategory; p_player_ids?: string[] }):
+    PromiseLike<{ data: unknown; error: { code?: string } | null }>;
+};
+
+/** An empty reviewed roster is authoritative. Only an older backend lacks this RPC. */
+export async function readSapaMainStandings(client: StandingsClient, category: SapaMainCategory, playerIds?: string[]): Promise<Standings | null> {
+  const { data, error } = await client.rpc('get_public_sapa_main_standings', {
+    p_category: category, ...(playerIds && { p_player_ids: playerIds }),
+  });
+  if (error?.code === 'PGRST202') return null;
+  const board = data as Standings | null;
+  const unavailable = new Error('SAPA standings are temporarily unavailable.');
+  if (error || board?.category !== category || !editionDate(board.edition)
+    || !['reviewed', 'calculated'].includes(board.publication) || !Array.isArray(board.rows)
+    || (board.publication === 'reviewed' && (!Number.isSafeInteger(board.revision) || !board.revision || board.revision < 1))) throw unavailable;
+  const exactId = (id: unknown) => typeof id === 'string' && /^[1-9]\d*$/.test(id);
+  const requested = playerIds && new Set(playerIds);
+  const seen = new Set<string>();
+  for (const row of board.rows) {
+    if (!row || typeof row.name !== 'string' || !row.name.trim()
+      || !Number.isSafeInteger(row.rank) || row.rank < 1 || !Number.isFinite(row.points) || row.points < 0
+      || (row.playerId != null && !exactId(row.playerId)) || (row.participantId != null && !exactId(row.participantId))
+      || (row.rankedinId != null && (typeof row.rankedinId !== 'string' || !row.rankedinId.trim()))
+      || (row.change != null && !Number.isSafeInteger(row.change))
+      || (!row.playerId && (!row.participantId || board.publication === 'reviewed'))
+      || (requested && (!row.playerId || !requested.has(row.playerId)))) throw unavailable;
+    const key = row.playerId ? '4m:' + row.playerId : 'participant:' + row.participantId;
+    if (seen.has(key)) throw unavailable;
+    seen.add(key);
+  }
+  return board;
 }

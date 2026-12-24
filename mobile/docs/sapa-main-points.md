@@ -1,4 +1,4 @@
-# SAPA summary identity — 9 November 2026
+# SAPA Main points
 
 All national player summary ranks/points resolve together from SAPA ranking 15809,
 Men-Main (ranking type 3, age group 82) or Women-Main (type 4, age group 83), doubles.
@@ -26,9 +26,23 @@ summary evidence.
 - Explicitly labelled ranking histories, event points awards, league table scores,
   live-match scores and FIP statistics retain their own source and meaning.
 
-The projection reads ranking records already stored in the same player request;
-it adds no per-player RankedIn calls. The large player directory continues to use
-its existing shared SAPA standings rather than downloading every ranking history.
+## Standings and event entries
+
+Apply `20261224191817_sapa_main_standings.sql` before releasing the app update.
+The `get_public_sapa_main_standings` RPC uses the reviewed edition when available.
+Otherwise it shares the profile calculation, combining the complete provider
+edition with confirmed 4M awards. Ties share a rank. Only an unchanged provider
+position can retain its provider movement. The profile RPC keeps its existing
+arguments and response for installed versions.
+
+Rankings searches the full category and linked public profile names before
+pagination. Events request public player IDs in one batch per category after
+matching the registrations to unambiguous profiles. The server filters the list
+after assigning national ranks. Manual entry sheets use the same totals.
+
+The app refreshes visible standings on focus, foreground, pull-to-refresh and
+every minute. The existing server job refreshes confirmed award sources every
+five minutes. A failed refresh keeps the last successful result on screen.
 
 Validation includes the SA Grand Tour / SAPA main points mix-up, women listed in
 both main tables, numeric/string/legacy rows, malformed and contradictory records,

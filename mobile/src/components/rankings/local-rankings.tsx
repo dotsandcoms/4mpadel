@@ -1,12 +1,14 @@
 import { trackEvent } from '@/lib/analytics';
 import { useAnalyticsSearch } from '@/hooks/use-analytics-search';
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { startForegroundTask } from '@/lib/foreground-task';
 import { ActivityIndicator, FlatList, Modal, Pressable, ScrollView, TextInput, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
 import { Image } from 'expo-image';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { EventText as Text, EventIcon, Fade, WebsiteHeader } from '@/components/events/website-ui';
 import { RankingDetails } from '@/components/rankings/ranking-details';
-import { attachRankingProfiles, categoriesFor, fetchRankingProfiles, fetchRankings, organisations, type RankingPlayer } from '@/lib/rankings';
+import { attachRankingProfiles, categoriesFor, fetchRankingProfiles, fetchRankings, organisations, searchRankings, type RankingPlayer } from '@/lib/rankings';
 import { fetchPublishedFederationBranding } from '@/lib/federation-branding';
 import { supabase } from '@/lib/supabase';
 import { rankingDivisions, rankingTiers } from '@/lib/website/ranking-tiers';
@@ -18,8 +20,8 @@ import { loadingBlue } from '@/theme/tokens';
 const muted='#65726B', selection='#386018';
 export function LocalRankings({ embedded = false, query = '', gender = 'men', mens40 = false, onScroll, renderFollow }: { embedded?: boolean; query?: string; gender?: string; mens40?: boolean; renderFollow?: (playerId: string) => ReactNode; onScroll?: (event: NativeSyntheticEvent<NativeScrollEvent>) => void }){
  const safe=useSafeAreaInsets();const bottom=useTabScenePadding();const list=useRef<FlatList<RankingPlayer>>(null);
- const [org,setOrg]=useState(SAPA_RANKINGS_ORG);const [categoryIndex,setCategoryIndex]=useState(0);const [mainTab,setMainTab]=useState('Rankings');const [search,setSearch]=useState('');const [page,setPage]=useState(1);const [showOrgs,setShowOrgs]=useState(false);const [players,setPlayers]=useState<RankingPlayer[]>([]);const [profiles,setProfiles]=useState<Awaited<ReturnType<typeof fetchRankingProfiles>>>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [reload,setReload]=useState(0);const [selected,setSelected]=useState<RankingPlayer|null>(null);
- const categories=categoriesFor(org, mens40 || !embedded);
+ const [org,setOrg]=useState(SAPA_RANKINGS_ORG);const [categoryIndex,setCategoryIndex]=useState(0);const [mainTab,setMainTab]=useState('Rankings');const [search,setSearch]=useState('');const [requestedPage,setPage]=useState(1);const [showOrgs,setShowOrgs]=useState(false);const [players,setPlayers]=useState<RankingPlayer[]>([]);const [profiles,setProfiles]=useState<Awaited<ReturnType<typeof fetchRankingProfiles>>>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [reload,setReload]=useState(0);const [selected,setSelected]=useState<RankingPlayer|null>(null);
+ const categories=useMemo(() => categoriesFor(org, mens40 || !embedded), [org, mens40, embedded]);
  const category=(mens40 ? categories.find(row => row.id === MENS_40_CATEGORY.id)
    : categories[embedded ? (gender === 'women' ? 1 : 0) : categoryIndex]) || categories[0];
  const activeSearch=embedded?query:search;
@@ -34,11 +36,39 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', me
  }, [embedded, org, reload]);
  const rankingLogo = org === 15809 && sapaLogoUrl ? { uri: sapaLogoUrl } : org === 16317 ? require('@/assets/images/BrollLogo.png') : null;
  useEffect(()=>{setPage(1); if (embedded) setMainTab('Rankings');},[query,gender,mens40,embedded]);
- useEffect(()=>{let live=true;fetchRankingProfiles().then(p=>{if(live)setProfiles(p);}).catch(()=>{});return()=>{live=false;};},[]);
- useEffect(()=>{let live=true;setLoading(true);setError('');setPlayers([]);fetchRankings(org,category).then(rows=>{if(live)setPlayers(rows);}).catch(()=>{if(live)setError('Rankings could not be loaded. Please try again.');}).finally(()=>{if(live)setLoading(false);});return()=>{live=false;};},[org,category.id,reload]);
+ useEffect(()=>{let live=true;fetchRankingProfiles().then(p=>{if(live)setProfiles(p);}).catch(()=>{});return()=>{live=false;};},[reload]);
+ const scope = useRef('');
+ useFocusEffect(useCallback(() => {
+   const key = org + '/' + category.id;
+   if (scope.current !== key) {
+     scope.current = key;
+     setPlayers([]);
+     setSelected(null);
+     setError('');
+   }
+   setLoading(true);
+   let live = true;
+   const stop = startForegroundTask(async () => {
+     try {
+       const updated = await fetchRankings(org, category);
+       if (!live) return;
+       setPlayers(updated);
+       setError('');
+     } catch {
+       if (live) setError('Rankings could not be refreshed. Please try again.');
+     } finally {
+       if (live) setLoading(false);
+     }
+   }, 60_000);
+   return () => { live = false; stop(); };
+ }, [org, category, reload]));
  const enriched=useMemo(()=>attachRankingProfiles(players,profiles),[players,profiles]);
+ const selectedRow = selected && enriched.find(row => row.id === selected.id);
  const rankingLabel=category.id===MENS_40_CATEGORY.id ? `SAPA ${category.label}` : org===15809?`SAPA ${category.type===4?'Women':'Men'}-Main`:`${organisations.find(o=>o.id===org)?.label} · ${category.label}`;
- const filtered=useMemo(()=>enriched.filter(p=>p.name.toLowerCase().includes(activeSearch.trim().toLowerCase())),[enriched,activeSearch]);const pages=Math.max(1,Math.ceil(filtered.length/20));const rows=filtered.slice((page-1)*20,page*20);
+ const filtered = useMemo(() => searchRankings(enriched, activeSearch), [enriched, activeSearch]);
+ const pages = Math.max(1, Math.ceil(filtered.length / 20));
+ const page = Math.min(pages, requestedPage);
+ const rows = filtered.slice((page - 1) * 20, page * 20);
  useAnalyticsSearch(activeSearch, filtered.length, 'rankings', !loading && !error);
  const tableOffset=useRef(0);
  const movePage=(n:number)=>{setPage(n);list.current?.scrollToOffset({offset:tableOffset.current,animated:true});};
@@ -69,12 +99,12 @@ export function LocalRankings({ embedded = false, query = '', gender = 'men', me
  <View onLayout={e=>{tableOffset.current=e.nativeEvent.layout.y;}} />
  {category.id === MENS_40_CATEGORY.id && !loading && players.length > 0 && !players[0].mens40Combined &&
   <Text accessibilityRole="text" style={{paddingHorizontal:16,paddingBottom:12,color:muted}}>Showing SAPA standings. New 4M awards are pending verification.</Text>}
- {loading?<ActivityIndicator style={{padding:30}} color={loadingBlue}/>:error?<Pressable onPress={()=>setReload(x=>x+1)} style={{padding:24}}><Text>{error}</Text><Text style={{color:"#386018",marginTop:12}}>Retry</Text></Pressable>:!filtered.length?<Text style={{padding:24,color:muted}}>{activeSearch.trim()?`No players found matching “${activeSearch.trim()}”.`:'No rankings available for this category.'}</Text>:null}</>}
+ {loading&&!players.length?<ActivityIndicator style={{padding:30}} color={loadingBlue}/>:error?<Pressable onPress={()=>setReload(x=>x+1)} style={{padding:24}}><Text>{error}</Text><Text style={{color:"#386018",marginTop:12}}>Retry</Text></Pressable>:!filtered.length?<Text style={{padding:24,color:muted}}>{activeSearch.trim()?`No players found matching “${activeSearch.trim()}”.`:'No rankings available for this category.'}</Text>:null}</>}
  </>}
  renderItem={({item:p})=><LocalRankingRow player={p} rankingLabel={rankingLabel} onPress={()=>setSelected(p)} iconOnlyFollow={!renderFollow} follow={p.profile ? renderFollow ? renderFollow(String(p.profile.id)) : <LocalFollowButton playerId={String(p.profile.id)} name={p.name} iconOnly /> : null} />}
  ListFooterComponent={mainTab==='Rankings'&&!loading&&filtered.length>0?<View style={{padding:20,gap:12}}><Text style={{fontSize:11,color:muted,textAlign:'center'}}>Showing {(page-1)*20+1}–{Math.min(page*20,filtered.length)} of {filtered.length} players</Text><View style={{flexDirection:'row',justifyContent:'center',gap:8}}><PageButton label="‹" disabled={page===1} onPress={()=>movePage(page-1)}/>{Array.from({length:Math.min(pages,5)},(_,i)=>Math.max(1,Math.min(page-2,pages-4))+i).map(n=><PageButton key={n} label={String(n)} selected={page===n} onPress={()=>movePage(n)}/>)}<PageButton label="›" disabled={page===pages} onPress={()=>movePage(page+1)}/></View></View>:null}/>
  <Modal visible={showOrgs} transparent animationType="slide" onRequestClose={()=>setShowOrgs(false)}><View style={{flex:1,justifyContent:'flex-end',backgroundColor:'#0009'}}><Pressable style={{flex:1}} accessibilityLabel="Close organisation selector" onPress={()=>setShowOrgs(false)}/><View style={{backgroundColor:'#FFFFFF',padding:24,paddingBottom:safe.bottom+24,borderTopLeftRadius:24,borderTopRightRadius:24,gap:12}}><Text style={{fontSize:18,marginBottom:8}}>Ranking organisation</Text>{organisations.map(o=><Pressable key={o.id} onPress={()=>selectOrganisation(o.id)} style={{paddingVertical:16,flexDirection:'row',justifyContent:'space-between'}}><Text style={{fontSize:14}}>Official {o.label} Rankings</Text>{o.id===org&&<EventIcon name="checkmark"/>}</Pressable>)}</View></View></Modal>
- {selected&&<RankingDetails player={selected} age={category.age} onClose={()=>setSelected(null)}/>}</View>;
+ {selectedRow&&<RankingDetails player={selectedRow} age={category.age} onClose={()=>setSelected(null)}/>}</View>;
 }
 function PageButton({label,disabled,selected,onPress}:{label:string;disabled?:boolean;selected?:boolean;onPress:()=>void}){return <Pressable accessibilityRole="button" accessibilityLabel={label === '‹' ? 'Previous page' : label === '›' ? 'Next page' : `Page ${label}`} accessibilityState={{ selected: !!selected, disabled: !!disabled }} disabled={disabled} onPress={onPress} style={{width:44,height:44,alignItems:'center',justifyContent:'center',borderRadius:8,backgroundColor:selected?selection:'#16251f0d',opacity:disabled?.3:1}}><Text style={{color:selected?'#FFFFFF':'#16251F',fontSize:13}}>{label}</Text></Pressable>;}
 
