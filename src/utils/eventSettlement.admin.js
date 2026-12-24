@@ -354,23 +354,7 @@ export function buildEventSettlements({ events = [], registrations = [], partici
     });
 }
 
-export function eventPayoutRequestLimit(event, settlement, now = Date.now()) {
-    const remainingDue = positive(settlement.dueToOrg);
-    const totalDue = positive(settlement.dueBeforeInterim);
-    const firstRequestCap = Math.floor(Math.round(totalDue * 100) / 2) / 100;
-    const endDay = String(event.end_date || event.start_date || '').slice(0, 10);
-    const eventEnded = now > new Date(`${endDay}T23:59:59.999+02:00`).getTime();
-    const hasFirstPartial = settlement.interimPaid > 0;
-    let blockedReason = settlement.issues[0] || '';
-    if (!blockedReason && remainingDue <= 0) blockedReason = 'Nothing due to organiser yet';
-    if (!blockedReason && settlement.availableForPayout <= 0) blockedReason = 'No payout available while refunds or credits are reserved';
-    if (!blockedReason && !eventEnded && hasFirstPartial) blockedReason = 'First partial payment already recorded. The remaining balance can be requested after the event ends.';
-    const maxRequestable = blockedReason ? 0 : Math.min(remainingDue, settlement.availableForPayout, eventEnded ? remainingDue : firstRequestCap);
-    return { remainingDue, totalDue, firstRequestCap, eventEnded, hasFirstPartial, interimPaid: settlement.interimPaid,
-        maxRequestable, phase: eventEnded ? 'final' : 'first', blockedReason, canRequest: maxRequestable > 0,
-        helperText: eventEnded ? 'The event has ended. You can request the remaining available balance.'
-            : 'First payout request is limited to 50% of the amount due. The remaining balance can be requested after the event ends.' };
-}
+export { eventPayoutRequestLimit } from './registrationFinance.js';
 
 /** Read actual gateway evidence in bounded batches; never changes ledger or registration rows. */
 export async function loadEventCashVerification(client, eventId, { includeLegacyEntries = false } = {}) {

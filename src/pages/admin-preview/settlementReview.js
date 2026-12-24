@@ -1,5 +1,6 @@
 import { eventTier } from './eventManagerData.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
+import { organiserPayoutLimit } from '../../utils/registrationFinance.js';
 
 export const eventStages = ['Upcoming', 'Live', 'Complete', 'Cancelled', 'Archive', 'Check dates'];
 export const sapaStages = ['Complete – In Review', 'Complete – Pending Payout', 'Complete – Paid'];
@@ -37,6 +38,15 @@ export async function loadSettlementStates(client, eventIds, signal) {
     if (ids.some(id => !results.has(id))) throw new Error('Missing settlement checks. Refresh before paying.');
   }
   return results;
+}
+
+export async function loadSettlementState(client, eventId, signal) {
+  const id = Number(eventId);
+  return (await loadSettlementStates(client, [id], signal)).get(id);
+}
+
+export function payoutRequestRules(state, settlement) {
+  return organiserPayoutLimit(settlement, state?.stage === 'Complete', payoutHold(state));
 }
 
 export function payoutHold(state) {

@@ -1,4 +1,4 @@
-import { calculateEventSettlement, eventPayoutRequestLimit, loadEventCashVerification } from '../../utils/eventSettlement.admin.js';
+import { calculateEventSettlement, loadEventCashVerification } from '../../utils/eventSettlement.admin.js';
 import { clearOverviewCache } from '../../utils/eventFinanceOverviewCache.js';
 import { fetchAllRows } from '../../utils/fetchAllRows.js';
 import { isActivePayoutRequest } from '../../utils/organisationBanking.js';
@@ -6,7 +6,7 @@ import { organisationBanking } from './reviewOrganisationBanking.js';
 import { verifyCalendarPlatformActor } from './calendarRecordActions.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
 
-import { loadSettlementStates, payoutHold } from './settlementReview.js';
+import { loadSettlementState, loadSettlementStates, payoutHold, payoutRequestRules } from './settlementReview.js';
 
 const PAYOUT_ADMIN_EMAIL = 'markstillerman@gmail.com';
 const accountRoles = ['owner', 'admin'];
@@ -58,9 +58,9 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
   const { data: event, error: eventError } = await eventPromise;
   signal?.throwIfAborted();
   if (eventError || !event || event.organisation_id !== organisationId || Number(event.id) !== id) throw new Error('This event is unavailable for this organisation.');
-  const [{ data: recorded, error }, checks] = await Promise.all([
+  const [{ data: recorded, error }, state] = await Promise.all([
     client.rpc('event_finance_overview_source', { p_event_ids: [id] }),
-    loadSettlementStates(client, [id], signal),
+    loadSettlementState(client, id, signal),
   ]);
   signal?.throwIfAborted();
   if (error || recorded?.events?.length !== 1 || Number(recorded.events[0].id) !== id
@@ -72,13 +72,10 @@ export async function loadPayoutSettlement(client, organisationId, eventId, sign
   if (!verification.complete) throw new Error('Paystack verification is incomplete. Refresh before requesting a payout.');
   const snapshot = { ...event, ...recorded.events[0] };
   const settlement = calculateEventSettlement({ ...recorded, event: snapshot, verification });
-  const rules = eventPayoutRequestLimit(snapshot, settlement);
-  const state = checks.get(id);
-  const hold = payoutHold(state);
+  const rules = payoutRequestRules(state, settlement);
   const historical = snapshot.finance_managed === true && state?.stage === 'Complete' && state.days > 0
     && state.draws === 0 && !state.finished_at && [null, 'results', 'rankedin', 'signoff'].includes(state.hold);
-  return { event: snapshot, settlement, hold, historical, rules: hold
-    ? { ...rules, blockedReason: hold, helperText: '', maxRequestable: 0, canRequest: false } : rules };
+  return { event: snapshot, settlement, hold: rules.hold, historical, rules };
 }
 
 // A historical transfer is a ledger entry only. Never route it through

@@ -24,6 +24,7 @@ const tables={calendar:[event],event_registrations:[reg('a'),reg('b'),reg('c'),r
 if(window.__extraDivision)tables.tournament_divisions.push({id:'mixed',event_id:1,name:'Mixed',entry_fee:450});
 window.__tables=tables;window.__writes=[];
 export const supabase={async rpc(name,args){
+ if(name==='event_settlement_status')return {data:[{event_id:1,stage:'Complete',days:0,sapa:false,hold:null}]};
  if(name==='find_registration_partner')return {data:[{id:'new-player',name:'New Player',email:'new@example.com'}]};
  if(name==='can_add_event_dummy_players'){
   window.__dummyAccessChecks=(window.__dummyAccessChecks||[]).concat(args.p_event_id);
@@ -79,7 +80,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); fs.rmSync(temporary, { recursive: true, force: true }); });
 
-async function open({ extraDivision = false, allowDummyPlayers = false } = {}) {
+async function open({ extraDivision = false, allowDummyPlayers = false, now } = {}) {
     const page = await browser.newPage();
     await page.setViewport({ width: 1600, height: 1100 });
     await page.setContent('<!doctype html><html><body style="background:#0a0a0a"><div id="root"></div></body></html>');
@@ -87,10 +88,11 @@ async function open({ extraDivision = false, allowDummyPlayers = false } = {}) {
     const css = fs.existsSync(assets) ? fs.readdirSync(assets).find(name => /^index-.*\.css$/.test(name)) : null;
     if (css) await page.addStyleTag({ content: fs.readFileSync(path.join(root, 'dist/assets', css), 'utf8') });
     page.on('pageerror', error => { throw error; });
-    await page.evaluate(({ extraDivision, allowDummyPlayers }) => {
+    await page.evaluate(({ extraDivision, allowDummyPlayers, now }) => {
+        if (now) Date.now = () => Date.parse(now);
         window.__extraDivision = extraDivision;
         window.__allowDummyPlayers = allowDummyPlayers;
-    }, { extraDivision, allowDummyPlayers });
+    }, { extraDivision, allowDummyPlayers, now });
     await page.addScriptTag({ path: output });
     await page.waitForFunction(() => document.body.textContent.includes('R 940,00'));
     return page;
@@ -153,6 +155,18 @@ test('Add Player saves a name-only dummy registration with no payment token', as
         assert.equal(entry.pay_token, null);
         assert.match(entry.email, /@dummy\.4mpadel\.invalid$/);
         assert.deepEqual(await page.evaluate(() => window.__dummyAccessChecks), [1, 1]);
+    } finally { await page.close(); }
+});
+
+test('the legacy payout dialog offers the remaining balance immediately after same-day completion', async () => {
+    const page = await open({ now: '2026-10-02T15:00:00+02:00' });
+    try {
+        await page.evaluate(() => { crypto.randomUUID ??= () => '00000000-0000-4000-8000-000000000001'; });
+        await clickText(page, 'Request Payout');
+        const field = '[aria-label="Request payout"] input[type=number]';
+        await page.waitForSelector(field, { timeout: 5000 });
+        assert.deepEqual(await page.$eval(field, input => [input.max, input.value]), ['940', '940']);
+        assert.doesNotMatch(await page.$eval('[aria-label="Request payout"]', node => node.textContent), /50%/);
     } finally { await page.close(); }
 });
 

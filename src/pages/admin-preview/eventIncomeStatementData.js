@@ -5,7 +5,7 @@ import { buildEventIncomeWorkbookPayload, formatEventIncomePaymentStatus, getEve
 import { formatRegistrationLicenseLabel } from '../../utils/registrationLicense.js';
 import { resolveRegistrationDivision } from '../../utils/registrationDivision.js';
 import { verifyEventOperationAccess } from './eventOperationAccess.js';
-import { loadSettlementStates, payoutHold } from './settlementReview.js';
+import { loadSettlementState } from './settlementReview.js';
 import { loadClubFees } from './nativeClubLeagueFees.js';
 
 const normalEmail = value => String(value || '').trim().toLowerCase();
@@ -32,10 +32,12 @@ async function verifyStatementAccess({ client, session, scopeId, eventId, signal
 export async function loadEventIncomeStatement({ client, session, scopeId, eventId, signal }) {
     const { platform } = await verifyStatementAccess({ client, session, scopeId, eventId, signal });
     const id = Number(eventId);
-    const [record, result] = await Promise.all([
+    const [record, result, settlementState] = await Promise.all([
         scopeCalendarQuery(client.from('calendar')
             .select('id,event_name,organiser_name,organiser_email,start_date,end_date,is_manual,is_league,organisation_id,club_id').eq('id', id), scopeId).single(),
         client.rpc('event_finance_overview_source', { p_event_ids: [id] }),
+        // Allow the statement to load even if payout eligibility is unavailable.
+        loadSettlementState(client, id, signal).catch(() => null),
     ]);
     signal?.throwIfAborted();
     const data = result.data;
@@ -51,10 +53,8 @@ export async function loadEventIncomeStatement({ client, session, scopeId, event
     signal?.throwIfAborted();
     buildFinanceAllocations(registrations, payments, refunds);
     const settlement = calculateEventSettlement({ event, registrations, divisions, payments, refunds });
-    const hold = platform && scopeId === 'all'
-        ? await loadSettlementStates(client, [id], signal).then(states => payoutHold(states.get(id))).catch(() => payoutHold(null)) : '';
     signal?.throwIfAborted();
-    return { platform, event, hold, registrations, divisions, payments, refunds, settlement, licenses: data.licenses || [] };
+    return { platform, event, settlementState, registrations, divisions, payments, refunds, settlement, licenses: data.licenses || [] };
 }
 
 export async function checkEventSubaccountPayouts({ client, session, scopeId, eventId, signal }) {

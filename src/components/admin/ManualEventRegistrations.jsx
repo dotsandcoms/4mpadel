@@ -40,7 +40,8 @@ import EventActivityLog from './EventActivityLog';
 import { logEventActivity } from '../../utils/eventActivityLog';
 import { parseEventDate } from '../../utils/eventEntryFee';
 import { findFinancePayment, buildFinanceAllocations, loadEventRefunds } from '../../utils/eventFinanceReconciliation';
-import { calculateEventSettlement, loadEventCashVerification, collectionBucket, collectionRecipient, eventPayoutRequestLimit } from '../../utils/eventSettlement';
+import { calculateEventSettlement, loadEventCashVerification, collectionBucket, collectionRecipient } from '../../utils/eventSettlement';
+import { loadSettlementState, payoutRequestRules as getPayoutRequestRules } from '../../pages/admin-preview/settlementReview.js';
 import { fetchAllRows } from '../../utils/fetchAllRows';
 import { downloadEventFinanceWorkbook } from '../../utils/eventFinanceExport';
 import { eventFeeBps, eventRefundFeeBps, eventFeeLedgerRows, formatEventFee, registrationFinanceAmounts } from '../../utils/registrationFinance';
@@ -264,6 +265,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [payoutVerification, setPayoutVerification] = useState(false);
     const [payoutRequestId, setPayoutRequestId] = useState(null);
     const [payoutRefresh, setPayoutRefresh] = useState(0);
+    const [settlementState, setSettlementState] = useState(null);
     const payoutDialogRef = useRef(null);
     const payoutSendingRef = useRef(false);
     payoutSendingRef.current = requestingPayout;
@@ -478,16 +480,18 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             .eq('status', 'processing')
             .lt('created_at', abandonCutoff);
 
-        const [regRes, payRes, divRes, eventRes] = await Promise.all([
+        const [regRes, payRes, divRes, eventRes, state] = await Promise.all([
             fetchAllRows(() => supabase.from('event_registrations').select('*').eq('event_id', event.id).order('id', { ascending: true })).then(data => ({ data })),
             fetchAllRows(() => supabase.from('payments').select('*').eq('event_id', event.id).order('id', { ascending: true })).then(data => ({ data })),
             fetchAllRows(() => supabase.from('tournament_divisions').select('*').eq('event_id', event.id).order('id', { ascending: true })).then(data => ({ data })),
             supabase.from('calendar').select('organiser_interim_payments,event_organiser_fees(rate_bps,refund_rate_bps)').eq('id', event.id).maybeSingle(),
+            loadSettlementState(supabase, event.id).catch(() => null),
         ]);
         for (const result of [regRes, payRes, divRes, eventRes]) {
             if (result.error) throw new Error(result.error.message);
         }
         if (!eventRes.data) throw new Error('Event finances are unavailable. Reload the event.');
+        setSettlementState(state);
         setEventFee({ id: event.id, bps: eventFeeBps(eventRes.data), refundBps: eventRefundFeeBps(eventRes.data) });
         interimSnapshot.current = eventRes.data.organiser_interim_payments ?? null;
         setInterimPayments(eventRes.data.organiser_interim_payments || []);
@@ -2697,10 +2701,11 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     }, [incomeStatementRows, statementSearch]);
 
     const payoutRequestRules = useMemo(() => {
-        const rules = eventPayoutRequestLimit(event || {}, overviewStats);
+        const state = Number(settlementState?.event_id) === Number(event?.id) ? settlementState : null;
+        const rules = getPayoutRequestRules(state, overviewStats);
         if (loading || financeLoadError) return { ...rules, canRequest: false, blockedReason: financeLoadError || 'Wait for finance records to finish loading' };
         return rules;
-    }, [event, overviewStats, loading, financeLoadError]);
+    }, [event?.id, settlementState, overviewStats, loading, financeLoadError]);
 
     const maxPayoutRequest = payoutRequestRules.maxRequestable;
 
@@ -2771,17 +2776,18 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         }
         setRequestingPayout(true);
         try {
-            const [latestRegistrations, latestPayments, latestDivisions, latestEvent] = await Promise.all([
+            const [latestRegistrations, latestPayments, latestDivisions, latestEvent, latestState] = await Promise.all([
                 fetchAllRows(() => supabase.from('event_registrations').select('*').eq('event_id', event.id).order('id', { ascending: true })),
                 fetchAllRows(() => supabase.from('payments').select('*').eq('event_id', event.id).order('id', { ascending: true })),
                 fetchAllRows(() => supabase.from('tournament_divisions').select('*').eq('event_id', event.id).order('id', { ascending: true })),
                 supabase.from('calendar').select('*, event_organiser_fees(rate_bps,refund_rate_bps)').eq('id', event.id).single(),
+                loadSettlementState(supabase, event.id),
             ]);
             if (latestEvent.error) throw latestEvent.error;
             const latestRefunds = await loadEventRefunds(supabase, latestRegistrations, latestPayments);
             const current = calculateEventSettlement({ event: latestEvent.data, registrations: latestRegistrations,
                 payments: latestPayments, divisions: latestDivisions, refunds: latestRefunds });
-            const currentRules = eventPayoutRequestLimit(latestEvent.data, current);
+            const currentRules = getPayoutRequestRules(latestState, current);
             if (!currentRules.canRequest || amount > currentRules.maxRequestable) {
                 await load();
                 throw new Error(currentRules.blockedReason || 'The available payout changed. Review the refreshed event balance.');
@@ -2807,16 +2813,16 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                     eventId: event.id,
                     action: 'payout_requested',
                     category: 'FINANCE',
-                    summary: `Payout requested: ${fmtR(amount)} (${payoutRequestRules.phase === 'first' ? 'first request ≤50%' : 'final balance'}; ${fmtR(overviewStats.dueToOrg)} currently due)`,
+                    summary: `Payout requested: ${fmtR(amount)} (${currentRules.phase === 'first' ? 'first request ≤50%' : 'final balance'}; ${fmtR(current.dueToOrg)} currently due)`,
                     details: {
                         amountRequested: amount,
-                        maxRequestable: maxPayoutRequest,
-                        requestPhase: payoutRequestRules.phase,
-                        dueToOrganiser: overviewStats.dueToOrg,
-                        collected: overviewStats.collected4M,
-                        refunded: overviewStats.entryFeesRefunded,
-                        commission: overviewStats.commission,
-                        interimPaid: overviewStats.interimPaid,
+                        maxRequestable: currentRules.maxRequestable,
+                        requestPhase: currentRules.phase,
+                        dueToOrganiser: current.dueToOrg,
+                        collected: current.collected4M,
+                        refunded: current.entryFeesRefunded,
+                        commission: current.commission,
+                        interimPaid: current.interimPaid,
                     },
                 });
             } catch (_) { /* non-blocking */ }
@@ -3550,11 +3556,8 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                                 {!payoutRequestRules.canRequest && payoutRequestRules.blockedReason && overviewStats.dueToOrg > 0 && (
                                                     <p className="text-[10px] text-amber-400 mt-2">{payoutRequestRules.blockedReason}</p>
                                                 )}
-                                                {payoutRequestRules.canRequest && payoutRequestRules.phase === 'first' && (
-                                                    <p className="text-[10px] text-gray-500 mt-2">First request capped at 50% · remaining balance after the event</p>
-                                                )}
-                                                {payoutRequestRules.canRequest && payoutRequestRules.phase === 'final' && (
-                                                    <p className="text-[10px] text-gray-500 mt-2">Event ended · full remaining balance can be requested</p>
+                                                {payoutRequestRules.canRequest && (
+                                                    <p className="text-[10px] text-gray-500 mt-2">{payoutRequestRules.helperText}</p>
                                                 )}
                                             </div>
                                             <button
@@ -3569,7 +3572,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                             </button>
                                         </div>
                                         <p className="text-[10px] text-gray-500">
-                                            First payout request is limited to 50% of the amount due. The remaining balance can be requested after the event ends. Record interim payments when partial settlements are made.
+                                            Record interim payments when partial settlements are made.
                                         </p>
                                     </div>
                                 </motion.div>
