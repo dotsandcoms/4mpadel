@@ -2,7 +2,7 @@
 savepoint private_planning;
 reset role;
 \ir ../../supabase/migrations/20261217113902_private_tournament_scheduling.sql
-\ir ../../supabase/migrations/20261229163500_atomic_court_time_extensions.sql
+\ir ../../supabase/migrations/20261229165438_atomic_court_time_extensions.sql
 delete from public.tournament_schedules where event_id=947810;
 update public.tournament_confirmations set configuration='{"format":"knockout"}' where event_id=947810;
 insert into public.event_play_days(event_id,play_date,start_time,end_time,courts_count,match_duration_minutes,minimum_break_minutes)
