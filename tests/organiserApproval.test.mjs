@@ -475,6 +475,44 @@ test('host builders route Bronze and Silver for review and the quick event banne
   assert.deepEqual(errors, []);
 });
 
+test('Men’s 40+ shows its own standings while retaining the selected SAPA points scale', { timeout: 35000 }, async t => {
+  const { page, step, errors } = await openHostBuilder(t, { platform: true });
+  await page.evaluate(() => {
+    window.full.setForm(form => ({ ...form, sapa_status: 'Gold', start_date: '2027-01-17' }));
+    const key = window.full.divisions[0]._key;
+    window.full.updateDivision(key, { name: 'Masters', gender: 'Men', age_category: '40+',
+      ranking_tier_id: 'gold', ranking_category: '1' });
+    window.full.setExpandedDivisionKey(key);
+  });
+  await page.waitForFunction(() => window.full.divisions[0].age_category === '40+');
+  await page.evaluate(() => window.showBuilder(true));
+  await step('Divisions');
+  const scale = 'button[aria-label="Points scale"]';
+  await page.waitForSelector(scale);
+  assert.match(await page.$eval('body', el => el.innerText), /Men’s 40\+ only/);
+  assert.equal(await page.$eval(scale, el => el.textContent), 'Open');
+  await page.click(scale);
+  await stepOption('Advanced');
+  await page.evaluate(() => window.showBuilder(false));
+  await page.waitForFunction(() => window.full.divisions[0].ranking_category === '2');
+  const saved = await page.evaluate(() => window.full.divisionRecord(window.full.divisions[0], 0));
+  assert.deepEqual([saved.gender, saved.age_category, saved.ranking_category], ['Men', '40+', 2]);
+  await page.evaluate(() => window.showBuilder(true));
+  for (const [field, value] of [['Gender', 'Mixed'], ['Gender', 'Men'], ['Age category', 'Open']]) {
+    await page.click('button[aria-label="' + field + '"]');
+    await stepOption(value);
+    const isForty = value === 'Men';
+    await page.waitForSelector(isForty ? scale : 'button[aria-label="Ranking category"]');
+    assert.equal(await page.evaluate(() => document.body.innerText.includes('Men’s 40+ only')), isForty);
+  }
+  assert.deepEqual(errors, []);
+
+  async function stepOption(text) {
+    await page.evaluate(text => [...document.querySelectorAll('.is-open [role="option"]')]
+      .find(option => option.textContent === text).click(), text);
+  }
+});
+
 test('a host selects a separate SAPA category for each division before sending the private draft', { timeout: 35000 }, async t => {
   const { page, errors, step } = await openHostBuilder(t);
   await page.waitForFunction(() => window.full.federations.length);
