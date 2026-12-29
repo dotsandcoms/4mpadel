@@ -5,7 +5,7 @@ import { rankedinEventId } from './event-draws';
 import { resolveSapaMainRanking } from './sapa-main-ranking';
 
 export type SheetPlayer = { name: string; country: string | null; rank: number | null; points: number | null };
-export type EntrySheet = { eventName: string; dates: string; generatedAt: string; registrationClosesAt: string; divisions: { name: string; teams: { position: number; players: SheetPlayer[]; total: number | null }[] }[] };
+export type EntrySheet = { eventName: string; dates: string; generatedAt: string; registrationClosesAt: string; divisions: { name: string; rankingLabel?: string; teams: { position: number; players: SheetPlayer[]; total: number | null }[] }[] };
 export type PointsSheet = { eventName: string; updatedAt: string | null; divisions: { name: string; rows: { position: string; players: string[]; points: number }[] }[] };
 const text = (value: unknown) => typeof value === 'string' ? value.trim() : '';
 const record = (value: unknown): Record<string, any> => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, any> : {};
@@ -66,9 +66,9 @@ export async function fetchEventEntrySheet(eventId: number, now = new Date()): P
   let divisions: EntrySheet['divisions'];
   if (event.is_manual) {
     const [classes, entries] = await Promise.all([fetchDivisions(event.id), fetchPublicEntries(event.id)]);
-    const positions = await fetchEventStandings(supabase, entries, profiles);
+    const positions = await fetchEventStandings(supabase, classes, entries, profiles);
     divisions = buildEventTeams(classes, entries, profiles, positions).map(group => ({
-      name: group.division.name,
+      name: group.division.name, rankingLabel: group.rankingLabel,
       teams: group.teams.map((team, index) => ({
         position: index + 1, total: team.total,
         players: team.players.map(player => ({
