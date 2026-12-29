@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, MapPin, RefreshCw, Trophy, Check, Circle, ChevronRight } from 'lucide-react';
 import { createTournamentClient, tournamentSessionId } from './rpcClient';
+import { createImpersonatedEventClient } from './impersonatedEventClient.js';
 import { activeDivisions, canReviewTournamentFinish, defaultSettings, PUBLISHED, tournamentWorkflow } from './utils/tournament/workflow';
 import { visibleWorkspaces, defaultWorkspace, CAPABILITIES, ROLE_PRESETS, tournamentDivisionForLink } from './utils/tournament/permissions';
 import { addEventPlayDay, buildEventPlayDays } from './utils/nativeDrawScheduler';
@@ -40,34 +41,39 @@ export default function TournamentWorkspace(props) {
     const userId = props.session?.user?.id;
     const sessionId = tournamentSessionId(props.session);
     const scopeId = props.scopeId || 'all';
-    const eventId = params.get('event');
+    const { id: impersonatedId, organisationId: impersonatedOrganisationId, checkAccess } = props.impersonatedEvent || {};
+    const eventId = impersonatedId || params.get('event');
     const hostEventId = props.hostEvent?.id;
     const hostOrganisationId = props.hostEvent?.organisationId;
     const verified = props.verifiedEventList;
     const initialEvents = !eventId && !props.hostEvent && userId && scopeId === 'all' && verified?.userId === userId
         && verified.scopeId === scopeId && isTournamentList(verified.events) ? verified.events : null;
-    const context = useMemo(() => ({ active: true, generation: ++contextGeneration }), [raw, userId, sessionId, scopeId, eventId, hostEventId, hostOrganisationId, props.refreshRevision, initialEvents]);
+    const context = useMemo(() => ({ active: true, generation: ++contextGeneration }), [raw, userId, sessionId, scopeId, eventId, hostEventId, hostOrganisationId, impersonatedId, impersonatedOrganisationId, checkAccess, props.refreshRevision, initialEvents]);
     useLayoutEffect(() => { context.active = true; return () => { context.active = false; }; }, [context]);
+    const operationClient = useMemo(() => impersonatedId ? createImpersonatedEventClient(raw, {
+        id: impersonatedId, organisationId: impersonatedOrganisationId, checkAccess,
+    }, scopeId, () => context.active) : raw, [raw, impersonatedId, impersonatedOrganisationId, checkAccess, scopeId, context]);
+    const operationScope = impersonatedId ? 'all' : scopeId;
     const client = useMemo(() => {
-        if (raw.rpc) return createTournamentClient(raw, {
-            userId, sessionId, scopeId, isCurrent: () => context.active,
+        if (operationClient.rpc) return createTournamentClient(operationClient, {
+            userId, sessionId, scopeId: operationScope, isCurrent: () => context.active,
             hostEvent: hostEventId ? { id: hostEventId, organisationId: hostOrganisationId } : undefined,
         });
         return Object.fromEntries(Object.entries(raw).map(([name, operation]) => [name, (...args) => {
             if (!['list', 'load'].includes(name) && !context.active) throw new Error('Tournament context changed. No further changes were sent.');
             return operation(...args);
         }]));
-    }, [raw, userId, sessionId, scopeId, hostEventId, hostOrganisationId, context]);
-    const rankingAccess = props.canAwardRankingPoints && userId && scopeId === 'all' && !hostEventId && raw.from
-        ? { client: raw, session: props.session, scopeId } : undefined;
-    const reviewAccess = rankingAccess || (hostEventId && userId && raw.rpc && scopeId === 'org:' + hostOrganisationId
-        ? { client: raw, session: props.session, scopeId } : undefined);
+    }, [raw, operationClient, userId, sessionId, operationScope, hostEventId, hostOrganisationId, context]);
+    const rankingAccess = props.canAwardRankingPoints && userId && operationScope === 'all' && !hostEventId && operationClient.from
+        ? { client: operationClient, session: props.session, scopeId: operationScope } : undefined;
+    const reviewAccess = !impersonatedId && (rankingAccess || (hostEventId && userId && raw.rpc && scopeId === 'org:' + hostOrganisationId
+        ? { client: raw, session: props.session, scopeId } : undefined));
     return <TournamentController reviewAccess={reviewAccess} key={context.generation} {...props} client={client} rankingAccess={rankingAccess} initialEvents={initialEvents} />;
 }
-function TournamentController({ client, reviewAccess, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, renderEventMessages, renderEventHelp, hostEvent, returnHref, rankingAccess, initialEvents }) {
+function TournamentController({ client, reviewAccess, onPlayer, demo = false, canBuildEvents = false, onCreateEvent, onEditEvent, renderEventMessages, renderEventHelp, hostEvent, impersonatedEvent, returnHref, rankingAccess, initialEvents }) {
     const [params, setParams] = useSearchParams();
-    const eventId = hostEvent?.id || params.get('event');
-    const canOpenRankingQueue = Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
+    const eventId = impersonatedEvent?.id || hostEvent?.id || params.get('event');
+    const canOpenRankingQueue = !impersonatedEvent && Boolean(rankingAccess) && typeof client.listRankingHandoffs === 'function';
     const canOpenRankingSetup = canOpenRankingQueue && typeof onEditEvent === 'function';
     const rankingQueueOpen = !eventId && canOpenRankingQueue && params.get('workspace') === 'ranking-points';
     const rankingSetupOpen = !eventId && canOpenRankingSetup && params.get('workspace') === 'ranking-setup';
@@ -167,7 +173,8 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
     const canMessage = !demo && typeof renderEventMessages === 'function';
     const eventHelp = !demo && data?.event && renderEventHelp?.(data.event);
     const availableTabs = visibleWorkspaces([...caps, ...(hostResults ? ['results'] : []), ...(hostScoring ? ['access'] : [])], canMessage, Boolean(eventHelp));
-    const tabs = hostEvent ? availableTabs.filter(([id]) => hostTabs.includes(id)) : availableTabs;
+    const tabs = hostEvent ? availableTabs.filter(([id]) => hostTabs.includes(id))
+        : impersonatedEvent ? availableTabs.filter(([id]) => !['access', 'finances'].includes(id)) : availableTabs;
     const fallback = hostEvent ? 'overview' : defaultWorkspace(caps);
     const requested = params.get('workspace') || fallback;
     const workspace = tabs.some(([id]) => id === requested) ? requested : fallback;
@@ -237,7 +244,7 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
         {!data || !eventId ? <>
             <header className="tm-header"><div className="tm-between"><div><p className="eyebrow">4M Padel / Operations</p><h1>{hostEvent ? 'Draw preparation' : 'Tournament Manager'}</h1>{!hostEvent && <p className="muted" style={{ margin: '10px 0 24px' }}>Prepare the field. Plan the courts. Run the tournament.</p>}</div><Trophy size={32} color="var(--tm-accent)" /></div></header>
             <main className="tm-body tm-stack">
-                {hostEvent && <Link className="tm-back" to={returnHref}>Back to event draws</Link>}
+                {returnHref && <Link className="tm-back" to={returnHref}>Back to event draws</Link>}
                 {error && <div role="alert" className="tm-notice">{error}</div>}
                 {eventId ? (loading && <p role="status">Loading this tournament…</p>) : <>
                 {(canOpenRankingQueue || (canBuildEvents && onCreateEvent)) && <div className="tm-actions">
@@ -258,7 +265,7 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
             </main>
         </> : <>
             <header className="tm-header">
-                <div className="tm-header-top"><Link className="tm-back" to={hostEvent ? returnHref : href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{hostEvent ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.canPlanSchedule ? 'done' : '')}>{tournamentPhase}</span></div>
+                <div className="tm-header-top"><Link className="tm-back" to={returnHref || href(null, null, null)}><ArrowLeft size={13} style={{ display: 'inline', marginRight: 5 }} />{returnHref ? 'Back to event draws' : 'All tournaments'}</Link><span className={'tm-status ' + (workflow.canPlanSchedule ? 'done' : '')}>{tournamentPhase}</span></div>
                 <div className="tm-between tm-event-heading">
                     <div className="tm-event-identity">
                         <span className="tm-event-art">{data.event.custom_image_url ? <img src={data.event.custom_image_url} alt="" /> : <Trophy size={24} />}</span>

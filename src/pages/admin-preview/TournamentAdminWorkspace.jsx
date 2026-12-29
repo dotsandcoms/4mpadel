@@ -6,7 +6,7 @@ import CreateEventDialog from './CreateEventDialog.jsx';
 const QuickPlayerDrawer = lazy(() => import('./QuickPlayerDrawer'));
 
 // Calendar owns event setup; Tournament Manager owns its deployed tm_* workflow.
-export default function TournamentAdminWorkspace({ client, session, scopeId, refreshRevision, playerAccess, canBuildEvents, hostEvent, returnHref, verifiedEventList, renderEventMessages, renderEventHelp }) {
+export default function TournamentAdminWorkspace({ client, session, scopeId, refreshRevision, playerAccess, canBuildEvents, hostEvent, impersonatedEvent, returnHref, verifiedEventList, renderEventMessages, renderEventHelp }) {
   const [playerId, setPlayerId] = useState(null);
   const [editor, setEditor] = useState(null);
   const [revision, setRevision] = useState(0);
@@ -16,7 +16,7 @@ export default function TournamentAdminWorkspace({ client, session, scopeId, ref
   };
   return <>
     <TournamentWorkspace onPlayer={playerAccess ? setPlayerId : undefined} client={client} session={session} scopeId={scopeId} refreshRevision={`${refreshRevision}:${revision}`}
-      canBuildEvents={canBuildEvents} canAwardRankingPoints={canBuildEvents} hostEvent={hostEvent} returnHref={returnHref}
+      canBuildEvents={canBuildEvents} canAwardRankingPoints={canBuildEvents || Boolean(impersonatedEvent)} hostEvent={hostEvent} impersonatedEvent={impersonatedEvent} returnHref={returnHref}
       verifiedEventList={verifiedEventList} renderEventMessages={renderEventMessages} renderEventHelp={renderEventHelp}
       onCreateEvent={canBuildEvents ? () => setEditor({ mode: 'create' }) : undefined}
       onEditEvent={canBuildEvents ? (event, options) => setEditor({ mode: 'edit', event, ...options }) : undefined}/>

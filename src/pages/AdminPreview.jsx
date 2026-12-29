@@ -1838,6 +1838,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
     && String(activeEvent?.id) === String(focusEventId) && activeEvent.is_manual
     && activeEvent.organisation_id && scope?.id === `org:${activeEvent.organisation_id}` && scopedHost);
   const canPrepareHostDraw = isScopedHostEvent && !activeEvent.cancelled_at && activeEvent.event_status !== 'cancelled';
+  const impersonatedTournament = canPrepareHostDraw && scopedHost.status === 'approved'
+    && acting && !acting.expired && acting.userId === userId && operator?.role === 'super_admin';
   const canMessageEvents = !localFixture && session?.user?.id && canOpen('messaging');
   const renderEventMessages = canMessageEvents ? event => (
     <Suspense fallback={<RecordLoading label="Loading event messages…"/>}>
@@ -1934,7 +1936,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   else if (page === 'event' && queryParams.get('action') === 'host-draw') content = canPrepareHostDraw
     ? <TournamentAdminWorkspace
       playerAccess={canOpen('players') && !localFixture ? { permissions, canManageLicences: canOpen('licenses') } : undefined} client={supabase} session={session} scopeId={scope.id} refreshRevision={playerRefresh} returnHref={hostDrawReturn}
-      hostEvent={{ id: activeEvent.id, organisationId: activeEvent.organisation_id, registrationClosesAt: activeEvent.registration_closes_at }}
+      hostEvent={impersonatedTournament ? undefined : { id: activeEvent.id, organisationId: activeEvent.organisation_id, registrationClosesAt: activeEvent.registration_closes_at }}
+      impersonatedEvent={impersonatedTournament ? { id: activeEvent.id, organisationId: activeEvent.organisation_id, checkAccess: playerWorkspace.checkPlayerAccess } : undefined}
       renderEventMessages={renderEventMessages} renderEventHelp={renderEventHelp} />
     : <WorkspaceRecovery title="Host tournament access is required">
       Choose an active 4M event owned by your selected organisation, then open Draws.

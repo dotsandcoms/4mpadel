@@ -15,14 +15,16 @@ const divisionId = 'open-doubles';
 const drawId = 'published-draw';
 const organisationId = 'approved-host';
 const organiser = ['organiser', 'outside'].includes(scenario);
-const scopeId = scenario === 'outside' ? 'org:outside' : organiser ? 'org:' + organisationId : 'all';
+const impersonating = scenario.startsWith('impersonated-');
+const scopeId = scenario === 'outside' ? 'org:outside' : organiser || impersonating ? 'org:' + organisationId : 'all';
 const user = { id: 'fictional-operator' };
 const session = { user, access_token: 'fake.' + btoa(JSON.stringify({ session_id: 'current-session' })) + '.fake' };
 const stamp = '2035-06-19T10:00:00Z';
 const draw = { id: drawId, event_id: eventId, division_id: divisionId, draw_kind: 'main',
-    format: scenario === 'rotation' ? 'americano' : 'knockout', status: 'published',
+    format: scenario === 'rotation' ? 'americano' : scenario === 'impersonated-score' ? 'group_only' : 'knockout', status: 'published',
     updated_at: stamp, generated_at: stamp, published_at: stamp, scoring_rules: {
         preparation_revision: scenario === 'legacy' ? null : 8, ranking_source: 'active',
+        ...(scenario === 'impersonated-score' ? { sets_to_win: 1 } : {}),
     } };
 const registrations = [
     { id: 'reg-one', full_name: 'Avery Fixture', email: 'avery@example.test', partner_name: 'Drew Fixture', partner_email: 'drew@example.test' },
@@ -34,7 +36,8 @@ const confirmation = {
     review: { excluded: [], exceptions: {}, seeds: registrations.map(row => row.id) },
 };
 const matches = [
-    { id: 'match-one', draw_id: drawId, stage: 'knockout', status: scenario === 'started' ? 'in_progress' : 'scheduled',
+    { id: 'match-one', draw_id: drawId, stage: scenario === 'impersonated-score' ? 'group' : 'knockout',
+        status: scenario === 'started' ? 'in_progress' : scenario === 'impersonated-score' ? 'pending' : 'scheduled',
         round_number: 1, entry_one_id: 'pair-a', entry_two_id: 'pair-b', updated_at: stamp },
     { id: 'match-bye', draw_id: drawId, stage: 'knockout', status: 'walkover', result_type: 'walkover',
         round_number: 1, bracket_position: 2, entry_one_id: 'pair-a',
@@ -44,12 +47,14 @@ const projected = ['delegated-platform', 'projection-without-marker'].includes(s
 const event = { id: eventId, event_name: 'Fictional nationals rehearsal', start_date: '2035-06-19', end_date: '2035-06-21' };
 const snapshot = {
     event: projected ? event : { ...event, is_manual: true, is_visible: scenario !== 'private',
-        sanction_status: 'approved', organisation_id: organisationId, event_status: 'active' },
+        sanction_status: 'approved', organisation_id: scenario === 'impersonated-host-mismatch' ? 'another-host' : organisationId,
+        event_status: 'active' },
     divisions: [{ id: divisionId, name: "Men's Open", is_active: true, license_required: false }],
     draws: [draw, ...(scenario === 'linked' ? [{ ...draw, id: 'linked-plate', draw_kind: 'silver' }] : [])],
     entries: [{ id:'pair-a', draw_id: drawId, team_name:'Fictional Pair A' }, { id:'pair-b', draw_id: drawId, team_name:'Fictional Pair B' }],
     matches, registrations, confirmations: [confirmation], finalisations: scenario === 'finalised' ? [{ division_id: divisionId }] : [],
-    capabilities: ['draws', 'players', 'seeds', 'results', ...(!organiser && scenario !== 'scorer' ? ['corrections'] : [])],
+    capabilities: ['draws', 'players', 'seeds', 'results', ...(!organiser && scenario !== 'scorer' ? ['corrections'] : []),
+        ...(impersonating ? ['access', 'finance'] : [])],
     players: [], sets: scenario === 'scores' ? [{ match_id: 'match-one', set_number: 1 }] : [],
     standings: [], settings: {}, playDays: [],
     ...(scenario === 'projection-without-marker' ? {} : { tournamentFinish: { finishedAt: null } }),
@@ -63,9 +68,31 @@ const mock = {
         getClaims: async () => ({ data: { claims: { sub: user.id, role: 'authenticated',
             session_id: window.changedSession ? 'different-session' : 'current-session' } } }),
     },
+    from(table) {
+        if (!impersonating || table !== 'calendar') throw Error('Unexpected fixture table: ' + table);
+        const filters = {};
+        const request = {
+            select: () => request,
+            eq(column, value) { filters[column] = value; return request; },
+            abortSignal: () => request,
+            async maybeSingle() {
+                window.scopeReads.push(filters);
+                const matches = String(filters.id) === String(eventId) && filters.organisation_id === organisationId;
+                return { data: matches ? { id: eventId, is_manual: true, cancelled_at: null, event_status: 'active' } : null };
+            },
+        };
+        return request;
+    },
     async rpc(name, args) {
         window.calls.push([name, args]);
         if (name === 'tm_snapshot' || name === 'tm_host_schedule') return { data: structuredClone(snapshot) };
+        if (scenario === 'impersonated-score' && name === 'tm_record_reviewed_result') {
+            const updatedAt = '2035-06-19T10:15:00Z';
+            snapshot.matches = [{ ...matches[0], status: 'completed', winner_entry_id: 'pair-a', result_type: 'played',
+                result_summary: [1, 0], updated_at: updatedAt }, matches[1]];
+            snapshot.sets = [{ match_id: 'match-one', set_number: 1, entry_one_games: 6, entry_two_games: 3 }];
+            return { data: { eventId: '17', drawId, matchId: 'match-one', status: 'completed', winnerEntryId: 'pair-a', updatedAt } };
+        }
         if (name === 'tm_review_unstarted_draw_reopening') {
             if (scenario === 'old-backend') return { error: { code: 'PGRST202' } };
             if (scenario === 'server-denied') return { error: { code: '42501', message: 'Current event corrections access is required.' } };
@@ -83,10 +110,18 @@ const mock = {
         throw Error('Unexpected fixture request: ' + name);
     },
 };
-const route = (organiser ? '/admin/event?event=17&action=host-draw' : '/admin/tournaments?event=17') + '&workspace=draws&division=' + divisionId;
+const route = (organiser || impersonating ? '/admin/event?event=17&action=host-draw' : '/admin/tournaments?event=17') + '&workspace=draws&division=' + divisionId;
+const impersonatedEvent = impersonating ? {
+    id: eventId, organisationId,
+    async checkAccess(signal) {
+        window.accessChecks += 1;
+        if (signal?.aborted || window.impersonationExpired) throw new Error('The host access changed.');
+    },
+} : undefined;
 createRoot(document.getElementById('root')).render(<MemoryRouter initialEntries={[route]}>
     <TournamentWorkspace client={mock} session={session} scopeId={scopeId}
-        hostEvent={organiser ? { id: eventId, organisationId } : undefined} returnHref="/event" />
+        hostEvent={organiser ? { id: eventId, organisationId } : undefined} impersonatedEvent={impersonatedEvent}
+        returnHref={organiser || impersonating ? '/event' : undefined} />
 </MemoryRouter>);
 `;
 
@@ -95,6 +130,9 @@ const form = recovery + ' form';
 const guidance = 'section[aria-label="Correct the reopened draw"]';
 const reviewCall = organisation => ['tm_review_unstarted_draw_reopening', { p_event: 17, p_draw: 'published-draw', p_organisation: organisation }];
 const recoveryCalls = page => page.evaluate(() => window.calls.filter(([name]) => name.includes('unstarted_draw')));
+const snapshotCalls = page => page.evaluate(() => window.calls
+    .filter(([name]) => ['tm_snapshot', 'tm_host_schedule', 'tm_host_draw_preparation'].includes(name))
+    .map(([name, args]) => [name, Number(args.p_event)]));
 const contains = (page, selector, value) => page.waitForFunction((selector, value) => document.querySelector(selector)?.textContent.includes(value),
     { polling: 50 }, selector, value);
 const action = async (page, label, selector = 'button') => {
@@ -127,9 +165,10 @@ test('Tournament Manager reviews and reopens an unstarted draw by exact event an
             page.on('request', request => request.url() === 'http://localhost/review-published-draw'
                 ? request.respond({ contentType: 'text/html', body: '<div id="root"></div>' }) : request.abort());
             await page.goto('http://localhost/review-published-draw');
-            await page.evaluate(scenario => Object.assign(window, { scenario, calls: [] }), scenario);
+            await page.evaluate(scenario => Object.assign(window, { scenario, calls: [], scopeReads: [], accessChecks: 0 }), scenario);
             await page.addScriptTag({ content: outputFiles[0].text });
             if (scenario === 'outside') await contains(page, '[role="alert"]', 'authorised organisation workspace');
+            else if (scenario === 'impersonated-host-mismatch') await page.waitForSelector('[role="alert"]');
             else {
                 await contains(page, 'h1', 'Fictional nationals rehearsal');
                 await contains(page, '[aria-label="Draw setup summary"]', 'Tournament format');
@@ -141,6 +180,7 @@ test('Tournament Manager reviews and reopens an unstarted draw by exact event an
 
     await t.test('an approved organiser reviews counts, gives a reason and generates a fresh preview', () => withFixture('organiser', async page => {
         assert.deepEqual(await recoveryCalls(page), []);
+        assert.deepEqual(await snapshotCalls(page), [['tm_host_schedule', 17]]);
         await action(page, 'Review draw reopening');
         await contains(page, form, 'Matches in this draw · 2');
         await contains(page, form, 'Court bookings to clear · 2');
@@ -177,6 +217,57 @@ test('Tournament Manager reviews and reopens an unstarted draw by exact event an
         assert.deepEqual(await recoveryCalls(page), [reviewCall(null),
             ['tm_reopen_unstarted_draw', { p_event: 17, p_draw: 'published-draw', p_organisation: null,
                 p_token: 'e'.repeat(64), p_reason: 'Correct the opening seeds.' }]]);
+    }));
+
+    await t.test('an impersonated host event uses scoped platform draw operations', () => withFixture('impersonated-platform', async page => {
+        assert.deepEqual(await snapshotCalls(page), [['tm_snapshot', 17]]);
+        const tabs = await page.$$eval('.tm-tabs a', links => links.map(link => link.textContent.trim()));
+        assert.ok(!tabs.includes('Access') && !tabs.includes('Finances'));
+        const back = await page.$eval('.tm-back', link => ({ label: link.textContent.trim(), href: link.getAttribute('href') }));
+        assert.deepEqual(back, { label: 'Back to event draws', href: '/event' });
+
+        await action(page, 'Review draw reopening');
+        await page.locator(form + ' textarea').fill('Correct the opening seeds.');
+        await action(page, 'Reopen as draft');
+        await contains(page, guidance, 'Correct the reopened draw');
+        assert.deepEqual(await recoveryCalls(page), [reviewCall(null),
+            ['tm_reopen_unstarted_draw', { p_event: 17, p_draw: 'published-draw', p_organisation: null,
+                p_token: 'e'.repeat(64), p_reason: 'Correct the opening seeds.' }]]);
+        assert.ok(await page.evaluate(() => window.accessChecks > 1 && window.scopeReads.length > 0
+            && window.scopeReads.every(filters => String(filters.id) === '17' && filters.organisation_id === 'approved-host')));
+    }));
+
+    await t.test('an impersonated workspace rejects a platform snapshot for another host', () => withFixture('impersonated-host-mismatch', async page => {
+        assert.deepEqual(await snapshotCalls(page), [['tm_snapshot', 17]]);
+        assert.equal(await page.$('.tm-tabs'), null);
+        assert.deepEqual(await recoveryCalls(page), []);
+    }));
+
+    await t.test('an impersonated host event reviews and saves a score in Results', () => withFixture('impersonated-score', async page => {
+        await action(page, 'Results', '.tm-tabs a');
+        await action(page, 'Find match');
+        await action(page, 'Enter result');
+        const scoreFields = 'dialog[open] fieldset > .ap-native-match-score-pair:first-of-type';
+        await page.locator(scoreFields + ' label:nth-child(1) input').fill('6');
+        await page.locator(scoreFields + ' label:nth-child(2) input').fill('3');
+        await action(page, 'Review result', 'dialog[open] button');
+        await contains(page, 'dialog[open] h2', 'Review match result');
+        await action(page, 'Save reviewed score', 'dialog[open] button');
+        await contains(page, '[role="status"]', 'Result saved');
+        assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name.includes('record_'))), [[
+            'tm_record_reviewed_result', { p_event: 17, p_draw: 'published-draw', p_match: 'match-one',
+                p_expected_draw: '2035-06-19T10:00:00Z', p_expected_match: '2035-06-19T10:00:00Z',
+                p_result: { kind: 'played', winner: 'pair-a', summary: [1, 0],
+                    sets: [{ games: [6, 3], tiebreak: null, duration: null, match_tiebreak: false }] } },
+        ]]);
+    }));
+
+    await t.test('expired impersonation access blocks the next draw request', () => withFixture('impersonated-expired', async page => {
+        await page.evaluate(() => { window.impersonationExpired = true; });
+        await action(page, 'Review draw reopening');
+        await contains(page, recovery + ' [role="alert"]', 'The host access changed.');
+        assert.equal(await page.$(form), null);
+        assert.deepEqual(await recoveryCalls(page), []);
     }));
 
     await t.test('platform corrections use a null organisation and stale reviews cannot advance', () => withFixture('stale', async page => {
