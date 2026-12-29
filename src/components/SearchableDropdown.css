@@ -21,3 +21,7 @@
 .ap-select-empty { padding: 12px; margin: 0; font-size: 13px; }
 .ap-select-error { margin-top: 5px; color: var(--ap-danger, #a33a30); font-size: 12px; }
 @media (forced-colors: active) { .ap-select-trigger:focus-visible, .ap-select-option.is-active { outline-color: Highlight; } }
+.ap-select-check { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--ap-line-strong, #b9c1b7); border-radius: 4px; }
+.ap-select-option[aria-selected="true"] .ap-select-check, .ap-select-footer button { background: var(--ap-accent, #174f91); border-color: var(--ap-accent, #174f91); color: white; }
+.ap-select-footer { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-top: 1px solid var(--ap-line, #d7dcd5); font-size: 13px; }
+.ap-select-footer button { padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; }
