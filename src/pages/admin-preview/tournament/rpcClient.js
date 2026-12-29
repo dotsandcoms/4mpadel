@@ -842,7 +842,10 @@ return {
     saveSchedule: (data, plan) => tournamentRpc('save_schedule', {
         p_event: data.event.id, p_expected: data.schedule?.revision || 0, p_source: data.sourceFingerprint,
         p_assignments: plan.assignments, p_fixtures: plan.fixtures,
-        p_settings: hostEvent ? hostScheduleSettings(plan.settings) : plan.settings,
+        p_settings: {
+            ...(hostEvent ? hostScheduleSettings(plan.settings) : plan.settings),
+            ...(Object.keys(plan.extensions || {}).length && { courtExtensions: plan.extensions }),
+        },
     }),
     discoverPublishedBookingChanges,
     changePublishedBooking,

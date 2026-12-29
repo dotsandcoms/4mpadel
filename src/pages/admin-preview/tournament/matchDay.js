@@ -80,8 +80,8 @@ function groupStep(data, draw, host) {
         .map(m => Date.parse(m.actual_finish || m.scheduled_end)).filter(Number.isFinite));
     const delay = Math.ceil((lastFinish + rest * 60000 - first) / 60000);
     if (delay > 0) return { kind: 'blocked', title: 'Allow the full break before the ' + opening, target: 'schedule',
-        message: 'Use Shift bookings from ' + bookedTime + ' SAST. Move the remaining matches at least ' + delay
-            + (delay === 1 ? ' minute' : ' minutes') + ' later, check closing time and publish the revised schedule. Then return here.' };
+        message: 'The ' + bookedTime + ' SAST start needs to be at least ' + delay
+            + (delay === 1 ? ' minute' : ' minutes') + ' later. Open Schedule to review the automatic fix, save the draft and publish it. Then return here.' };
     return { kind: 'review', opening, title: 'Group stage complete', message: progress + '. Check the standings and confirm the '
         + opening + ' to unlock the next matches.' + (bookedTime ? ' Play is scheduled for ' + bookedTime + ' SAST.' : '') };
 }
