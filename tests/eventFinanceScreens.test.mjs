@@ -19,11 +19,19 @@ let browser;
 const mock = `
 const reg = (id,extra={}) => ({id,event_id:1,full_name:id.toUpperCase(),email:id+'@example.com',division:'Open',division_id:'open',status:'registered',payment_status:'paid',created_at:'2026-10-01T10:00:00Z',...extra});
 const pay=(id,amount,method='paystack',recipient='4m')=>({id,event_id:1,amount,reference:method==='paystack'?'REGEV-1-'+id:'MANUAL-ADMIN-'+id,payment_type:'event_entry_fee',payment_method:method,status:'success',created_at:'2026-10-01T10:00:00Z',metadata:{registration_id:id,email:id+'@example.com',division:'Open',collection_recipient:recipient,...(method==='paystack'?{}:{source:'manual_event_admin',marked_by_admin:true,note:'Verified receipt'})}});
-const event={id:1,is_manual:true,event_name:'Reconciliation test',entry_fee:600,start_date:'2026-10-01',end_date:'2026-10-02',organiser_interim_payments:[{id:'request-1',amount:200,paid_at:'2026-10-02'}]};
+const event={id:1,organisation_id:'club',is_manual:true,event_name:'Reconciliation test',entry_fee:600,start_date:'2026-10-01',end_date:'2026-10-02',organiser_interim_payments:[{id:'request-1',amount:200,paid_at:'2026-10-02'}]};
 const tables={calendar:[event],event_registrations:[reg('a'),reg('b'),reg('c'),reg('d',{payment_status:'pending'}),reg('old',{status:'withdrawn',payment_status:'refunded'})],payments:[pay('a',600),pay('b',600,'eft'),pay('c',600,'eft','organiser'),pay('old',550)],tournament_divisions:[{id:'open',event_id:1,name:'Open',entry_fee:600}],payment_refunds:[{id:'refund-old',event_registration_id:'old',payment_id:'old',amount:550,status:'processed',metadata:{cover_type:'entry'},processed_at:'2026-10-02'}],tournament_participants:[]};
 if(window.__extraDivision)tables.tournament_divisions.push({id:'mixed',event_id:1,name:'Mixed',entry_fee:450});
 window.__tables=tables;window.__writes=[];
 export const supabase={async rpc(name,args){
+ if(name==='organisation_banking'&&args.p_org_id==='club'){
+  if(args.p_action==='summary')return {data:{saved:true,bank_name:'Bank',last_four:'1234',version:'saved-version'}};
+  if(args.p_action==='list')return {data:{requests:[]}};
+  if(args.p_action==='request'){
+   window.__payout=args.p_data;
+   return {data:{request_id:args.p_data.request_id}};
+  }
+ }
  if(name==='event_settlement_status')return {data:[{event_id:1,stage:'Complete',days:0,sapa:false,hold:null}]};
  if(name==='find_registration_partner')return {data:[{id:'new-player',name:'New Player',email:'new@example.com'}]};
  if(name==='can_add_event_dummy_players'){
@@ -158,7 +166,7 @@ test('Add Player saves a name-only dummy registration with no payment token', as
     } finally { await page.close(); }
 });
 
-test('the legacy payout dialog offers the remaining balance immediately after same-day completion', async () => {
+test('the legacy payout dialog sends the remaining balance on same-day completion after account confirmation alone', async () => {
     const page = await open({ now: '2026-10-02T15:00:00+02:00' });
     try {
         await page.evaluate(() => { crypto.randomUUID ??= () => '00000000-0000-4000-8000-000000000001'; });
@@ -167,6 +175,18 @@ test('the legacy payout dialog offers the remaining balance immediately after sa
         await page.waitForSelector(field, { timeout: 5000 });
         assert.deepEqual(await page.$eval(field, input => [input.max, input.value]), ['940', '940']);
         assert.doesNotMatch(await page.$eval('[aria-label="Request payout"]', node => node.textContent), /50%/);
+        const checkbox = '[aria-label="Request payout"] input[type=checkbox]';
+        await page.waitForSelector(checkbox, { timeout: 5000 });
+        await clickText(page, 'Send payout request');
+        assert.equal(await page.evaluate(() => window.__payout), undefined);
+        await page.click(checkbox);
+        await clickText(page, 'Send payout request');
+        await page.waitForSelector(field, { hidden: true, timeout: 5000 });
+        const request = await page.evaluate(() => window.__payout);
+        assert.equal(request.amount, 940);
+        assert.equal(request.event_id, 1);
+        assert.equal(request.expected_version, 'saved-version');
+        assert.ok(request.request_id);
     } finally { await page.close(); }
 });
 
