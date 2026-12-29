@@ -1,3 +1,5 @@
+import QuickDivisionSelect from './QuickDivisionSelect.jsx';
+import { divisionNameTaken, quickDivisionFields } from './eventDivisions.js';
 import { tournamentPolicy, prepareSapaSubmission } from './eventSapaTier.js';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
 import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
@@ -89,7 +91,7 @@ const uploadImage = async (file, folder, beforeWrite) => {
 const blankForm = {
     event_name: '', organiser_name: '', organisation_id: '', start_date: '', end_date: '', start_time: '', end_time: '',
     registration_closes_at: '', club_id: '', venue: '', address: '', city: '', indoor_outdoor: 'Indoor',
-    courts_count: '1', max_players: '8', division_name: 'Open', format: 'TBC',
+    courts_count: '1', max_players: '8', division_name: '', format: 'TBC',
     partner_requirement: 'Required', payment_method: 'platform', entry_fee: '',
     payment_bank_name: '', payment_account_name: '', payment_account_number: '', payment_branch_code: '',
     payment_reference_note: '', external_payment_url: '', require_access_code: false, access_code: '',
@@ -127,6 +129,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     const clubs = organisationBound ? organisationClubs || [] : publicClubs;
 
     const isEditing = !!editingEvent?.id;
+    const otherDivisions = existingDivisions?.filter(row => row.id !== editingEvent?._quickDivision?.id);
     const savedPaymentMethod = editingEvent?.payment_method || (editingEvent?.allow_payments === false ? 'free' : 'platform');
     const policy = tournamentPolicy(form.ranking?.name ?? editingEvent?.sapa_status, editingEvent, organisation);
     const sendRules = policy.sendRules && (editingEvent?.sapa_rules_status !== 'accepted'
@@ -167,7 +170,8 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             indoor_outdoor: source.indoor_outdoor || source.courts || 'Indoor',
             courts_count: source.courts_count != null ? String(source.courts_count) : '1',
             max_players: source.max_players != null ? String(source.max_players) : (source.max_teams_capacity != null ? String(source.max_teams_capacity) : '8'),
-            division_name: source._quickDivision?.name || 'Open',
+            division_name: source._quickDivision?.name || '',
+            savedDivisionName: source._quickDivision?.name,
             format: source.default_match_format || source._quickDivision?.format || 'TBC',
             partner_requirement: source.partner_requirement || 'Required',
             payment_method: source.payment_method || (source.allow_payments === false ? 'free' : 'platform'),
@@ -239,6 +243,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                     setForm((prev) => ({
                         ...prev,
                         division_name: data.name || prev.division_name,
+                        savedDivisionName: data.name,
                         entry_fee: data.entry_fee != null ? String(data.entry_fee) : prev.entry_fee,
                         format: data.format || prev.format,
                     }));
@@ -486,7 +491,10 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         if (targetStep === 2) {
             if (form.ranking?.tierId && ['TBC', 'Free Play'].includes(form.format)) errors.format = 'Select a competitive format for SAPA points.';
             if (form.ranking?.tierId && !form.ranking.category) errors.ranking = 'Choose the SAPA ranking category.';
-            if (!form.division_name.trim()) errors.division_name = 'Enter a division.';
+            if (!form.division_name.trim()) errors.division_name = 'Select a division.';
+            else if (form.division_name !== form.savedDivisionName && divisionNameTaken(form.division_name, otherDivisions)) {
+                errors.division_name = 'A division with this name already exists.';
+            }
             if (!form.format) errors.format = 'Choose a format.';
             if (form.payment_method !== 'free' && form.entry_fee === '') errors.entry_fee = 'Enter the entry price.';
             if (form.payment_method === 'eft' && !form.payment_bank_name.trim()) errors.payment_bank_name = 'Enter the bank name.';
@@ -656,12 +664,16 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 eventId = data.id;
             }
 
-            const division = {
+            const divisionFields = {
                 ...ranking.division,
                 ...(policy.licence != null && { license_required: policy.licence }),
-                event_id: eventId, name: form.division_name.trim(), entry_fee: fee,
+                ...quickDivisionFields(form.division_name.trim(), form.savedDivisionName),
+            };
+            const division = {
+                ...divisionFields,
+                event_id: eventId, entry_fee: fee,
                 format: form.format, entry_limit: Number(form.max_players),
-                gender: 'Mixed', scoring_point: 'golden', is_active: true, sort_order: 0,
+                scoring_point: 'golden', is_active: true, sort_order: 0,
             };
             let divisionId = editingEvent?._quickDivision?.id || null;
             if (isEditing && !divisionId && !existingDivisions) {
@@ -678,9 +690,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 await checkpoint();
                 const original = editingEvent._quickDivision;
                 const changes = existingDivisions ? {
-                    ...ranking.division,
-                    ...(policy.licence != null && { license_required: policy.licence }),
-                    name: division.name,
+                    ...divisionFields,
                     ...(form.format !== (editingEvent.default_match_format || original.format || 'TBC') && { format: division.format }),
                     ...(fee !== Number(original.entry_fee ?? editingEvent.entry_fee ?? 0) && { entry_fee: fee }),
                     ...(division.entry_limit !== Number(editingEvent.max_players ?? editingEvent.max_teams_capacity ?? 8) && { entry_limit: division.entry_limit }),
@@ -741,9 +751,9 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         event.preventDefault();
         if (mutationLock.current || failedWrite.current) return;
         const fields = new FormData(event.currentTarget);
-        const name = String(fields.get('name')).trim();
-        if (!name || existingDivisions.some(row => row.name?.trim().toLowerCase() === name.toLowerCase())) {
-            setSaveError(name ? 'A division with this name already exists.' : 'Enter a division name.');
+        const name = String(fields.get('name') || '').trim();
+        if (!name || divisionNameTaken(name, existingDivisions)) {
+            setSaveError(name ? 'A division with this name already exists.' : 'Select a division.');
             return;
         }
         mutationLock.current = true;
@@ -756,11 +766,10 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             await authorised?.verifyContinuing?.();
             const { error } = await supabase.from('tournament_divisions').insert({
                 event_id: editingEvent.id,
-                name,
+                ...quickDivisionFields(name),
                 format: fields.get('format'),
                 entry_fee: Number(fields.get('fee')),
                 entry_limit: editingEvent.max_players ?? editingEvent.max_teams_capacity ?? null,
-                gender: 'Mixed',
                 scoring_point: 'golden',
                 license_required: tournamentPolicy(editingEvent.sapa_status, editingEvent, organisation).licence
                     ?? editingEvent._quickDivision?.license_required ?? editingEvent.license_required_default ?? false,
@@ -795,7 +804,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         if (!form.start_time || !form.end_time) issues.push('Complete the event times.');
         if (!form.registration_closes_at) issues.push('Set the registration closing date.');
         if (!form.venue.trim()) issues.push('Add a venue.');
-        if (!form.division_name.trim()) issues.push('Add a division.');
+        if (!form.division_name.trim()) issues.push('Select a division.');
         if (!form.format) issues.push('Choose an event format.');
         if (!Number.isInteger(Number(form.max_players)) || Number(form.max_players) < 1) issues.push('Add a valid maximum number of players.');
         if (form.payment_method !== 'free' && form.entry_fee === '') issues.push('Add the entry price.');
@@ -867,7 +876,11 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                             {existingDivisions.map(row => <li key={row.id}>{row.name}{(row.is_active === false || row.cancelled_at) && ' (inactive)'}</li>)}
                         </ul> : <p className="mb-5 text-sm text-gray-400">No divisions yet.</p>}
                         <form onSubmit={addDivision} className="space-y-4">
-                            <div><label htmlFor="quick-add-division-name" className={labelClass}>Division name *</label><input id="quick-add-division-name" name="name" required className={inputClass} /></div>
+                            <div className="grid min-w-0 content-start">
+                                <label htmlFor="quick-add-division-name" className={labelClass}>Division name *</label>
+                                <QuickDivisionSelect id="quick-add-division-name" name="name" defaultValue=""
+                                    otherDivisions={existingDivisions} className={inputClass} />
+                            </div>
                             <div><label htmlFor="quick-add-division-format" className={labelClass}>Format *</label><select id="quick-add-division-format" name="format" defaultValue={editingEvent.default_match_format || 'TBC'} className={inputClass}>
                                 {[...new Set([...FORMATS, editingEvent.default_match_format].filter(Boolean))].map(format => <option key={format}>{format}</option>)}
                             </select></div>
@@ -998,8 +1011,15 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
 
                         {step === 2 && <div className="space-y-6">
                             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                                <div><label htmlFor="quick-event-division" className={labelClass}>{existingDivisions?.length > 1 ? 'Primary division' : 'Division'} *</label><input id="quick-event-division" value={form.division_name} onChange={(e) => update('division_name', e.target.value)} className={fieldClass('division_name')} {...fieldA11y('division_name')} />{renderFieldError('division_name')}</div>
-                                <div><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
+                                <div className="grid min-w-0 content-start">
+                                    <label htmlFor="quick-event-division" className={labelClass}>{existingDivisions?.length > 1 ? 'Primary division' : 'Division'} *</label>
+                                    <QuickDivisionSelect id="quick-event-division" searchable={previewTheme}
+                                        savedName={form.savedDivisionName} otherDivisions={otherDivisions}
+                                        value={form.division_name} onChange={e => update('division_name', e.target.value)}
+                                        className={fieldClass('division_name')} {...fieldA11y('division_name')} />
+                                    {renderFieldError('division_name')}
+                                </div>
+                                <div className="grid min-w-0 content-start"><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
                             </div>
                             {previewTheme && <div>
                                 <QuickEventSapa allowedTiers={organisation ? policy.hostTiers : null} event={editingEvent} divisionName={form.division_name} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
