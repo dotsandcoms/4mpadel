@@ -77,6 +77,8 @@ function RegistrationFlow() {
   const goStep = (value: number) => { setStep(value); scroll.current?.scrollTo({ y: 0, animated: true }); };
   const [divisions, setDivisions] = useState<Division[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
+  const allDivisionsRequireLicence = divisions.length > 0 && divisions.every(d => d.license_required);
+  const selectedRequiresLicence = divisions.some(d => d.license_required && selected.includes(d.id));
   const [paymentOptions, setPaymentOptions] = useState<NonNullable<Quote['entries']>>([]);
   const [paymentChoices, setPaymentChoices] = useState<Record<string, { self: boolean; partner: boolean }>>({});
   const [partnerEmail, setPartnerEmail] = useState('');
@@ -139,7 +141,12 @@ function RegistrationFlow() {
   }, [id]));
   const missingProfileFields = [!profile?.name?.trim() && 'name', !profile?.contact_number?.trim() && 'mobile number'].filter(Boolean);
   const input: CheckoutInput = { paymentIntent: reserving ? 'reserve' : 'pay', ...(payOnly ? { mode: 'pay' as const } : {}), eventId: event?.id || Number(id), divisionIds: selected, partnerEmail: partnerEmail.trim().toLowerCase(),
-    selections: event?.is_weekly ? undefined : selected.map(divisionId => ({ divisionId, ...partners[divisionId], ...(payOnly ? { payForSelf: paymentChoices[divisionId]?.self ?? false, payForPartner: paymentChoices[divisionId]?.partner ?? false } : {}) })), licenseChoice,
+    selections: event?.is_weekly ? undefined : selected.map(divisionId => ({
+      divisionId, ...partners[divisionId],
+      licenseChoice: divisions.find(d => d.id === divisionId)?.license_required ? partners[divisionId]?.licenseChoice : undefined,
+      ...(payOnly ? { payForSelf: paymentChoices[divisionId]?.self ?? false, payForPartner: paymentChoices[divisionId]?.partner ?? false } : {}),
+    })),
+    licenseChoice: selectedRequiresLicence ? licenseChoice : undefined,
     ...(!payOnly || sponsorChanged ? { tshirtLogoUrl, tshirtSponsorName } : {}), partnerTshirtLogoUrl, partnerTshirtSponsorName,
     payForSelf: payOnly && event?.is_weekly ? paymentChoices.weekly?.self : undefined,
     payForPartner: payOnly && event?.is_weekly ? paymentChoices.weekly?.partner : payForPartner, tshirtSize, partnerTshirtSize, accessGrantId: grant, isTest: __DEV__ };
@@ -149,28 +156,33 @@ function RegistrationFlow() {
     try {
       const row = await fetchEvent(id);
       setEvent(row);
-      setDivisions(row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : []);
+      const eventDivisions = row.is_manual && !row.is_weekly ? await fetchDivisions(row.id) : [];
+      setDivisions(eventDivisions);
       const email = await currentEmail();
       let restoredPartnerPayment = payForPartner;
       if (email) {
         const { player, level, levelUnavailable } = await registrationProfile(email);
         setProfile(player ? withSapaMainRanking(player) : null); setPlaytomic(level); setLevelUnavailable(levelUnavailable);
-        const { data: eligibility, error: licenseError } = await supabase.rpc('player_license_eligibility', { p_player_id: player?.id, p_event_id: row.id });
-        if (licenseError) throw licenseError;
-        setHasLicence(!!(eligibility?.full || eligibility?.temporary));
-        const { data: commerce, error: pricingError } = await supabase.from('commerce_config').select('*').eq('id', 'default').maybeSingle();
-        if (pricingError) throw pricingError;
-        const { data: season, error: seasonError } = await supabase.from('license_seasons').select('*').eq('year', eligibility?.purchase_year || Number(String(row.start_date).slice(0,4))).maybeSingle();
-        if (seasonError) throw seasonError;
-        if (commerce) { commerce.full_license_enabled = season?.sales_open === true; commerce.full_license_price = eligibility?.full_price ?? season?.price; }
-
         const options: LicenceOption[] = [];
-        for (const type of ['temporary', 'full'] as const) {
-          const prefix = type === 'full' ? 'full' : 'temp';
-          if (commerce?.[`${prefix}_license_enabled`] && (type === 'full' || (row as any).allow_temporary_license !== false)) {
-            const base = Number(commerce[`${prefix}_license_price`]);
-            options.push({ type, feePercent: Number(commerce.license_fee_percent || 0), amount: Math.round((base + Math.round(base * Number(commerce.license_fee_percent || 0)) / 100) * 100) / 100 });
+        if (eventDivisions.some(d => d.license_required)) {
+          const { data: eligibility, error: licenseError } = await supabase.rpc('player_license_eligibility', { p_player_id: player?.id, p_event_id: row.id });
+          if (licenseError) throw licenseError;
+          setHasLicence(!!(eligibility?.full || eligibility?.temporary));
+          const { data: commerce, error: pricingError } = await supabase.from('commerce_config').select('*').eq('id', 'default').maybeSingle();
+          if (pricingError) throw pricingError;
+          const { data: season, error: seasonError } = await supabase.from('license_seasons').select('*').eq('year', eligibility?.purchase_year || Number(String(row.start_date).slice(0,4))).maybeSingle();
+          if (seasonError) throw seasonError;
+          if (commerce) { commerce.full_license_enabled = season?.sales_open === true; commerce.full_license_price = eligibility?.full_price ?? season?.price; }
+
+          for (const type of ['temporary', 'full'] as const) {
+            const prefix = type === 'full' ? 'full' : 'temp';
+            if (commerce?.[`${prefix}_license_enabled`] && (type === 'full' || (row as any).allow_temporary_license !== false)) {
+              const base = Number(commerce[`${prefix}_license_price`]);
+              options.push({ type, feePercent: Number(commerce.license_fee_percent || 0), amount: Math.round((base + Math.round(base * Number(commerce.license_fee_percent || 0)) / 100) * 100) / 100 });
+            }
           }
+        } else {
+          setHasLicence(false);
         }
         setLicences(options);
         setLicenseChoice(payOnly ? undefined : options[0]?.type);
@@ -215,7 +227,10 @@ function RegistrationFlow() {
           if (!entry.divisionId) continue;
           const { data: found } = entry.partnerEmail ? await supabase.rpc('find_registration_partner', { p_email: entry.partnerEmail, p_event_id: row.id }) : { data: [] };
           const p = found?.find((p: any) => p.email?.toLowerCase() === entry.partnerEmail?.toLowerCase());
-          const { data: partnerEligibility, error: partnerPricingError } = p?.id ? await supabase.rpc('player_license_eligibility', { p_player_id: p.id, p_event_id: row.id }) : { data: null, error: null };
+          const needsLicence = eventDivisions.find(d => d.id === entry.divisionId)?.license_required;
+          const { data: partnerEligibility, error: partnerPricingError } = p?.id && needsLicence
+            ? await supabase.rpc('player_license_eligibility', { p_player_id: p.id, p_event_id: row.id })
+            : { data: null, error: null };
           if (partnerPricingError) throw partnerPricingError;
           restored[entry.divisionId] = { fullLicensePrice: partnerEligibility?.full_price == null ? undefined : Number(partnerEligibility.full_price), partnerEmail: entry.partnerEmail, partnerName: entry.partnerName || undefined, tshirtLogoUrl: entry.partnerTshirtLogoUrl, tshirtSponsorName: entry.partnerTshirtSponsorName, partnerId: p?.id, image_url: p?.image_url, activeLicence: !!(partnerEligibility?.full || partnerEligibility?.temporary), payForPartner: entry.partnerEmail && entry.partnerPaymentStatus !== 'paid' ? restoredPartnerPayment ?? true : false };
         }
@@ -419,7 +434,10 @@ function RegistrationFlow() {
         </View>
       </> : event && !loading && quote && step === 4 ? <>
         <Text style={{ color: brand.premium, fontSize: 24, fontWeight: '600' }}>Review & Pay</Text>
-        <Text style={{ color: brand.muted, lineHeight: 22 }}>{reserving ? 'Save your entry now and pay later. Required licences will be reviewed when you pay.' : 'Review your entries and fees. Registration is confirmed once payment is completed successfully.'}</Text>
+        <Text style={{ color: brand.muted, lineHeight: 22 }}>
+          {reserving ? 'Save your entry now and pay later.' : 'Review your entries and fees. Registration is confirmed once payment is completed successfully.'}
+          {reserving && selectedRequiresLicence && ' Required licences will be reviewed when you pay.'}
+        </Text>
         {payOnly && reference && <ActionButton label="Already paid? Check payment status" secondary busy={busy} onPress={verify} />}
         {quote.isTest && <Text style={{ color: brand.muted, fontSize: 12 }}>Test checkout · Changes still use the shared 4M database.</Text>}
         {!event.is_weekly && <View style={{ padding: 16, borderRadius: 16, backgroundColor: brand.elevated, flexDirection: 'row', justifyContent: 'space-between' }}><Text style={{ color: brand.muted }}>Your current SAPA Points</Text><Text style={{ color: brand.premium, fontWeight: '600' }}>{profile?.points == null ? '—' : Number(profile.points).toLocaleString('en-ZA')}</Text></View>}
@@ -451,7 +469,9 @@ function RegistrationFlow() {
           {event.is_weekly && !!partnerEmail && <SponsorDetails eventId={event.id} email={partnerEmail} name={partnerName || 'partner'} logo={partnerTshirtLogoUrl} sponsor={partnerTshirtSponsorName} allowLogo={!!event.allow_tshirt_logo_upload} allowName={!!event.allow_tshirt_sponsor_name} disabled={busy} onBusyChange={setLogoUploading} onChange={value => { if (value.tshirtLogoUrl !== undefined) setPartnerTshirtLogoUrl(value.tshirtLogoUrl); if (value.tshirtSponsorName !== undefined) setPartnerTshirtSponsorName(value.tshirtSponsorName); attempt.current = Crypto.randomUUID(); }} />}
         </View>}
         <Agreement checked={agreed} onPress={() => setAgreed(v => !v)} label="I agree to the tournament rules, code of conduct, and terms & conditions." />
-        <Agreement checked={obligations} onPress={() => setObligations(v => !v)} label="I confirm that registration is only complete once all required licence and payment obligations are met." />
+        <Agreement checked={obligations} onPress={() => setObligations(v => !v)} label={selectedRequiresLicence
+          ? 'I confirm that registration is only complete once all required licence and payment obligations are met.'
+          : 'I confirm that registration is only complete once payment obligations are met.'} />
         {needsSapa && <Agreement checked={sapaAgreed} onPress={() => setSapaAgreed(v => !v)} label="This is a SAPA sanctioned event and I agree to SAPA rules and regulations." />}
         {payOnly && !!error && <ActionButton label="Refresh outstanding amount" secondary busy={busy} onPress={() => run(async () => { const result = await invokeCheckout(input); setQuote(result.quote); setAgreed(false); attempt.current = Crypto.randomUUID(); })} />}
         <ActionButton label="Read terms" secondary onPress={() => router.push({ pathname: '/legal', params: { kind: 'terms' } })} />
@@ -466,7 +486,7 @@ function RegistrationFlow() {
       </> : event && !loading && payOnly && step === 4 ? <>
         <Notice title="Existing entry payment">Your divisions and partner details stay unchanged. Payment review will include only outstanding fees.</Notice>
         <ActionButton label="Retry payment review" busy={loading} onPress={load} />
-        <ActionButton label="Edit my profile / licence" secondary onPress={() => router.push('/edit-profile')} />
+        <ActionButton label={selectedRequiresLicence ? 'Edit my profile / licence' : 'Edit my profile'} secondary onPress={() => router.push('/edit-profile')} />
         <ActionButton label="Back to my entry" secondary onPress={() => router.replace({ pathname: "/events/[id]", params: { id: String(event.id) } })} />
       </> : event && !loading ? <>
         {event.registration_access === 'code' && !grant ? <>
@@ -493,7 +513,9 @@ function RegistrationFlow() {
               <Field label="Playtomic level" value={playtomic} onChangeText={setPlaytomic} editable={false} />
               <Text style={{ color: brand.muted, lineHeight: 21 }}>{levelUnavailable ? 'Your Playtomic level could not be loaded. You can continue without it or reopen registration to try again.' : playtomic ? 'Saved in your profile. Use Edit my profile to update it.' : 'No level saved. You can continue without one.'}</Text>
             </View>
-            <Notice title="SAPA licence status">{hasLicence ? '✓ Your SAPA licence is active.' : 'You do not have an active SAPA licence. If one is required for this tournament, add a temporary or annual licence when sales are open.'}</Notice>
+            {allDivisionsRequireLicence && (
+              <Notice title="SAPA licence status">{hasLicence ? '✓ Your SAPA licence is active.' : 'You need an active SAPA licence for this tournament. Choose a division to see your options.'}</Notice>
+            )}
             {missingProfileFields.length > 0 && <Text accessibilityRole="alert" style={{ color: brand.danger, lineHeight: 22 }}>Add your {missingProfileFields.join(' and ')} in Edit my profile to continue.</Text>}
             <ActionButton label="Continue to Division" busy={refreshingProfile} disabled={missingProfileFields.length > 0} onPress={() => goStep(2)} />
             <ActionButton label="Edit my profile" secondary disabled={refreshingProfile} onPress={() => { editingProfile.current = true; router.push('/edit-profile'); }} />
@@ -526,7 +548,7 @@ function RegistrationFlow() {
             {event.is_weekly ? <Notice title="This week’s entry">{formatMoney(entryFee(event))} per player for this event date.</Notice> : <DivisionOptions event={event} divisions={mode === 'add-partner' ? divisions.filter(d => selected.includes(d.id)) : divisions} selected={selected} registered={mode === 'pay' || mode === 'add-partner' ? [] : existingDivisionIds} values={partners} profileId={profile?.id} currentUserEmail={profile?.email} licences={licences} busy={busy} deferLicence={reserving}
               onToggle={divisionId => { if (mode === 'add-partner') return; setRegistrationEdited(true); setSelected(values => values.includes(divisionId) ? values.filter(v => v !== divisionId) : [...values, divisionId]); }}
               onChange={(divisionId, value) => { if ((partners[divisionId]?.partnerEmail || '') !== (value.partnerEmail || '')) setRegistrationEdited(true); setPartnerPayAccepted(false); setPartners(values => Object.fromEntries(Object.entries({ ...values, [divisionId]: value }).map(([key, p]) => [key, value.partnerEmail && p.partnerEmail === value.partnerEmail && value.licenseChoice ? { ...p, licenseChoice: value.licenseChoice } : p]))); }} />}
-            {!reserving && !event.is_weekly && !hasLicence && divisions.some(d => selected.includes(d.id) && d.license_required) && <LicencePicker name="You" value={licenseChoice} onChange={setLicenseChoice} options={licences} />}
+            {!reserving && selectedRequiresLicence && !hasLicence && <LicencePicker name="You" value={licenseChoice} onChange={setLicenseChoice} options={licences} />}
             {event.collect_tshirt_size && <>
               <SizePicker label="Your T-shirt size" value={tshirtSize} onChange={setTshirtSize} />
               {selected.filter(key => !!partners[key]?.partnerEmail).filter((key, index, all) => all.findIndex(k => partners[k]?.partnerEmail === partners[key]?.partnerEmail) === index).map(key => <SizePicker key={key} label={`${partners[key].partnerName} — T-shirt size`} value={partners[key].tshirtSize || ''} onChange={tshirtSize => setPartners(values => Object.fromEntries(Object.entries(values).map(([id, p]) => [id, p.partnerEmail === values[key].partnerEmail ? { ...p, tshirtSize } : p])))} />)}
