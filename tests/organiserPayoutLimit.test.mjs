@@ -17,7 +17,7 @@ test('completion releases only the balance left after prior payments and reserve
   }
 });
 
-test('an organiser can request the whole balance on the day an event completes', { timeout: 30000 }, async t => {
+test('an organiser can request the whole balance on completion without an authenticator', { timeout: 30000 }, async t => {
   const { outputFiles } = await build({
     bundle: true, write: false, platform: 'browser', jsx: 'automatic', loader: { '.css': 'empty' },
     define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"production"' },
@@ -55,14 +55,11 @@ test('an organiser can request the whole balance on the day an event completes',
     window.state = { event_id: 42, stage: 'Live', sapa: false, hold: null };
     window.requests = [];
     window.client = {
-      auth: {
-        getUser: async () => ({ data: { user: { id: 'owner' } } }),
-        mfa: {
-          listFactors: async () => ({ data: { totp: [{ id: 'factor', status: 'verified' }] } }),
-          challengeAndVerify: async () => ({ data: {} }),
-        },
-      },
-      functions: { invoke: async () => ({ data: {} }) },
+      auth: { getUser: async () => ({ data: { user: { id: 'owner' } } }) },
+      functions: { invoke: async (name, { body }) => {
+        if (name === 'send-email') window.notification = body;
+        return { data: {} };
+      } },
       from: () => ({
         select() { return this; }, eq() { return this; }, order() { return this; },
         single: () => ({ data: event }), range: () => ({ data: [event] }),
@@ -103,10 +100,13 @@ test('an organiser can request the whole balance on the day an event completes',
   async function confirm() {
     await page.click('.po-settlement input[type=checkbox]');
     await page.click('.po-settlement button[type=submit]');
-    const code = 'input[name=messaging-authenticator-code]';
-    await page.waitForSelector(code);
-    await page.type(code, '123456');
-    await page.click('[aria-label="Authenticator verification"] form button');
+    const send = '.po-banking .lw-review .ap-primary';
+    await page.waitForSelector(send);
+    assert.equal(await page.$eval(send, button => button.textContent), 'Send payout request');
+    assert.match(await page.$eval('.lw-review', panel => panel.textContent), /Bank · Account ending 1234/);
+    assert.equal(await page.$('[aria-label="Authenticator verification"]'), null);
+    assert.deepEqual(await page.evaluate(() => window.requests), []);
+    await page.click(send);
   }
   // Reopening between display and confirmation must restore the lower limit.
   await page.evaluate(() => { window.state.stage = 'Live'; });
@@ -121,6 +121,10 @@ test('an organiser can request the whole balance on the day an event completes',
   await page.waitForFunction(() => window.logged);
   assert.deepEqual(await page.evaluate(() => window.requests.map(row => row.amount)), [1900]);
   assert.equal(await page.evaluate(() => window.logged.requestPhase), 'final');
+  assert.equal(await page.evaluate(() => window.notification.template), 'organiser_payout_request');
+  assert.deepEqual(await page.evaluate(() => window.notification.variables), {
+    payoutRequestId: await page.evaluate(() => window.requests[0].id),
+  });
   await page.waitForFunction(() => document.querySelector('.po-guidance')?.textContent.includes('awaiting approval'));
   assert.equal(await page.$(amount), null);
   assert.deepEqual(errors, []);

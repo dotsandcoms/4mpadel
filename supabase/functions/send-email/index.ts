@@ -1160,8 +1160,8 @@ serve(async (req: Request) => {
       if (typeof requestId !== 'string' || !/^[0-9a-f-]{36}$/i.test(requestId)) {
         return new Response(JSON.stringify({ error: 'A saved payout request is required' }), { status: 400, headers: corsHeaders });
       }
-      // Use the caller's JWT, never the service role, to enforce organisation,
-      // requester and fresh-MFA checks in the same backend used by the UI.
+      // Use the caller's JWT so the banking RPC checks the live session,
+      // organisation access and permission to notify 4M of this pending request.
       const caller = createClient(Deno.env.get('SUPABASE_URL') ?? '', Deno.env.get('SUPABASE_ANON_KEY') ?? '', {
         global: { headers: { Authorization: authHeader || '' } }, auth: { persistSession: false },
       });

@@ -48,7 +48,6 @@ import { eventFeeBps, eventRefundFeeBps, eventFeeLedgerRows, formatEventFee, reg
 import { buildEventReceiptReport } from '../../utils/eventReceiptReport';
 import { useAdminPermissions } from '../../hooks/useAdminPermissions';
 import { formatBankingDestination, isActivePayoutRequest, organisationBanking } from '../../utils/organisationBanking';
-import BankingVerification from './BankingVerification';
 import OrganisationBankingDetails from './OrganisationBankingDetails';
 import OrganisationPayoutRequests from './OrganisationPayoutRequests';
 import CancelEventButton from './CancelEventButton';
@@ -262,7 +261,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
     const [payoutBankingError, setPayoutBankingError] = useState('');
     const [payoutRequestBlocked, setPayoutRequestBlocked] = useState('');
     const [payoutBankingConfirmed, setPayoutBankingConfirmed] = useState(false);
-    const [payoutVerification, setPayoutVerification] = useState(false);
     const [payoutRequestId, setPayoutRequestId] = useState(null);
     const [payoutRefresh, setPayoutRefresh] = useState(0);
     const [settlementState, setSettlementState] = useState(null);
@@ -279,7 +277,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             if (keyEvent.key === 'Escape') {
                 keyEvent.preventDefault(); keyEvent.stopPropagation();
                 if (!payoutSendingRef.current) {
-                    setPayoutModalOpen(false); setPayoutVerification(false); setPayoutBanking(null);
+                    setPayoutModalOpen(false); setPayoutBanking(null);
                 }
             }
             if (keyEvent.key !== 'Tab' || !payoutDialogRef.current) return;
@@ -2724,7 +2722,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         setPayoutBankingError('');
         setPayoutRequestBlocked('');
         setPayoutBankingConfirmed(false);
-        setPayoutVerification(false);
         setPayoutRequestId(crypto.randomUUID());
         setPayoutModalOpen(true);
     };
@@ -2733,7 +2730,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         if (requestingPayout) return;
         setPayoutModalOpen(false);
         setPayoutRequestAmount('');
-        setPayoutVerification(false);
         setPayoutBanking(null);
     };
 
@@ -2741,7 +2737,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         if (requestingPayout) return;
         if (payoutRequestBlocked) {
             toast.error(payoutRequestBlocked);
-            setPayoutVerification(false);
             return;
         }
         if (overviewStats.dueToOrg <= 0) {
@@ -2771,7 +2766,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
         }
         if (!event?.organisation_id || !payoutBanking?.saved || !payoutBankingConfirmed) {
             toast.error('Save and confirm the organisation payout account first.');
-            setPayoutVerification(false);
             return;
         }
         setRequestingPayout(true);
@@ -2804,7 +2798,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
             if (result.success) toast.success(`Payout request of ${fmtR(amount)} saved and sent to 4M admin`);
             else toast.warning('Payout request saved, but the email notification failed. 4M can view it in payout requests.');
             setPayoutModalOpen(false);
-            setPayoutVerification(false);
             setPayoutBanking(null);
             setPayoutRequestAmount('');
             setPayoutRefresh(value => value + 1);
@@ -2827,7 +2820,6 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                 });
             } catch (_) { /* non-blocking */ }
         } catch (err) {
-            setPayoutVerification(false);
             toast.error(err.message || 'Failed to save payout request');
         } finally {
             setRequestingPayout(false);
@@ -4278,7 +4270,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                         max={maxPayoutRequest}
                                         step={1}
                                         value={payoutRequestAmount}
-                                        disabled={requestingPayout || payoutVerification}
+                                        disabled={requestingPayout}
                                         onChange={(e) => setPayoutRequestAmount(e.target.value)}
                                         className="w-full bg-black/30 border border-white/10 rounded-lg pl-8 pr-3 py-2.5 text-sm text-white outline-none focus:border-padel-green/50"
                                         placeholder={String(maxPayoutRequest)}
@@ -4291,7 +4283,7 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                     <button
                                         type="button"
                                         onClick={() => setPayoutRequestAmount(String(maxPayoutRequest))}
-                                        disabled={requestingPayout || payoutVerification}
+                                        disabled={requestingPayout}
                                         className="text-[11px] font-bold uppercase tracking-wider text-padel-green hover:text-white"
                                     >
                                         Use max
@@ -4307,16 +4299,15 @@ const ManualEventRegistrations = ({ isOpen, onClose, onBack, onEditEvent, onEven
                                         : <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 space-y-2">
                                             <p className="text-xs text-gray-400">Manual payment destination</p>
                                             <p className="text-sm text-white font-semibold">{formatBankingDestination(payoutBanking)}</p>
-                                            <label className="flex items-start gap-2 text-xs text-gray-300"><input type="checkbox" checked={payoutBankingConfirmed} onChange={e => setPayoutBankingConfirmed(e.target.checked)} disabled={requestingPayout || payoutVerification} className="mt-0.5 accent-padel-green" />I confirm this is the account for this payout.</label>
+                                            <label className="flex items-start gap-2 text-xs text-gray-300"><input type="checkbox" checked={payoutBankingConfirmed} onChange={e => setPayoutBankingConfirmed(e.target.checked)} disabled={requestingPayout} className="mt-0.5 accent-padel-green" />I confirm this is the account for this payout.</label>
                                         </div>}
                                     <p className="text-xs text-gray-500">4M will review this request and make the payment manually.</p>
                                 </div>
-                                {payoutVerification && <div className="mb-4"><BankingVerification purpose="send this payout request" onVerified={handleRequestPayout} onCancel={() => setPayoutVerification(false)} /></div>}
                                 <div className="flex flex-col gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => setPayoutVerification(true)}
-                                        disabled={requestingPayout || payoutVerification || Boolean(payoutRequestBlocked) || !payoutBanking?.saved || !payoutBankingConfirmed}
+                                        onClick={handleRequestPayout}
+                                        disabled={requestingPayout || Boolean(payoutRequestBlocked) || !payoutBanking?.saved || !payoutBankingConfirmed}
                                         className="w-full py-2.5 rounded-lg text-sm font-bold bg-padel-green text-black hover:bg-white disabled:opacity-40 inline-flex items-center justify-center gap-2"
                                     >
                                         {requestingPayout ? <Loader2 size={14} className="animate-spin" /> : <ArrowRight size={14} />}

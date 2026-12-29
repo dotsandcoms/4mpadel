@@ -11,15 +11,19 @@ INSERT INTO auth.users(id,email,email_confirmed_at) VALUES
 ('00000000-0000-0000-0000-000000000005','custom@example.test',now());
 INSERT INTO auth.sessions SELECT id,id,NULL,id FROM auth.users;
 INSERT INTO auth.mfa_factors SELECT id,id,'totp','verified' FROM auth.users;
+-- An organisation admin without any enrolled factor.
+INSERT INTO auth.users(id,email,email_confirmed_at) VALUES ('00000000-0000-0000-0000-000000000006','admin@example.test',now());
+INSERT INTO auth.sessions SELECT id,id,NULL,NULL FROM auth.users WHERE email='admin@example.test';
 INSERT INTO public.organisations VALUES ('10000000-0000-0000-0000-000000000001','Test organisation','approved'),('10000000-0000-0000-0000-000000000002','Other organisation','approved');
 INSERT INTO public.organisation_members VALUES
 ('10000000-0000-0000-0000-000000000001','owner@example.test','owner'),
+('10000000-0000-0000-0000-000000000001','admin@example.test','admin'),
 ('10000000-0000-0000-0000-000000000001','staff@example.test','staff'),
 ('10000000-0000-0000-0000-000000000002','other@example.test','owner');
 INSERT INTO public.admin_sidebar_permissions VALUES('super@example.test','super_admin'),('custom@example.test','custom');
 INSERT INTO public.calendar(id,organisation_id,event_name) VALUES(1,'10000000-0000-0000-0000-000000000001','Test event'),(2,'10000000-0000-0000-0000-000000000002','Other event');
 CREATE FUNCTION pg_temp.identity(n int,aal text DEFAULT 'aal2',age_seconds int DEFAULT 0) RETURNS void LANGUAGE sql AS $$
-SELECT set_config('request.jwt.claims',jsonb_build_object('sub','00000000-0000-0000-0000-'||lpad(n::text,12,'0'),'session_id','00000000-0000-0000-0000-'||lpad(n::text,12,'0'),'aal',aal,'amr',jsonb_build_array(jsonb_build_object('method','totp','timestamp',extract(epoch FROM now())-age_seconds)))::text,true)::void $$;
+SELECT set_config('request.jwt.claims',jsonb_build_object('sub','00000000-0000-0000-0000-'||lpad(n::text,12,'0'),'session_id','00000000-0000-0000-0000-'||lpad(n::text,12,'0'),'aal',aal,'amr',jsonb_build_array(jsonb_build_object('method',CASE WHEN aal='aal1' THEN 'password' ELSE 'totp' END,'timestamp',extract(epoch FROM now())-age_seconds)))::text,true)::void $$;
 SELECT pg_temp.assert(NOT has_function_privilege('anon','public.organisation_banking(text,uuid,jsonb)','EXECUTE'),'anonymous RPC denied');
 SELECT pg_temp.assert(NOT has_table_privilege('authenticated','banking_private.accounts','SELECT'),'direct table SELECT denied');
 SELECT pg_temp.assert(NOT has_table_privilege('service_role','banking_private.accounts','SELECT'),'service-role direct SELECT denied');
@@ -35,11 +39,12 @@ SELECT pg_temp.identity(5);
 SELECT pg_temp.assert(pg_temp.denied('summary','10000000-0000-0000-0000-000000000001'),'custom platform admin denied');
 SELECT pg_temp.identity(1,'aal1');
 SELECT pg_temp.assert((public.organisation_banking('summary','10000000-0000-0000-0000-000000000001')->>'saved')='false','masked status without MFA');
-SELECT pg_temp.assert(pg_temp.denied('save','10000000-0000-0000-0000-000000000001'),'aal1 write denied');
+CREATE TEMP TABLE bank_input AS SELECT '{"bank_name":"Test Bank","account_holder":"Test Org","account_number":"000123456789","branch_code":"001234","account_type":"current"}'::jsonb AS data;
+SELECT pg_temp.assert(pg_temp.denied('save','10000000-0000-0000-0000-000000000001',(SELECT data FROM bank_input)),'aal1 banking change denied');
 SELECT pg_temp.identity(1,'aal2',301);
-SELECT pg_temp.assert(pg_temp.denied('save','10000000-0000-0000-0000-000000000001'),'expired MFA denied');
+SELECT pg_temp.assert(pg_temp.denied('save','10000000-0000-0000-0000-000000000001',(SELECT data FROM bank_input)),'expired MFA denied');
 SELECT pg_temp.identity(1);
-CREATE TEMP TABLE bank_summary AS SELECT public.organisation_banking('save','10000000-0000-0000-0000-000000000001','{"bank_name":"Test Bank","account_holder":"Test Org","account_number":"000123456789","branch_code":"001234","account_type":"current"}') AS summary;
+CREATE TEMP TABLE bank_summary AS SELECT public.organisation_banking('save','10000000-0000-0000-0000-000000000001',data) AS summary FROM bank_input;
 SELECT pg_temp.assert((SELECT summary->>'last_four'='6789' AND NOT summary ? 'account_number' AND NOT summary ? 'account_holder' FROM bank_summary),'save returns masked fields only');
 CREATE FUNCTION pg_temp.saved_account_version() RETURNS jsonb LANGUAGE sql AS $$
     SELECT jsonb_build_object('expected_version',summary->>'version') FROM pg_temp.bank_summary
@@ -73,8 +78,29 @@ SET LOCAL ROLE authenticated;
 SELECT pg_temp.identity(1);
 SELECT pg_temp.assert(pg_temp.denied('save','10000000-0000-0000-0000-000000000001','{"bank_name":"Stale"}'),'stale account write denied');
 SELECT pg_temp.assert(pg_temp.denied('request','10000000-0000-0000-0000-000000000001',jsonb_build_object('event_id',2,'amount',500,'request_id','20000000-0000-0000-0000-000000000001','expected_version',(SELECT summary->>'version' FROM bank_summary))),'cross-org event request denied');
-SELECT public.organisation_banking('request','10000000-0000-0000-0000-000000000001',jsonb_build_object('event_id',1,'amount',500,'request_id','20000000-0000-0000-0000-000000000001','expected_version',(SELECT summary->>'version' FROM bank_summary)));
-SELECT public.organisation_banking('request','10000000-0000-0000-0000-000000000001',jsonb_build_object('event_id',1,'amount',500,'request_id','20000000-0000-0000-0000-000000000001','expected_version',(SELECT summary->>'version' FROM bank_summary)));
+CREATE TEMP TABLE payout_input AS SELECT pg_temp.saved_account_version() ||
+    '{"event_id":1,"amount":500,"request_id":"20000000-0000-0000-0000-000000000001"}'::jsonb AS data;
+SELECT pg_temp.identity(3,'aal1');
+SELECT pg_temp.assert(pg_temp.denied('request','10000000-0000-0000-0000-000000000001',(SELECT data FROM payout_input)),'staff cannot request a payout');
+SELECT pg_temp.identity(1,'aal1');
+SELECT pg_temp.assert(pg_temp.denied('remove','10000000-0000-0000-0000-000000000001',pg_temp.saved_account_version()),'removing a saved account still requires MFA');
+SELECT pg_temp.assert(pg_temp.denied('request','10000000-0000-0000-0000-000000000001',(SELECT data || jsonb_build_object('expected_version',gen_random_uuid()) FROM payout_input)),'stale destination denied without MFA');
+SELECT pg_temp.assert(
+    public.organisation_banking('request','10000000-0000-0000-0000-000000000001',(SELECT data FROM payout_input)) = '{"request_id":"20000000-0000-0000-0000-000000000001"}'::jsonb,
+    'an owner can submit a request with a password-only session'
+);
+SELECT pg_temp.assert(
+    public.organisation_banking('notification',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001"}')->>'amountRequested' = '500.00',
+    'the requester can notify 4M without MFA'
+);
+SELECT pg_temp.identity(6,'aal1');
+SELECT pg_temp.assert(pg_temp.denied('notification',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001"}'),'another organisation admin cannot send this notification');
+SELECT pg_temp.identity(4,'aal1');
+SELECT pg_temp.assert(pg_temp.denied('notification',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001"}'),'a super admin acting for someone else still needs MFA');
+SELECT pg_temp.assert(pg_temp.denied('resolve',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001","status":"cancelled"}'),'cancelling still requires MFA');
+SELECT pg_temp.identity(1,'aal2',301);
+SELECT public.organisation_banking('request','10000000-0000-0000-0000-000000000001',(SELECT data FROM payout_input));
+SELECT pg_temp.identity(1);
 SELECT pg_temp.assert(pg_temp.denied('request','10000000-0000-0000-0000-000000000001',jsonb_build_object('event_id',1,'amount',400,'request_id','20000000-0000-0000-0000-000000000002','expected_version',(SELECT summary->>'version' FROM bank_summary))),'duplicate pending request denied');
 SELECT pg_temp.assert(pg_temp.denied('reveal',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001"}'),'owner cannot reveal full banking');
 SELECT pg_temp.assert(pg_temp.denied('list_payouts',NULL),'owner cannot list the platform payout queue');
@@ -106,7 +132,8 @@ SELECT public.organisation_banking('approve',NULL,'{"request_id":"20000000-0000-
 RESET ROLE;
 SELECT pg_temp.assert((SELECT organiser_interim_payments IS NULL FROM public.calendar WHERE id=1),'approval does not record a payment');
 SET LOCAL ROLE authenticated;
-SELECT pg_temp.identity(1);
+SELECT pg_temp.identity(1,'aal1');
+SELECT pg_temp.assert(pg_temp.denied('notification',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001"}'),'requester cannot notify after approval');
 SELECT pg_temp.assert(
     (public.organisation_banking('list','10000000-0000-0000-0000-000000000001')->'requests'->0) @>
     '{"status":"approved","amount":500,"paid_amount":null}'::jsonb,
@@ -153,9 +180,11 @@ SELECT pg_temp.assert(
     'super admin can view the current saved account after a payout is paid'
 );
 SELECT pg_temp.assert(pg_temp.denied('resolve',NULL,'{"request_id":"20000000-0000-0000-0000-000000000001","status":"paid"}'),'repeat payment recording denied');
-SELECT pg_temp.identity(1);
+SELECT pg_temp.identity(6,'aal1');
 SELECT public.organisation_banking('request','10000000-0000-0000-0000-000000000001',jsonb_build_object(
     'event_id',1,'amount',400,'request_id','20000000-0000-0000-0000-000000000002','expected_version',(SELECT summary->>'version' FROM bank_summary)));
+SELECT pg_temp.assert(public.organisation_banking('notification',NULL,'{"request_id":"20000000-0000-0000-0000-000000000002"}')->>'eventId'='1',
+    'an admin without an authenticator can submit and notify 4M');
 SELECT pg_temp.identity(4);
 SELECT public.organisation_banking('approve',NULL,'{"request_id":"20000000-0000-0000-0000-000000000002"}');
 SELECT pg_temp.assert(public.organisation_banking('resolve',NULL,'{"request_id":"20000000-0000-0000-0000-000000000002","status":"cancelled"}') @>
