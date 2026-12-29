@@ -50,7 +50,8 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
       ${extract('function Topbar', 'const PageHeading')}
       const app = createRoot(document.getElementById('app'));
       window.renderUser = (id, admin, autoStart = true) => {
-        const workspaces = admin ? WORKSPACES : [{ ...WORKSPACES[0], items: [WORKSPACES[0].items[1]] }];
+        const operate = WORKSPACES.find(group => group.id === 'operate');
+        const workspaces = admin ? WORKSPACES : [{ ...operate, items: operate.items.filter(item => item.page === 'events') }];
         const navToggle = <NavigationToggle collapsed={admin} />;
         app.render(<MemoryRouter><div className="ap-root" data-collapsed={admin || undefined}>
           <Sidebar navToggle={!admin && navToggle} workspaces={workspaces} page="events" activeWorkspace="operate" />
@@ -133,6 +134,9 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   assert.match(await page.$eval('.ap-tour-description', node => node.innerText), /compass.*This page/);
   await page.click('.ap-tour-skip');
   await page.waitForSelector(open, { hidden: true });
+  // Start the tour with both the sidebar and Network collapsed.
+  const network = '.ap-workspace-heading[aria-label="Network"]';
+  await page.$eval(network, button => button.click());
   await page.click('.ap-tour-launch');
   await wait('Welcome to Admin');
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-next')), true);
@@ -153,6 +157,7 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   await wait('Working in');
   await jump('Players');
   await fits();
+  await page.waitForSelector('[data-tour-page="players"]', { visible: true });
   await page.setViewport({ width: 390, height: 800 });
   await jump('Account security');
   await fits();
@@ -163,6 +168,7 @@ test('Admin tour follows the real navigation, supports narrow screens and rememb
   await page.waitForSelector(open, { hidden: true });
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains('ap-tour-launch')), true);
   assert.equal(await page.evaluate(() => document.querySelector('.ap-root').hasAttribute('data-tour-nav')), false);
+  assert.equal(await page.$eval(network, button => button.ariaExpanded), 'false');
   await page.evaluate(() => window.renderUser('second', false));
   await wait('Event manager');
   assert.ok(await page.$eval('.ap-tour-next', node => node.getBoundingClientRect().bottom <= innerHeight - 12));
