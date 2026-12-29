@@ -1,4 +1,9 @@
 .ap-tournament .tm-schedule-controls { display: contents; }
+.ap-tournament .tm-auto-schedule .tm-list { max-height: 16rem; overflow-y: auto; }
+.ap-tournament .tm-auto-schedule .tm-list-item { overflow-wrap: anywhere; }
+.ap-tournament .tm-auto-schedule .tm-button { white-space: normal; }
+.ap-tournament .tm-auto-schedule .tm-check { margin-top: 4px; cursor: pointer; }
+.ap-tournament .tm-auto-schedule strong { font-variant-numeric: tabular-nums; }
 .ap-tournament .tm-schedule-heading > .tm-actions:empty { display: none; }
 
 /* The modal joins the browser's top layer above the Admin sidebar and header. */

@@ -2,6 +2,7 @@
 savepoint private_planning;
 reset role;
 \ir ../../supabase/migrations/20261217113902_private_tournament_scheduling.sql
+\ir ../../supabase/migrations/20261229163500_atomic_court_time_extensions.sql
 delete from public.tournament_schedules where event_id=947810;
 update public.tournament_confirmations set configuration='{"format":"knockout"}' where event_id=947810;
 insert into public.event_play_days(event_id,play_date,start_time,end_time,courts_count,match_duration_minutes,minimum_break_minutes)
@@ -61,8 +62,87 @@ begin
     raise exception 'Allowed unapproved back-to-back play';
   exception when raise_exception then assert sqlerrm like 'Player clash%'; end;
   perform private.tm_fixed_schedule_validate(947810,slots,'{"rest":10,"backToBackGroups":true}',true);
+  -- A delayed group result makes the old 08:40 reservations invalid. Keep
+  -- both original group bookings, then move the elimination waves together.
+  update public.draw_matches set status='completed',court_name='Court 1',
+    scheduled_start=(current_date+1+time '08:15') at time zone 'Africa/Johannesburg',
+    scheduled_end=(current_date+1+time '08:30') at time zone 'Africa/Johannesburg',
+    actual_finish=(current_date+1+time '08:31:30') at time zone 'Africa/Johannesburg'
+    where id=test_fixture.draw_object(771);
+  begin
+    perform private.tm_fixed_schedule_validate(947810,slots,'{"rest":10,"backToBackGroups":true}',true);
+    raise exception 'A late result did not delay the quarterfinals';
+  exception when raise_exception then assert sqlerrm like 'A predecessor%'; end;
+  select jsonb_object_agg(a.key,case when starts_with(a.key,prefix) then a.value||jsonb_build_object(
+      'scheduled_start',(a.value->>'scheduled_start')::timestamptz+interval '2 minutes',
+      'scheduled_end',(a.value->>'scheduled_end')::timestamptz+interval '2 minutes')
+      else a.value end) into slots from jsonb_each(slots) a;
+  perform private.tm_fixed_schedule_validate(947810,slots,'{"rest":10,"backToBackGroups":true}',true);
 end $$;
 rollback to savepoint future_slots;
+savepoint extra_hours;
+do $$
+declare
+  e bigint:=947810;
+  org uuid:=test_fixture.draw_object(101);
+  day date:=current_date+1;
+  original text:=public.tm_source_fingerprint(e);
+  match_id text:=test_fixture.draw_object(771)::text;
+  booking jsonb:=jsonb_build_object(match_id,jsonb_build_object(
+    'court_name','Court 1','scheduled_start',day::text||'T10:35:00+02:00',
+    'scheduled_end',day::text||'T11:15:00+02:00'));
+  settings jsonb:=jsonb_build_object('rest',10,'courtExtensions',jsonb_build_object(day::text,'11:15'));
+  saved jsonb;
+begin
+  assert public.tm_snapshot(e)->>'supportsCourtExtensions'='true';
+  assert not has_function_privilege('authenticated','private.tm_extend_schedule_hours(bigint,text,jsonb,jsonb)','execute');
+  insert into public.tournament_access(event_id,user_id,capabilities)
+    values(e,test_fixture.actor(4),array['schedule','draws']);
+  perform test_fixture.claims(4,4);
+  assert 'schedule'=any(public.tm_capabilities(e));
+  begin
+    perform public.tm_save_schedule(e,0,original,booking,'[]',settings);
+    raise exception 'Schedule access alone extended court hours';
+  exception when insufficient_privilege then null; end;
+  perform test_fixture.claims(6,6);
+  begin
+    perform public.tm_save_schedule(e,0,'obsolete',booking,'[]',settings);
+    raise exception 'A stale source extended court hours';
+  exception when serialization_failure then null; end;
+  begin
+    perform public.tm_save_schedule(e,0,original,booking,'[]',jsonb_set(settings,array['courtExtensions',day::text],'"12:00"'));
+    raise exception 'Extended beyond the final match';
+  exception when invalid_parameter_value then null; end;
+  begin
+    perform public.tm_save_schedule(e,0,original,jsonb_set(booking,array[match_id,'court_name'],'"Court 3"'),'[]',settings);
+    raise exception 'Booked a non-existent court';
+  exception when raise_exception then assert sqlerrm like '%outside court availability%'; end;
+  assert public.tm_source_fingerprint(e)=original and not exists(select from public.tournament_schedules where event_id=e),
+    'A failed schedule must roll back extra hours too';
+  saved:=public.tm_save_schedule(e,0,original,booking,'[]',settings);
+  assert saved->>'status'='draft' and saved->>'source_fingerprint'=public.tm_source_fingerprint(e);
+  assert not (saved->'settings' ? 'courtExtensions');
+  assert (select end_time='11:15' and match_duration_minutes=40 and minimum_break_minutes=10 and courts_count=2
+    from public.event_play_days where event_id=e);
+  assert (select scheduled_start is null from public.draw_matches where id=match_id::uuid);
+  update public.draws set status='published' where id=test_fixture.draw_object(741);
+  perform test_fixture.claims(1,1);
+  assert public.tm_host_schedule(org,e,'snapshot') ->> 'supportsCourtExtensions'='true';
+  booking:=jsonb_set(booking,array[match_id,'scheduled_end'],to_jsonb(day::text||'T11:20:00+02:00'));
+  settings:=jsonb_set(settings,array['courtExtensions',day::text],'"11:20"');
+  begin
+    perform public.tm_host_schedule(org,e,'save_schedule',jsonb_build_object(
+      'p_expected',0,'p_source',public.tm_source_fingerprint(e),'p_assignments',booking,'p_fixtures','[]'::jsonb,'p_settings',settings));
+    raise exception 'Accepted an obsolete draft';
+  exception when serialization_failure then null; end;
+  assert (select end_time='11:15' from public.event_play_days where event_id=e);
+  saved:=public.tm_host_schedule(org,e,'save_schedule',jsonb_build_object(
+      'p_expected',1,'p_source',public.tm_source_fingerprint(e),'p_assignments',booking,'p_fixtures','[]'::jsonb,'p_settings',settings));
+  assert saved->>'status'='draft' and saved->>'revision'='2';
+  assert (select end_time='11:20' from public.event_play_days where event_id=e);
+  assert private.tm_schedule_review_ready(e);
+end $$;
+rollback to savepoint extra_hours;
 do $$
 declare
   e bigint:=947810;
