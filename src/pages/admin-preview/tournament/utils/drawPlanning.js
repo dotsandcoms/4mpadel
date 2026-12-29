@@ -8,8 +8,9 @@ export function planningMatches(matches) {
         const next=new Set([...seen,m.id]);
         return [...new Set([1,2].flatMap(slot=>{
             const id=m[slot===1?'entry_one_id':'entry_two_id'];
-            if(id) return [id];
-            return (incoming.get(m.id)||[]).filter(f=>f.slot===slot).flatMap(f=>possible(byId.get(f.id),next));
+            // The court validator considers every feeder, including after a winner advances.
+            const sources=(incoming.get(m.id)||[]).filter(f=>f.slot===slot).flatMap(f=>possible(byId.get(f.id),next));
+            return id ? [id,...sources] : sources;
         }))];
     };
     return matches.map(m=>({...m,possible_entry_ids:possible(m),dependency_ids:[...new Set((incoming.get(m.id)||[]).flatMap(f=>{
