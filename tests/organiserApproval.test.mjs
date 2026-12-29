@@ -455,6 +455,13 @@ test('host builders route Bronze and Silver for review and the quick event banne
   await page.click('nav button:nth-child(2)');
   await page.waitForFunction(() => document.querySelector('#quick-event-sapa')?.options.length > 1);
   assert.equal(await page.$$eval('#quick-event-sapa option', options => options.some(o => ['Gold','Super Gold','Major'].includes(o.value))), false);
+  assert.equal(await page.$eval('#quick-event-division', el => el.value), '');
+  await page.click('footer button:last-child');
+  await page.waitForSelector('#quick-event-division + [aria-invalid="true"]:focus');
+  await page.click('#quick-event-division + .ap-select-trigger');
+  await page.type('.ap-select-popover.is-open input', "Men's Advanced");
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('#quick-event-division').value === "Men's Advanced");
   await page.select('#quick-event-sapa', 'Silver');
   await page.waitForSelector('#quick-event-category');
   await page.select('#quick-event-category', '1');
@@ -472,6 +479,7 @@ test('host builders route Bronze and Silver for review and the quick event banne
   assert.equal(calendar.row.is_visible, false);
   assert.equal(calendar.row.sapa_status, 'Silver');
   assert.equal(division.row.ranking_tier_id, 1);
+  assert.deepEqual([division.row.name, division.row.gender, division.row.age_category], ["Men's Advanced", 'Men', 'Open']);
   assert.deepEqual(errors, []);
 });
 

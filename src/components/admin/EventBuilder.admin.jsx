@@ -1,3 +1,4 @@
+import { DIVISION_GROUPS, STANDARD_DIVISIONS, ageFromDivisionName, genderFromDivisionName } from './eventDivisions.js';
 import SapaDivisionCategory, { DivisionRankingCategory } from './SapaDivisionCategory.jsx';
 import { activeDivision, isSapaCommunityTier, prepareSapaRequest, requiresTourLicence, sapaCategoryLabel, sapaSubmission, submitSapaRequest } from '../../utils/sapaSubmission.js';
 import { SAPA_STATUSES, SAPA_LICENSE_TIERS, sapaTierFields, tournamentPolicy, prepareSapaSubmission } from './eventSapaTier.js';
@@ -38,25 +39,6 @@ import {
 
 const isHostAgreementContactRejection = error => error.code === 'P0001'
     && error.message === 'Use the email address of an owner or admin of the host organisation to send the agreement.';
-
-const DIVISION_GROUPS = [
-    {
-        label: 'Men & Ladies',
-        items: [
-            "Men's Open", "Men's Advanced", "Men's Intermediate",
-            "Ladies Open", "Ladies Advanced", "Ladies Intermediate",
-        ],
-    },
-    {
-        label: 'Juniors',
-        items: [
-            "Boys U12", "Boys U14", "Boys U16", "Boys U18", "Boys U19", "Boys U21",
-            "Girls U12", "Girls U14", "Girls U16", "Girls U18", "Girls U19", "Girls U21",
-        ],
-    },
-];
-
-const STANDARD_DIVISIONS = DIVISION_GROUPS.flatMap((g) => g.items);
 
 const FORMATS = ['TBC','Knockout', 'Groups', 'Groups + Knockout', 'Round Robin', 'Americano', 'Mexicano'];
 const PAYMENT_METHODS = [
@@ -714,30 +696,6 @@ const stripWeeklySiblingSharedPayload = (payload) => {
     delete shared.registration_closes_at;
     delete shared.early_bird_ends_at;
     return shared;
-};
-
-const genderFromDivisionName = (name) => {
-    const n = (name || '').toLowerCase();
-    if (n.includes('ladies') || n.includes('women') || n.includes('girls')) return 'Ladies';
-    if (n.includes('mixed')) return 'Mixed';
-    if (n.includes('junior') && !n.includes('boys') && !n.includes('girls')) return 'Junior';
-    if (n.includes('boys') || n.includes("men's") || n.includes('men ')) return 'Men';
-    if (n.includes('junior')) return 'Junior';
-    if (n.includes('men')) return 'Men';
-    return '';
-};
-
-const ageFromDivisionName = (name) => {
-    const n = (name || '').toLowerCase();
-    if (n.includes('junior') || n.includes('boys') || n.includes('girls') || /\bu\d+/.test(n)) return 'Junior';
-    if (n.includes('masters')) return 'Masters';
-    if (n.includes('55+') || n.includes('over 55')) return '55+';
-    if (n.includes('50+') || n.includes('over 50')) return '50+';
-    if (n.includes('45+') || n.includes('over 45')) return '45+';
-    if (n.includes('40+') || n.includes('over 40')) return '40+';
-    if (n.includes('35+') || n.includes('over 35')) return '35+';
-    if (n.includes('open') || n.includes('elite') || n.includes('advanced') || n.includes('intermediate')) return 'Open';
-    return '';
 };
 
 const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, initialDate, initialSection, initialTeamLeague = false, organisation = null, organisationClubs, renderEditor, beforeSave, theme, reviewedWeeklySeries, reloadSavedEvent, allowWeeklyDrafts = false, weeklyDraft, nativeTournamentOnly = false }) => {
