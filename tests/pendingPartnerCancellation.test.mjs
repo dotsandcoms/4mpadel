@@ -53,6 +53,14 @@ if (scenario.paymentsClosed) {
 }
 const tables = { event_registrations: registrations, payments: [], tournament_divisions: ${JSON.stringify(divisions)},
     players: [{ id: 1, email: viewerEmail, name: scenario.invitee ? 'Finlay Ferguson' : 'Zeke Roulstone' }] };
+if (scenario.licenseRequirements) {
+    registrations.length = 0;
+    event.sapa_status = 'Silver';
+    event.weekly_payment_policy = 'allow_reserve';
+    tables.tournament_divisions.forEach((division, index) => {
+        division.license_required = scenario.licenseRequirements[index];
+    });
+}
 if (scenario.mixedPayments) {
     event.registration_closes_at = '2020-01-01';
     event.allow_payments_after_close = scenario.eventDefault;
@@ -78,6 +86,7 @@ export const supabase = {
         const query = {
             select() { return this; }, order() { return this; }, limit() { return this; },
             eq(key, value) { filters.push(row => row[key] === value); return this; },
+            is(key, value) { return this.eq(key, value); },
             neq(key, value) { filters.push(row => row[key] !== value); return this; },
             lt(key, value) { filters.push(row => row[key] < value); return this; },
             ilike(key, value) { filters.push(row => String(row[key] || '').toLowerCase() === String(value).toLowerCase()); return this; },
@@ -133,7 +142,10 @@ await build({
         builder.onResolve({ filter: /\/utils\/emails$/ }, () => ({ path: 'emails', namespace: 'mock' }));
         builder.onLoad({ filter: /.*/, namespace: 'mock' }, args => ({ contents: {
             supabase: mockSupabase,
-            licenses: 'export const eventLicense = async () => ({ active: true, label: "Active" });',
+            licenses: `export const eventLicense = async () => {
+                window.__licenseChecked = true;
+                return { active: !window.__scenario.licenseRequirements, label: "Active" };
+            };`,
             emails: 'export const sendEmail = async () => {};',
             paystack: 'export default class { checkout(options) { window.__checkout = options; } }',
         }[args.path], loader: 'js', resolveDir: root }));
@@ -152,11 +164,55 @@ const loadRegistration = async (page, scenario = {}) => {
     const css = fs.readdirSync(path.join(root, 'dist/assets')).find(name => /^index-.*\.css$/.test(name));
     if (css) await page.addStyleTag({ path: path.join(root, 'dist/assets', css) });
     await page.addScriptTag({ path: output });
+    if (scenario.licenseRequirements) {
+        await page.waitForFunction(() => window.__status?.canStartRegistration);
+        await page.evaluate(() => window.__actions.current.openRegistration());
+        await page.waitForFunction(() => document.body.innerText.includes('Continue to Division'));
+        return;
+    }
     await page.waitForFunction(() => window.__status?.entries?.length === 2);
     await page.evaluate(() => window.__actions.current.openManageEntry());
 };
 
 after(() => fs.rmSync(temporary, { recursive: true, force: true }));
+
+test('registration only prompts for a license when the chosen divisions require one', async () => {
+    const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
+    try {
+        const page = await browser.newPage();
+        page.setDefaultTimeout(10000);
+        const visibleText = () => page.evaluate(() => document.body.innerText);
+        await loadRegistration(page, { licenseRequirements: [true, true] });
+        await page.waitForFunction(() => document.body.innerText.includes('SAPA license status'));
+        for (const licenseRequirements of [[false, false], [true, false]]) {
+            await loadRegistration(page, { licenseRequirements });
+            assert.doesNotMatch(await visibleText(), /licen[cs]e/i);
+            await clickText(page, 'No');
+            await clickText(page, 'Continue to Division');
+            const select = async name => {
+                const selector = `button[aria-label="Select Men's ${name}"]`;
+                await page.waitForSelector(selector);
+                await page.click(selector);
+            };
+            if (licenseRequirements[0]) {
+                await select('Advanced');
+                await clickText(page, 'Continue to Review & Pay');
+                await page.waitForSelector('input[name="self-license-choice"]');
+                await clickText(page, 'Back');
+                await select('Advanced');
+            }
+            await select('Open');
+            await clickText(page, 'Continue to Review & Pay');
+            await page.waitForFunction(() => document.body.innerText.includes('I confirm that my registration'));
+            const review = await visibleText();
+            assert.doesNotMatch(review, /licen[cs]e/i);
+            assert.match(review, /SAPA rules and regulations/);
+            assert.equal(await page.evaluate(() => !!window.__licenseChecked), licenseRequirements.some(Boolean));
+        }
+    } finally {
+        await browser.close();
+    }
+});
 
 test('pending partner cancellation keeps the paid entry and enables adding another partner', async () => {
     const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });

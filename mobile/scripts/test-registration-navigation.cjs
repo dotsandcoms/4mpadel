@@ -14,7 +14,7 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/event-rules.ts', 
 // This checks its button handlers and conditional branches without a native device.
 async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError = null, profileOptions = {}) {
   const values = [], effects = [], focusEffects = [], navigation = [], requests = [], cancelled = [], removed = [];
-  const effectDependencies = [], analytics = [], browserVisits = [];
+  const effectDependencies = [], analytics = [], browserVisits = [], licenceLookups = [];
   const player = { id: '1', name: 'Mark', email: 'mark@example.com', contact_number: '0123', license_type: 'full', paid_registration: true, points: 1729, rankedin_id: 'R1', ...profileOptions };
   let savedLevel = profileOptions.playtomic_level ?? null;
   let cursor = 0, mounted = false;
@@ -29,7 +29,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     useCallback(fn) { cursor++; return fn; },
   };
   const event = { id: 524, event_name: 'Legends', is_manual: true, start_date: '2099-10-02', ...eventOptions };
-  const divisions = [{ id: 'men40', name: "Men's 40+", entry_fee: 600, license_required: eventOptions.licenseRequired }];
+  const divisions = eventOptions.divisions ?? [{ id: 'men40', name: "Men's 40+", entry_fee: 600, license_required: eventOptions.licenseRequired }];
   const partner = { id: '2', name: 'Brad', email: 'brad@example.com', license_type: 'full', paid_registration: true };
   const quote = { mode: mode === 'pay' ? 'pay' : 'register', total: 1200, base: 1200, fee: 0, entries: [{ id: 'reg1', divisionId: 'men40', division: "Men's 40+", playerName: 'Mark', partnerName: 'Brad', partnerEmail: partner.email, paymentStatus: 'pending', partnerPaymentStatus: 'pending', playerCount: 2, unitFee: 600, amount: 1200 }], divisionNames: ["Men's 40+"], lineItems: [], method: 'platform' };
   const router = Object.fromEntries(['back', 'push', 'replace', 'dismissTo'].map(k => [k, v => navigation.push([k, v])])); router.canGoBack = () => true;
@@ -66,8 +66,11 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     '@/lib/profile-details': { fetchProfileDetails: async () => { if (profileOptions.levelError) throw new Error('Unavailable'); return { playtomic_level: savedLevel, playtomic_no_profile: profileOptions.playtomic_no_profile }; } },
     '@/lib/supabase': { supabase: {
       from: table => { const q = { select: () => q, eq: () => q, ilike: () => q, maybeSingle: async () => ({ data: table === 'players' ? player : table === 'commerce_config' ? { temp_license_enabled: true, temp_license_price: 120 } : {} }) }; return q; },
-      rpc: async (name, args) => ({ data: name === 'player_license_eligibility'
-        ? { full: args.p_player_id === player.id ? player.paid_registration : false } : [partner] }),
+      rpc: async (name, args) => {
+        if (name !== 'player_license_eligibility') return { data: [partner] };
+        licenceLookups.push(args.p_player_id);
+        return { data: { full: args.p_player_id === player.id && player.paid_registration } };
+      },
     } },
   };
   const source = ts.transpileModule(fs.readFileSync('src/app/events/register.tsx', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: false } }).outputText;
@@ -81,7 +84,7 @@ async function screen(mode, eventOptions = {}, savedCheckout = null, quoteError 
     const visit = node => { if (!node || typeof node !== 'object') return; if (Array.isArray(node)) { for (const child of node) { const found = visit(child); if (found) return found; } } else { if ((node.type === type || node.type?.name === type) && predicate(node.props)) return node; return visit(node.props?.children); } };
     return visit(render());
   }
-  return { find, navigation, requests, cancelled, removed, analytics, browserVisits, flushEffects, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
+  return { find, navigation, requests, cancelled, removed, analytics, browserVisits, licenceLookups, flushEffects, updateProfile: patch => { Object.assign(player, patch); if ('playtomic_level' in patch) savedLevel = patch.playtomic_level; }, focus: async () => { render(); focusEffects.forEach(fn => fn()); await flush(); }, flush };
 }
 test('only 4M registration activity enters the registration funnel', async () => {
   const rankedinUrl = 'https://www.rankedin.com/en/tournament/524';
@@ -118,6 +121,56 @@ test('an unlinked 4M player can continue directly to divisions without a rating'
     assert.deepEqual(app.requests, []);
   }
 });
+test('licence-free tournaments skip licence status and review prompts, including for SAPA events', async () => {
+  for (const [tier, active] of [['Bronze', false], ['Silver', true], ['Gold', false]]) {
+    const app = await screen(undefined, { sapa_status: tier, licenseRequired: false }, null, null, { paid_registration: active });
+    assert.deepEqual(app.licenceLookups, []);
+    assert.equal(app.find('Notice', p => /licence/i.test(p.title)), undefined);
+    app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
+    app.find('DivisionOptions').props.onToggle('men40');
+    assert.equal(app.find('LicencePicker'), undefined);
+    app.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress();
+    await app.flush();
+    assert.equal(app.requests.at(-1).licenseChoice, undefined);
+    assert.equal(app.find('Agreement', p => /licence/i.test(p.label)), undefined);
+    assert.ok(app.find('Agreement', p => /SAPA rules/.test(p.label)));
+  }
+});
+test('only tournaments requiring a licence in every division show status before selection', async () => {
+  const required = { id: 'men40', license_required: true };
+  const optional = { id: 'open', license_required: false };
+  for (const settings of [{ is_weekly: true }, { divisions: [] }, { divisions: [optional, required] }]) {
+    const app = await screen(undefined, settings);
+    assert.equal(app.find('Notice', p => /licence/i.test(p.title)), undefined);
+  }
+  const app = await screen(undefined, { sapa_status: 'Silver', divisions: [required] }, null, null, { paid_registration: false });
+  assert.ok(app.find('Notice', p => p.title === 'SAPA licence status'));
+  app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
+  app.find('DivisionOptions').props.onToggle('men40');
+  assert.ok(app.find('LicencePicker'));
+  app.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress();
+  await app.flush();
+  assert.ok(app.find('Agreement', p => /licence/i.test(p.label)));
+});
+test('switching to a licence-free division clears licence prompts and purchase choices', async () => {
+  const divisions = [{ id: 'men40', license_required: true }, { id: 'open', license_required: false }];
+  const app = await screen(undefined, { divisions }, null, null, { paid_registration: false });
+  app.find('ActionButton', p => p.label === 'Continue to Division').props.onPress();
+  const options = () => app.find('DivisionOptions').props;
+  options().onToggle('open');
+  options().onToggle('men40');
+  app.find('LicencePicker').props.onChange('temporary');
+  options().onChange('open', { partnerEmail: 'brad@example.com', payForPartner: true });
+  options().onChange('men40', { partnerEmail: 'brad@example.com', payForPartner: true, licenseChoice: 'temporary' });
+  options().onToggle('men40');
+  assert.equal(app.find('LicencePicker'), undefined);
+  app.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress();
+  await app.flush();
+  const request = app.requests.at(-1);
+  assert.equal(request.licenseChoice, undefined);
+  assert.equal(request.selections[0].licenseChoice, undefined);
+  assert.equal(app.find('Agreement', p => /licence/i.test(p.label)), undefined);
+});
 test('missing phone is explained and saving the profile enables Continue on return', async () => {
   const app = await screen(undefined, {}, null, null, { contact_number: ' ', rankedin_id: null });
   assert.equal(app.find('ActionButton', p => p.label === 'Continue to Division').props.disabled, true);
@@ -139,6 +192,7 @@ test('an enabled pay-later event saves an unpaid entry through the normal regist
   assert.equal(app.find('DivisionOptions').props.deferLicence, true);
   app.find('ActionButton', p => p.label === 'Continue to Review & Pay').props.onPress(); await app.flush();
   assert.equal(app.requests.at(-1).paymentIntent, 'reserve');
+  assert.equal(app.find('Text', p => /licence/i.test(String(p.children))), undefined);
   app.find('Agreement', p => p.label.startsWith('I agree')).props.onPress();
   app.find('Agreement', p => p.label.startsWith('I confirm')).props.onPress();
   await app.find('ActionButton', p => p.label === 'Register now, pay later').props.onPress(); await app.flush();

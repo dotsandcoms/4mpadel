@@ -27,7 +27,22 @@ const bookingMoveStates = ['pending', 'scheduled'];
 const fixedPairFormats = ['knockout', 'group_only', 'group_knockout'];
 const validTime = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const canMoveBooking = match => bookingMoveStates.includes(match?.status)
-    && !match.actual_start && !match.actual_finish && !match.automatic_placement;
+    && !match.actual_start && !match.actual_finish && !match.automatic_placement && !match.drawComplete;
+
+// Keep the original booking for publication. Only the occupied interval expands
+// when a match starts early or finishes late.
+function occupiedStart(match, slot) {
+    return Math.min(Date.parse(slot.scheduled_start), Date.parse(match.actual_start) || Infinity);
+}
+function occupiedEnd(match, slot, now = 0) {
+    const scheduled = Date.parse(slot?.scheduled_end) || 0;
+    const actual = Date.parse(match?.actual_finish);
+    if (actual || match?.status !== 'in_progress') return Math.max(scheduled, actual || 0);
+    // A live match that started late still needs its booked playing time.
+    const delay = Date.parse(match.actual_start) - Date.parse(slot?.scheduled_start);
+    return Math.max(now, scheduled + Math.max(0, delay || 0));
+}
+const nextMinute = stamp => Math.ceil(stamp / minute) * minute;
 export function publishedBookingEvidence(data, matchId) {
     const schedule = data?.schedule;
     if (schedule?.status !== 'published' || !Number.isSafeInteger(schedule.revision) || schedule.revision < 1
@@ -79,6 +94,7 @@ export function tournamentFixtures({ draws = [], matches = [], entries = [], sch
         const draw = drawMap.get(m.draw_id);
         return { ...m, ...(isTimedRoundRobin(draw) && m.stage === 'group' ? { match_duration_minutes: TIMED_GAMES.minutes, timedGames: true } : {}),
             groupName: groupNames.get(m.group_id), division_id: draw?.division_id, format: draw?.format, draw_kind: draw?.draw_kind,
+            drawComplete: draw?.status === 'completed',
             automatic_placement: Object.hasOwn(automaticPlacementRoutes, m.id),
             dependency_ids: [...new Set(m.dependency_ids.flatMap(id => automaticPlacementRoutes[id] || [id]))],
             players: [...new Set((m.possible_entry_ids || []).flatMap(id => participantKeys(entryMap.get(id))))],
@@ -173,9 +189,10 @@ export function tournamentFixtures({ draws = [], matches = [], entries = [], sch
 export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
     const issues = [];
     const rows = fixtures.filter(m => assignments[m.id] && m.status !== 'cancelled').map(m => ({ ...m, ...assignments[m.id] }));
-    const byId = new Map(rows.map(m => [m.id, m]));
+    const byId = new Map(fixtures.map(m => [m.id, m]));
     const minimumRest = tournamentRestMinutes(playDays, settings) * minute;
     for (const m of rows) {
+        if (!canMoveBooking(m)) continue;
         const start = Date.parse(m.scheduled_start), end = Date.parse(m.scheduled_end);
         if (!Number.isFinite(start) || !Number.isFinite(end) || start >= end) { issues.push(`${m.label}: invalid start or end time.`); continue; }
         const day = playDays.find(d => d.is_active && d.play_date === localDay(m.scheduled_start));
@@ -189,16 +206,18 @@ export function scheduleIssues({ fixtures, assignments, playDays, settings }) {
         else if (end - start < Number(m.match_duration_minutes || 0) * minute) issues.push(`${m.label}: below the minimum match duration.`);
         for (const dependency of m.dependency_ids || []) {
             const feeder = byId.get(dependency);
-            if (fixtures.find(f => f.id === dependency)?.status === 'bye') continue;
-            if (!feeder && RESOLVED.includes(fixtures.find(f => f.id === dependency)?.status)) continue;
-            if (!feeder || start < Date.parse(feeder.scheduled_end) + minimumRest) issues.push(`${m.label}: an earlier round must finish with enough rest first.`);
+            if (feeder?.status === 'bye') continue;
+            const slot = assignments[dependency];
+            const ready = nextMinute(occupiedEnd(feeder, slot) + minimumRest);
+            if (!slot && !RESOLVED.includes(feeder?.status)) issues.push(`${m.label}: schedule the earlier round first.`);
+            else if (start < ready) issues.push(`${m.label} needs to start at or after ${localTime(iso(ready))} SAST on ${localDay(iso(ready))} to allow enough rest.`);
         }
         for (const other of rows) {
-            if (other.id <= m.id) continue;
+            if (canMoveBooking(other) && other.id <= m.id) continue;
             const shared = sharePlayers(m, other);
             const rest = shared ? restBetween(m, other, settings, minimumRest) : 0;
             if ((shared || m.court_name === other.court_name)
-                && start < Date.parse(other.scheduled_end) + rest && end + rest > Date.parse(other.scheduled_start)) issues.push(`${m.label} / ${other.label}: ${shared ? 'shared player or insufficient rest' : 'court overlap'}.`);
+                && start < occupiedEnd(other, other) + rest && end + rest > occupiedStart(other, other)) issues.push(`${m.label} / ${other.label}: ${shared ? 'shared player or insufficient rest' : 'court overlap'}.`);
         }
     }
     return [...new Set(issues)];
@@ -331,13 +350,16 @@ function roundDeadlines(fixturesById, preference) {
 }
 
 export function matchMinutes(match, settings) {
-    const stage = match.stage === 'group' ? 'group' : match.round_code;
+    const thirdPlace = match.stage === 'placement' && ['3_4', 'places_3_4_r1'].includes(match.round_code);
+    const stage = match.stage === 'group' ? 'group' : thirdPlace ? 'r1' : match.round_code;
     const estimate = ['group_knockout', 'group_only'].includes(match.format) && settings.stageDurations?.[stage];
     return Number(match.match_duration_minutes || estimate || settings.divisionDurations?.[match.division_id] || settings.duration);
 }
 
 /** Deterministic placement around reserved finals and manually pinned bookings. */
-export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, roundPlan = []) {
+export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, roundPlan = [], options = {}) {
+    const { allowExtension = false, keepBookings = false, now = 0, extendEarlierDays = false } = options;
+    const previous = keepBookings ? data.schedule?.assignments || {} : {};
     const workflow = tournamentWorkflow(data);
     if (!workflow.canPlanSchedule) throw new Error(workflow.planningBlockers.map(b => b.message).join('; ') || 'Add divisions first.');
     if (Object.values(suppliedSettings?.stageDurations || {}).some(value => !Number.isInteger(value) || value < 1 || value > 1440)) {
@@ -362,11 +384,19 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
     const preference = match => reviewed.size && canPlanFixtureRound(match, pinned) ? reviewed.get(fixtureRoundKey(match)) : undefined;
     const roundStart = (plan, day) => plan?.earliestTime ? localStamp(day.play_date, plan.earliestTime) : 0;
     const deadlines = roundDeadlines(fixturesById, preference);
-    const required = fixtures.filter(m => !RESOLVED.includes(m.status) && (!m.automatic_placement || pinned[m.id]));
+    const required = fixtures.filter(canMoveBooking);
     if (required.some(m => !m.can_plan)) throw new Error('Resolve incomplete teams or byes in Draws before scheduling.');
-    const assignments = Object.fromEntries(fixtures.filter(m => pinned[m.id] && !RESOLVED.includes(m.status))
-        .map(m => [m.id, pinned[m.id]]));
-    for (const m of fixtures) if ((RESOLVED.includes(m.status) || m.status === 'in_progress') && m.scheduled_start) assignments[m.id] = { court_name: m.court_name, scheduled_start: m.scheduled_start, scheduled_end: m.scheduled_end, pinned: true };
+    const assignments = {};
+    for (const m of fixtures) {
+        if (m.automatic_placement || ['bye', 'cancelled'].includes(m.status)) continue;
+        if (canMoveBooking(m)) {
+            if (pinned[m.id]) assignments[m.id] = pinned[m.id];
+        } else if (m.scheduled_start && m.scheduled_end && m.court_name) {
+            assignments[m.id] = { court_name: m.court_name, scheduled_start: m.scheduled_start, scheduled_end: m.scheduled_end, pinned: true };
+        } else if (!RESOLVED.includes(m.status)) {
+            throw new Error(`${m.label} has already started. Check its court and time before rescheduling.`);
+        }
+    }
     const last = days.at(-1);
     const finals = required.filter(m => m.final);
     const ladies = finals.find(m => settings.divisionRoles[m.division_id] === 'ladies_open');
@@ -375,7 +405,9 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
     const duration = m => {
         const minutes = matchMinutes(m, settings);
         if (!Number.isInteger(minutes) || minutes < 1) throw new Error('Each division match duration must be a positive whole number.');
-        return minutes * minute;
+        const slot = previous[m.id];
+        const length = slot && Date.parse(slot.scheduled_end) - Date.parse(slot.scheduled_start);
+        return length > 0 && !m.timedGames ? Math.max(length, (m.match_duration_minutes || 0) * minute) : minutes * minute;
     };
     const fail = message => {
         const guidance = orderedFinals.length
@@ -383,18 +415,47 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
             : 'Review the playing hours, match durations and available courts.';
         throw new Error(`${message} ${guidance}`);
     };
-    const fits = (m, court, start, end) => {
-        const day = days.find(d => d.play_date === localDay(iso(start)));
-        if (!day || start < localStamp(day.play_date, day.start_time) || end > localStamp(day.play_date, day.end_time)) return false;
-        if (settings.divisionDays[m.division_id]?.length && !settings.divisionDays[m.division_id].includes(day.play_date)) return false;
-        if (m.not_before && start < Date.parse(m.not_before)) return false;
-        return Object.entries(assignments).every(([id, a]) => {
-            if (id === m.id) return true;
+    // Jump directly to the end of each conflict. Five-minute polling can miss
+    // valid gaps, particularly after an actual finish with seconds.
+    const place = (m, day, courts, earliest, extend, strict = false) => {
+        const date = day.play_date;
+        const allowed = settings.divisionDays?.[m.division_id];
+        if (allowed?.length && !allowed.includes(date)) return false;
+        const closing = localStamp(date, day.end_time);
+        const limit = extend ? localStamp(date, '23:59') : closing;
+        const length = duration(m);
+        const saved = previous[m.id];
+        const first = nextMinute(Math.max(localStamp(date, day.start_time), earliest,
+            Date.parse(m.not_before) || 0, Date.parse(saved?.scheduled_start) || 0, now));
+        if (first + length > limit || (strict && first !== earliest)) return false;
+        const blocks = [];
+        for (const [id, slot] of Object.entries(assignments)) {
             const other = fixturesById.get(id);
-            const shared = other && sharePlayers(m, other);
+            const shared = sharePlayers(m, other);
             const rest = shared ? restBetween(m, other, settings, minimumRest) : 0;
-            return !(shared || court === a.court_name) || start >= Date.parse(a.scheduled_end) + rest || end + rest <= Date.parse(a.scheduled_start);
-        });
+            const end = occupiedEnd(other, slot, now) + rest;
+            const start = occupiedStart(other, slot) - rest;
+            if (end > first && start < limit) blocks.push({ start, end, court: shared ? null : slot.court_name });
+        }
+        blocks.sort((a, b) => a.start - b.start);
+        let best;
+        const dedicated = m.group_id && settings.groupCourts?.[m.group_id];
+        for (const court of courts) {
+            if (dedicated && court !== dedicated) continue;
+            let at = first;
+            for (const block of blocks) {
+                if (at + length <= block.start) break;
+                if (block.court && block.court !== court) continue;
+                if (at < block.end) at = nextMinute(block.end);
+            }
+            if (at + length > limit || (strict && at !== earliest)) continue;
+            if (!best || at < best.at || (at === best.at && saved?.court_name === court)) best = { at, court };
+            if (at === first && (!saved || saved.court_name === court)) break;
+        }
+        if (!best) return false;
+        const end = iso(best.at + length);
+        assignments[m.id] = { court_name: best.court, scheduled_start: iso(best.at), scheduled_end: end };
+        return true;
     };
     for (const m of orderedFinals) {
         if (assignments[m.id]) continue;
@@ -402,7 +463,8 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
         const override = settings.divisionFinalTimes?.[m.division_id];
         if (override && !validTime.test(override)) throw new Error('Choose a valid final time for each division.');
         const start = override ? localStamp(last.play_date, override) : localStamp(last.play_date, finalsTime) + (role === 'mens_open' && ladies ? duration(ladies) : 0);
-        const courts = ['ladies_open', 'mens_open'].includes(role) ? [settings.centreCourt] : Array.from({ length: last.courts_count }, (_, i) => `Court ${i + 1}`).filter(c => role === 'other' || c !== settings.centreCourt);
+        const courts = courtNames(last).filter(c => ['ladies_open', 'mens_open'].includes(role)
+            ? c === settings.centreCourt : role === 'other' || c !== settings.centreCourt);
         // Other finals may follow the named programme; named finals and
         // explicit division overrides keep their existing time and day.
         const round = preference(m);
@@ -411,12 +473,7 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
         if ((round?.playDate && round.playDate !== last.play_date) || (strict && start < earliestStart)) {
             fail(`${round.label}: the round plan conflicts with the reserved final on ${last.play_date} at ${localTime(iso(start))}.`);
         }
-        let placed = false;
-        for (let at = Math.max(start, earliestStart); at + duration(m) <= localStamp(last.play_date, last.end_time); at += 5 * minute) {
-            const court = courts.find(c => Number(c.replace('Court ', '')) <= last.courts_count && fits(m, c, at, at + duration(m)));
-            if (court) { assignments[m.id] = { court_name: court, scheduled_start: iso(at), scheduled_end: iso(at + duration(m)) }; placed = true; break; }
-            if (strict) break;
-        }
+        const placed = place(m, last, courts, Math.max(start, earliestStart), allowExtension, strict);
         if (!placed) {
             const name = data.divisions.find(d => d.id === m.division_id)?.name || 'Division';
             const conflict = Object.entries(assignments).find(([id, a]) => {
@@ -432,8 +489,13 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
     }
     const priority = match => preference(match)?.priority ?? reviewed.size;
     const deadline = match => deadlines.get(match.id) || '9999-12-31';
+    const bookedStart = match => Date.parse(previous[match.id]?.scheduled_start) || Infinity;
+    // With no explicit preference, fill a dedicated court before a flexible
+    // match can claim it and force an unnecessary extension.
+    const dedicated = match => Boolean(match.group_id && settings.groupCourts?.[match.group_id]);
     const pending = required.filter(m => !assignments[m.id])
-        .sort((a, b) => deadline(a).localeCompare(deadline(b)) || priority(a) - priority(b) || compareFixtureOrder(a, b));
+        .sort((a, b) => deadline(a).localeCompare(deadline(b)) || priority(a) - priority(b)
+            || bookedStart(a) - bookedStart(b) || dedicated(b) - dedicated(a) || compareFixtureOrder(a, b));
     while (pending.length) {
         const index = pending.findIndex(m => (m.dependency_ids || []).every(id => assignments[id] || RESOLVED.includes(fixturesById.get(id)?.status)));
         if (index < 0) fail('A match has an unresolved or circular dependency.');
@@ -443,22 +505,17 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
         if (round?.playDate && finishBy && round.playDate > finishBy) {
             fail(`${round.label} is planned for ${round.playDate}, but it feeds a later round planned for ${finishBy}. Choose a different day for one of those rounds.`);
         }
-        const earliest = Math.max(0, ...(m.dependency_ids || []).map(id => assignments[id] ? Date.parse(assignments[id].scheduled_end) + minimumRest : 0));
-        let placed = false;
-        for (const day of days) {
-            if (finishBy && day.play_date > finishBy) break;
-            if (round?.playDate && round.playDate !== day.play_date) continue;
-            const courts = courtNames(day);
-            const firstStart = Math.max(localStamp(day.play_date, day.start_time), earliest, roundStart(round, day));
-            for (let at = firstStart; at + duration(m) <= localStamp(day.play_date, day.end_time); at += 5 * minute) {
-                for (const court of courts) {
-                    if (m.group_id && settings.groupCourts?.[m.group_id] && settings.groupCourts[m.group_id] !== court) continue;
-                    if (!fits(m, court, at, at + duration(m))) continue;
-                    assignments[m.id] = { court_name: court, scheduled_start: iso(at), scheduled_end: iso(at + duration(m)) }; placed = true; break;
-                }
-                if (placed) break;
-            }
-            if (placed) break;
+        const earliest = Math.max(0, ...m.dependency_ids.map(id => occupiedEnd(fixturesById.get(id), assignments[id], now) + minimumRest));
+        const eligible = days.filter(day => (!finishBy || day.play_date <= finishBy)
+            && (!round?.playDate || round.playDate === day.play_date));
+        const tryDay = (day, extend) => place(m, day, courtNames(day), Math.max(earliest, roundStart(round, day)), extend);
+        // Use all confirmed days before proposing a later close on the last eligible day.
+        const placed = eligible.some(day => tryDay(day, extendEarlierDays))
+            || (allowExtension && !extendEarlierDays && eligible.reverse().some(day => tryDay(day, true)));
+        if (!placed && allowExtension && !extendEarlierDays && days.length > 1) {
+            // A feeder may have taken the last day's only slot. Try once more
+            // with room on earlier days before asking for another playing date.
+            return generateTournamentSchedule(data, suppliedSettings, pinned, roundPlan, { ...options, extendEarlierDays: true });
         }
         if (!placed && (round?.playDate || round?.earliestTime)) {
             const day = round.playDate ? ` on ${round.playDate}` : '';
@@ -466,13 +523,60 @@ export function generateTournamentSchedule(data, suppliedSettings, pinned = {}, 
             fail(`Not enough court time for ${round.label}${day}${floor}. Review this round's day or earliest start in round planning.`);
         }
         if (!placed && finishBy) fail(`Not enough court time for ${m.label} before a later round planned for ${finishBy}.`);
+        if (!placed && allowExtension) {
+            fail(`Not enough court time for ${m.label} before midnight. Add a playing day or make more courts available.`);
+        }
         if (!placed && Object.keys(settings.groupCourts || {}).length && !settings.backToBackGroups) {
             fail(`Not enough court time for ${m.label}. To keep one court per group, allow back-to-back matches within a group or extend playing hours.`);
         }
         if (!placed) fail(`Not enough court time for ${m.label}.`);
     }
-    const issues = scheduleIssues({ fixtures, assignments, playDays: days, settings });
+    const extensions = {};
+    if (allowExtension) {
+        for (const match of required) {
+            const slot = assignments[match.id];
+            const date = localDay(slot.scheduled_start);
+            const day = days.find(day => day.play_date === date);
+            const end = localTime(slot.scheduled_end);
+            if (day && date === localDay(slot.scheduled_end) && end > (extensions[date] || day.end_time.slice(0, 5))) {
+                extensions[date] = end;
+            }
+        }
+    }
+    const proposedDays = days.map(day => extensions[day.play_date] ? { ...day, end_time: extensions[day.play_date] } : day);
+    const issues = scheduleIssues({ fixtures, assignments, playDays: proposedDays, settings });
     if (issues.length) fail(issues[0]);
     if (finalsTime === '') delete settings.finalsTime;
-    return { assignments, fixtures, settings };
+    return { assignments, fixtures, settings, extensions };
+}
+
+// A repair keeps advertised starts as lower bounds. New plans can use all the
+// available space. Neither path edits match results or publishes a timetable.
+export function planAutomaticSchedule(data, settings, pins, roundPlan, now = Date.now()) {
+    const live = data.matches.some(m => m.actual_start || m.actual_finish || m.status === 'in_progress');
+    const keepBookings = Boolean(data.schedule && (live || data.schedule.status === 'published'));
+    const divisionDays = { ...settings.divisionDays };
+    for (const [id, dates] of Object.entries(data.settings?.divisionDays || {})) {
+        if (!dates.length) continue;
+        const selected = divisionDays[id];
+        divisionDays[id] = selected?.length ? dates.filter(date => selected.includes(date)) : dates;
+        if (!divisionDays[id].length) throw new Error('Choose a playing day allowed by the division’s court availability.');
+    }
+    const groupIds = new Set(data.matches.map(m => m.group_id).filter(Boolean));
+    const groupCourts = Object.fromEntries(Object.entries(settings.groupCourts || {}).filter(([id]) => groupIds.has(id)));
+    const plan = generateTournamentSchedule(data, {
+        ...settings, ...(settings.groupCourts && { groupCourts }), divisionDays, rest: Math.max(settings.rest ?? 10, data.settings?.rest ?? 0),
+    }, pins, roundPlan, { allowExtension: true, keepBookings, now: live ? now : 0 });
+    const upcoming = plan.fixtures.filter(canMoveBooking);
+    const changes = upcoming.flatMap(match => {
+        const before = data.schedule?.assignments?.[match.id];
+        const after = plan.assignments[match.id];
+        if (before?.court_name === after.court_name && Date.parse(before.scheduled_start) === Date.parse(after.scheduled_start)
+            && Date.parse(before.scheduled_end) === Date.parse(after.scheduled_end)) return [];
+        const division = data.divisions.find(row => row.id === match.division_id);
+        const label = [division?.name, match.groupName, match.label].filter(Boolean).join(' · ');
+        return [{ id: match.id, label, before, after }];
+    }).sort((a, b) => Date.parse(a.after.scheduled_start) - Date.parse(b.after.scheduled_start));
+    const finish = Math.max(...upcoming.map(m => Date.parse(plan.assignments[m.id].scheduled_end)));
+    return { plan, changes, count: upcoming.length, finish: upcoming.length ? iso(finish) : null };
 }

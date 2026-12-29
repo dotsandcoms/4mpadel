@@ -4,7 +4,7 @@ const formatDay = date => new Date(`${date}T12:00:00`).toLocaleDateString('en-ZA
     weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
 });
 
-export default function RoundPlanning({ rounds, days, busy, onChange, onRegenerate, canRegenerate }) {
+export default function RoundPlanning({ rounds, days, busy, onChange }) {
     const [announcement, setAnnouncement] = useState('');
     const focusAfterMove = useRef(null);
 
@@ -64,9 +64,6 @@ export default function RoundPlanning({ rounds, days, busy, onChange, onRegenera
                     </div>
                 </fieldset>;
             })}
-            {onRegenerate && <div className="tm-actions">
-                <button type="button" className="tm-button primary" disabled={busy || !canRegenerate} onClick={onRegenerate}>Regenerate unpinned matches</button>
-            </div>}
         </div>
     </details>;
 }

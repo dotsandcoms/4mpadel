@@ -44,19 +44,39 @@ window.showHistory = (status, finishedAt, stale = true, matchStatus = 'completed
     };
     root.render(<App key={status + finishedAt + stale + matchStatus} snapshot={snapshot} />);
 };
+window.showDelay = () => {
+    const semifinal = {
+        id: 'sf', draw_id: 'draw', status: 'completed', stage: 'knockout', round_label: 'Semifinal',
+        round_number: 1, entry_one_id: 'a', entry_two_id: 'c', winner_to_match_id: 'final', winner_to_slot: 1,
+        court_name: 'Court 1', scheduled_start: '2034-10-03T07:15:00Z', scheduled_end: '2034-10-03T07:50:00Z',
+        actual_finish: '2034-10-03T07:57:18Z',
+    };
+    const snapshot = { ...data, supportsCourtExtensions: true, capabilities: ['schedule', 'host_schedule_settings'],
+        matches: [semifinal, { ...data.matches[0], status: 'scheduled', round_number: 2 }],
+        playDays: [{ ...data.playDays[0], end_time: '11:00', courts_count: 2 }],
+        schedule: { ...data.schedule, status: 'published', source_fingerprint: 'previous',
+            assignments: { ...data.schedule.assignments, sf: {
+                court_name: semifinal.court_name, scheduled_start: semifinal.scheduled_start, scheduled_end: semifinal.scheduled_end,
+            } } },
+    };
+    window.actions = [];
+    const client = { saveSchedule: async (_, plan) => { window.actions.push('save'); window.repair = plan; } };
+    root.render(<Schedule key="delay" data={snapshot} client={client} act={async save => save()} />);
+};
 window.showLongNames = () => {
     const entries = data.entries.map((entry, i) => ({...entry, team_name: 'Fictional Review Player ' + i + ' / Fictional Review Player ' + (i+2)}));
     root.render(<App key="long" snapshot={{ ...data, entries, tournamentFinish: { finishedAt: '2034-10-04T18:42:00Z' },
         schedule: { ...data.schedule, status: 'published' } }} />);
 };
-window.startPrivatePlan = (dedicated = false) => {
+window.startPrivatePlan = (dedicated = false, canExtend = true) => {
     const entries = Array.from({ length: 8 }, (_, index) => ({ id: String(index), draw_id: 'draw',
         team_name: 'Pair ' + index, player_one_name: 'Player ' + index }));
     const games = [[0,1],[2,3],[0,2],[1,3],[0,3],[1,2]].flatMap(([one,two], i) =>
         [0,4].map(offset => ({ id: 'game-' + offset + '-' + i, draw_id: 'draw', group_id: 'group-' + offset,
             status: 'pending', stage: 'group', round_number: Math.floor(i / 2) + 1, bracket_position: i % 2 + 1,
             entry_one_id: String(one + offset), entry_two_id: String(two + offset) })));
-    const snapshot = { ...data, capabilities: ['settings','schedule','draws'], entries, matches: games,
+    const snapshot = { ...data, capabilities: canExtend ? ['settings','schedule','draws'] : ['schedule','draws'],
+        supportsCourtExtensions: true, entries, matches: games,
         privateSchedulePlanning: true, privateScheduleBlockers: [], schedule: null,
         scheduleGroups: dedicated ? [{ id: 'group-0', draw_id: 'draw', name: 'Group A' },
             { id: 'group-4', draw_id: 'draw', name: 'Group B' }] : [],
@@ -69,6 +89,8 @@ window.startPrivatePlan = (dedicated = false) => {
         saveSchedule: async (_, plan) => {
             window.actions.push('save');
             window.plan = plan.assignments;
+            window.extensions = plan.extensions;
+            for (const day of snapshot.playDays) day.end_time = plan.extensions[day.play_date] || day.end_time;
             snapshot.schedule = { ...plan, revision: 1, status: 'draft', source_fingerprint: 'test' };
         },
         drawPublication: async (_, choice) => {
@@ -123,9 +145,11 @@ test('two courts fit a private eight-pair draw before the separate review and re
     await page.evaluate(() => window.startPrivatePlan());
     await page.waitForSelector('.tm-stage-times');
     assert.equal(await page.$$eval('[role="switch"]', items => items.length), 0);
-    assert.match(await page.$eval('[role="alert"]', node => node.textContent), /1140 court minutes.*480/);
+    assert.match(await page.$eval('.tm-auto-schedule', node => node.textContent), /Confirm extra court time/);
+    assert.match(await page.$eval('.tm-stage-times + p', node => node.textContent), /1140 court minutes.*480/);
     const press = label => page.evaluate(name => [...document.querySelectorAll('button,summary')]
         .find(node => node.textContent.trim() === name).click(), label);
+    await press('Match times & group courts');
     await press('Use short match estimates');
     await press('Generate private schedule');
     await page.waitForFunction(() => window.plan || document.querySelector('[role="alert"]'));
@@ -148,12 +172,12 @@ test('one court per group keeps the six fixtures in order and the ten-minute sta
     const page = await openSchedule(t);
     await page.evaluate(() => window.startPrivatePlan(true));
     await page.waitForSelector('.tm-stage-times');
+    await page.click('details:has(.tm-stage-times) > summary');
     const press = label => page.evaluate(name => [...document.querySelectorAll('button')]
         .find(node => node.textContent.trim() === name).click(), label);
     await press('Use short match estimates');
     await press('Assign one court per group');
-    await press('Generate private schedule');
-    await page.waitForFunction(() => document.body.textContent.includes('Not enough court time'));
+    await page.waitForFunction(() => document.body.textContent.includes('Confirm extra court time'));
     assert.deepEqual(await page.evaluate(() => window.actions), []);
     await page.click('section[aria-label="Match time estimates"] input[type=checkbox]');
     await press('Generate private schedule');
@@ -175,6 +199,43 @@ test('one court per group keeps the six fixtures in order and the ten-minute sta
     assert.match(await label('SF2 · Winner'), /Winner QF2 vs winner QF4.*09:30/);
     assert.match(await label('Final · Winner'), /10:15–10:55/);
     assert.deepEqual(await page.evaluate(() => window.actions), ['save']);
+});
+
+test('extra court hours are calculated automatically and confirmed for the reviewed plan only', async t => {
+    const page = await openSchedule(t);
+    await page.setViewport({ width: 360, height: 740 });
+    await page.evaluate(() => window.startPrivatePlan(true));
+    const panel = '.tm-auto-schedule';
+    const approve = panel + ' input[type=checkbox]';
+    const save = panel + ' .primary';
+    await page.waitForSelector(approve);
+    assert.equal(await page.$eval(panel, el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await page.$eval(save, el => el.disabled), true);
+    await page.click(approve);
+    await page.click('details:has(.tm-stage-times) > summary');
+    await page.evaluate(() => {
+        for (const name of ['Use short match estimates', 'Assign one court per group']) {
+            [...document.querySelectorAll('button')].find(el => el.textContent === name).click();
+        }
+    });
+    await page.waitForFunction(() => document.querySelector('.tm-auto-schedule .primary')?.disabled);
+    assert.match(await page.$eval(panel, el => el.innerText), /11:15.*11:00.*15 min/);
+    assert.deepEqual(await page.evaluate(() => window.actions), []);
+    await page.click(approve);
+    await page.click(save);
+    await page.waitForFunction(() => window.plan);
+    assert.deepEqual(await page.evaluate(() => window.extensions), { '2034-10-03': '11:15' });
+    assert.equal(await page.evaluate(() => Object.keys(window.plan).length), 19);
+    assert.deepEqual(await page.evaluate(() => window.actions), ['save']);
+});
+
+test('a schedule operator without settings access can see the shortfall but cannot extend hours', async t => {
+    const page = await openSchedule(t);
+    await page.evaluate(() => window.startPrivatePlan(false, false));
+    await page.waitForSelector('.tm-auto-schedule');
+    assert.match(await page.$eval('.tm-auto-schedule', el => el.innerText), /Ask an event manager/);
+    assert.equal(await page.$('.tm-auto-schedule button, .tm-auto-schedule input'), null);
+    assert.deepEqual(await page.evaluate(() => window.actions), []);
 });
 
 test('schedule fills the viewport without losing draft moves, scroll or nested dialog focus', async t => {
@@ -295,6 +356,25 @@ test('phone timetables keep results, exit and match times visible with long name
     assert.match(await page.$eval('.tm-schedule-booking h3', n => n.textContent), /Player 0 .* vs .*Player 3/);
 });
 
+test('a late semifinal automatically proposes the revised final and saves the extension with the draft', async t => {
+    const page = await openSchedule(t);
+    await page.evaluate(() => window.showDelay());
+    await page.waitForSelector('.tm-auto-schedule input');
+    await page.click('.tm-auto-schedule summary');
+    const text = await page.$eval('.tm-auto-schedule', el => el.innerText);
+    assert.match(text, /11:08.*11:00.*8 min/);
+    assert.match(text, /10:00–11:00/);
+    assert.match(text, /10:08–11:08/);
+    assert.deepEqual(await page.evaluate(() => window.actions), []);
+    await page.click('.tm-auto-schedule input');
+    await page.click('.tm-auto-schedule .primary');
+    const plan = await page.evaluate(() => window.repair);
+    assert.equal(plan.assignments.sf.scheduled_end, '2034-10-03T07:50:00Z');
+    assert.equal(plan.assignments.final.scheduled_start, '2034-10-03T08:08:00.000Z');
+    assert.deepEqual(plan.extensions, { '2034-10-03': '11:08' });
+    assert.deepEqual(await page.evaluate(() => window.actions), ['save']);
+});
+
 test('the schedule warning follows outstanding matches even before the event is formally finished', async t => {
     const page = await openSchedule(t);
     for (const status of ['scheduled', 'in_progress', 'completed', 'pending']) {
@@ -303,7 +383,7 @@ test('the schedule warning follows outstanding matches even before the event is 
         await page.waitForFunction(button => !button.isConnected, {}, previous);
         const text = await page.$eval('body', body => body.innerText);
         assert.equal(text.includes('availability changed'), status !== 'completed');
-        assert.equal(text.includes('Rebuild schedule draft'), status !== 'completed');
+        assert.equal(text.includes('Rebuild schedule draft'), ['scheduled', 'pending'].includes(status));
         assert.match(text, /Open results/);
         assert.doesNotMatch(text, /Tournament finished/);
     }

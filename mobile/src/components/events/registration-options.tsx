@@ -55,7 +55,7 @@ function DivisionOption({ event, division: d, selected, registered, value, onTog
     {selected && expanded && <>
       {!!d.details && <Text style={{ color: brand.muted, fontSize: 12, lineHeight: 18 }}>{d.details.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ')}</Text>}
       {!value.partnerName && <Text style={{ color: brand.muted, fontSize: 13 }}>{lockEntry ? 'You entered this division on your own.' : 'Entering solo — only your entry will be registered for this division.'}</Text>}
-      {lockEntry ? value.partnerName ? <Text style={{ color: brand.premium, fontSize: 14 }}>Partner: {value.partnerName}</Text> : null : <PartnerSearch value={value} onChange={onChange} eventId={event.id} divisionId={d.id} divisionName={d.name} currentUserEmail={currentUserEmail} profileId={profileId} busy={busy} />}
+      {lockEntry ? value.partnerName ? <Text style={{ color: brand.premium, fontSize: 14 }}>Partner: {value.partnerName}</Text> : null : <PartnerSearch value={value} onChange={onChange} eventId={event.id} divisionId={d.id} divisionName={d.name} licenceRequired={!!d.license_required} currentUserEmail={currentUserEmail} profileId={profileId} busy={busy} />}
       {!!value.partnerName && <>
         {!lockEntry && <><Text style={{ color: brand.muted, fontSize: 12 }}>Partner’s Playtomic level</Text>
         <TextInput accessibilityLabel={`${d.name} partner Playtomic level`} keyboardType="decimal-pad" value={value.level || ''} onChangeText={level => onChange({ ...value, level })} placeholder="—" placeholderTextColor={brand.faint} style={{ color: brand.premium, borderWidth: 1, borderColor: brand.edge, padding: 12, borderRadius: 10 }} /></>}
@@ -134,7 +134,10 @@ const getPartnerAvailability = (regs: any[], divisionId: string, player: any, di
 function hasSoloEntry(registrations: any[], divisionId: string, email?: string) {
   return !!getPartnerAvailability(registrations, divisionId, { email }).isSoloLink;
 }
-function PartnerSearch({ value, onChange, profileId, eventId, divisionId, divisionName, currentUserEmail, busy }: { value: PartnerChoice; onChange: (v: PartnerChoice) => void; profileId?: string; eventId: number; divisionId: string; divisionName?: string; currentUserEmail?: string; busy: boolean }) {
+function PartnerSearch({ value, onChange, profileId, eventId, divisionId, divisionName, licenceRequired, currentUserEmail, busy }: {
+  value: PartnerChoice; onChange: (v: PartnerChoice) => void; profileId?: string; eventId: number;
+  divisionId: string; divisionName?: string; licenceRequired: boolean; currentUserEmail?: string; busy: boolean;
+}) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [searching, setSearching] = useState(false);
@@ -190,7 +193,9 @@ function PartnerSearch({ value, onChange, profileId, eventId, divisionId, divisi
               if (p.unavailable || busy) return;
               const selectionRequest = ++seq.current; setSearching(true);
               try {
-                const { data: eligibility, error: pricingError } = await supabase.rpc('player_license_eligibility', { p_player_id: p.id, p_event_id: eventId });
+                const { data: eligibility, error: pricingError } = licenceRequired
+                  ? await supabase.rpc('player_license_eligibility', { p_player_id: p.id, p_event_id: eventId })
+                  : { data: null, error: null };
                 if (selectionRequest !== seq.current) return;
                 if (pricingError) throw pricingError;
                 onChange({ partnerId: p.id, partnerEmail: p.email, partnerName: p.name, image_url: p.image_url, level: p.level || '', payForPartner: true, activeLicence: !!(eligibility?.full || eligibility?.temporary), fullLicensePrice: eligibility?.full_price == null ? undefined : Number(eligibility.full_price) });

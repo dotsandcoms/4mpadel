@@ -299,6 +299,7 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
                 {hostEvent && requested === 'results' && !hostResults && <p className="tm-notice" role="status">Publish a draw before entering results.</p>}
                 {loading ? <p role="status">Loading tournament…</p> : <>
                     {hostNext && !['messaging', 'help'].includes(workspace) && !needsRefresh
+                        && !(workspace === 'schedule' && hostNext.workspace === 'schedule')
                         && !(workspace === 'results' && visibleSteps.length && hostNext.workspace === 'results')
                         && !(hostNext.phase === 'Complete' && ['schedule', 'results'].includes(workspace)) && <OrganiserNextAction next={hostNext} href={href} workspace={workspace} selectedDivision={selectedDivision} />}
                     {['overview', 'details', 'divisions', 'draws'].includes(workspace) && (caps.includes('seeds') || caps.includes('draws') || caps.includes('settings'))
@@ -357,7 +358,7 @@ function organiserNextAction(data, workflow, available, returnHref, daySteps) {
     };
     if (schedule && workflow.canPlanSchedule && !data.schedule) return {
         phase: 'Schedule', workspace: 'schedule', action: 'Open schedule', title: 'Plan the court schedule',
-        message: 'Generate a private schedule and review the court and time assignments.',
+        message: 'Review the automatic schedule and confirm any extra court time before saving the draft.',
     };
     if (schedule && workflow.privatePlanning && workflow.canPlanSchedule && !workflow.ready && data.schedule) return {
         phase: 'Schedule', workspace: 'schedule', action: 'Review schedule', title: 'Review the private schedule',
@@ -390,6 +391,9 @@ function organiserNextAction(data, workflow, available, returnHref, daySteps) {
         message: 'Review court bookings and publish the timetable for players.',
     };
     const urgent = daySteps.find(step => ['ties', 'review', 'blocked'].includes(step.kind));
+    if (schedule && urgent?.target === 'schedule') return {
+        phase: 'Live', workspace: 'schedule', title: urgent.title, message: urgent.message, action: 'Review schedule',
+    };
     if (results && urgent) return {
         phase: 'Live', workspace: 'results', divisionId: urgent.division.id, divisionName: urgent.division.name,
         title: urgent.title, message: urgent.message, action: 'Open results',
