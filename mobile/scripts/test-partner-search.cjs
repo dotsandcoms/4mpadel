@@ -7,7 +7,7 @@ const ts = require('typescript');
 function host() {
   const state = [], effects = [], timers = new Map(), calls = [];
   let cursor = 0, timerId = 0;
-  const props = { value: {}, onChange(value) { props.value = value; }, eventId: 524, divisionId: 'men40', profileId: 'self', busy: false };
+  const props = { value: {}, onChange(value) { props.value = value; }, eventId: 524, divisionId: 'men40', licenceRequired: true, profileId: 'self', busy: false };
   const hooks = {
     useState(initial) { const i = cursor++; if (!(i in state)) state[i] = initial; return [state[i], value => { state[i] = value; }]; },
     useRef(initial) { const i = cursor++; return state[i] ||= { current: initial }; },
@@ -60,6 +60,16 @@ test('typing debounces partner lookup, trims query and preserves event/self filt
   assert.equal(h.props.value.partnerName, 'Brad'); assert.equal(h.timers.size, 0);
   assert.equal(h.props.value.fullLicensePrice, 500);
   assert.equal(h.props.value.activeLicence, false);
+});
+
+test('partner selection skips licence pricing for optional divisions', async () => {
+  const h = host();
+  h.props.licenceRequired = false;
+  h.type('Brad'); h.tick();
+  h.calls[0].resolve({ data: [{ id: 'brad', name: 'Brad', email: 'brad@example.com' }] }); await h.flush();
+  await h.find('Pressable')[0].props.onPress();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.props.value.partnerName, 'Brad');
 });
 
 test('clearing a search cancels an in-flight partner licence selection', async () => {

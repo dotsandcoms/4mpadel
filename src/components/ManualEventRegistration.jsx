@@ -444,6 +444,8 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     const usesManualEntryPayment = eventPaymentMethod === 'eft' || eventPaymentMethod === 'external';
     const manualPaymentLabel = eventPaymentMethod === 'eft' ? 'EFT' : 'external payment';
     const [divisions, setDivisions] = useState([]);
+    const hasLicensedDivisions = divisions.some((d) => d.license_required);
+    const allDivisionsRequireLicense = divisions.length > 0 && divisions.every((d) => d.license_required);
     const [divisionRegs, setDivisionRegs] = useState([]);
     const [loading, setLoading] = useState(true);
     const [profile, setProfile] = useState(null);
@@ -452,13 +454,13 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     const [wizardStep, setWizardStep] = useState(1);
     const [sapaLogoUrl, setSapaLogoUrl] = useState(null);
     useEffect(() => {
-        if (!showWizard || wizardStep !== 1 || !userEmail) return undefined;
+        if (!showWizard || wizardStep !== 1 || !userEmail || !allDivisionsRequireLicense) return undefined;
         let cancelled = false;
         fetchPublishedFederationBranding(supabase).catch(() => null).then((branding) => {
             if (!cancelled) setSapaLogoUrl(branding?.logoUrl ?? null);
         });
         return () => { cancelled = true; };
-    }, [showWizard, wizardStep, userEmail]);
+    }, [showWizard, wizardStep, userEmail, allDivisionsRequireLicense]);
     const trackedWizard = useRef(null);
     const [processing, setProcessing] = useState(false);
     const [partnerPaymentEntryId, setPartnerPaymentEntryId] = useState(null);
@@ -477,7 +479,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
 
     const [selected, setSelected] = useState({});
     const [hasPartner, setHasPartner] = useState(false);
-    const [buyLicenseSelf, setBuyLicenseSelf] = useState(false);
     const [licenseSelfChoice, setLicenseSelfChoice] = useState('temporary');
     const [buyLicensePartner, setBuyLicensePartner] = useState(false);
     const [licensePartnerChoice, setLicensePartnerChoice] = useState('temporary');
@@ -565,10 +566,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     }, [displayProfile?.level]);
 
     const resolveLicense = useCallback(async (player, eventId) => {
-        if (!player) return { active: false, label: 'No active license' };
+        if (!player || !hasLicensedDivisions) return { active: false, label: 'No active license' };
 
         return eventLicense(player.id, eventId);
-    }, []);
+    }, [hasLicensedDivisions]);
 
     const loadDivisions = useCallback(async () => {
         setLoading(true);
@@ -746,10 +747,13 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     useEffect(() => {
         loadDivisions();
         loadDivisionRegs();
-        loadProfile();
         loadMyRegs();
         loadSeriesWeeks();
-    }, [loadDivisions, loadDivisionRegs, loadProfile, loadMyRegs, loadSeriesWeeks]);
+    }, [loadDivisions, loadDivisionRegs, loadMyRegs, loadSeriesWeeks]);
+
+    useEffect(() => {
+        if (!loading) loadProfile();
+    }, [loading, loadProfile]);
 
     useEffect(() => {
         loadRegisteredWeekIds();
@@ -1154,7 +1158,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setHasPartner(true);
         setPayMode('both');
         setPartnerLicenseOption('none');
-        setBuyLicenseSelf(false);
         setBuyLicensePartner(false);
         setSelected({
             [reg.division_id]: {
@@ -1312,7 +1315,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         setPartnerPayAckAccepted(false);
         setTshirtSize('');
         setPartnerTshirtSizes({});
-        setBuyLicenseSelf(false);
         setBuyLicensePartner(false);
         setPartnerLicenseOption('none');
         setPayMode('both');
@@ -1386,7 +1388,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             }
         }
         setSelectedWeekIds(initialWeeks);
-        loadProfile();
         loadDivisionRegs();
         loadDivisions();
         loadSeriesWeeks();
@@ -1605,7 +1606,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             return next;
         });
         setPartnerSearch({ query: '', results: [] });
-        cachePartnerLicense(p);
+        if (anySelectedRequiresLicense) cachePartnerLicense(p);
     };
 
     const getDivisionMeta = (division) => {
@@ -1663,7 +1664,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             };
         });
         setDivisionPartnerSearch((prev) => ({ ...prev, [divId]: { query: '', results: [], open: false } }));
-        if (player.id) cachePartnerLicense(player);
+        if (div?.license_required && player.id) cachePartnerLicense(player);
     };
 
     const clearDivisionPartner = (divId) => {
@@ -1976,7 +1977,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
     useEffect(() => {
         selectedDivisions.forEach((d) => {
             const sel = selected[d.id];
-            if (sel?.partnerProfile?.id && !partnerLicenseCache[sel.partnerProfile.id]) {
+            if (d.license_required && sel?.partnerProfile?.id && !partnerLicenseCache[sel.partnerProfile.id]) {
                 cachePartnerLicense(sel.partnerProfile);
             }
         });
@@ -2002,18 +2003,15 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         [commerce, allowTemporaryLicense],
     );
     const licenseSalesOpen = licenseTypes.length > 0;
+    const buyLicenseSelf = anySelectedRequiresLicense && !hasLicense && licenseSalesOpen;
 
     useEffect(() => {
-        if (!primaryPartner.partnerProfile) {
+        if (!anySelectedRequiresLicense || !primaryPartner.partnerProfile) {
             setPartnerLicenseInfo({ active: false, label: 'No active license' });
             return;
         }
         resolvePartnerLicense(primaryPartner.partnerProfile).then(setPartnerLicenseInfo);
-    }, [primaryPartner.partnerProfile, resolvePartnerLicense]);
-
-    useEffect(() => {
-        if (anySelectedRequiresLicense && !hasLicense && licenseSalesOpen) setBuyLicenseSelf(true);
-    }, [anySelectedRequiresLicense, hasLicense, licenseSalesOpen]);
+    }, [anySelectedRequiresLicense, primaryPartner.partnerProfile, resolvePartnerLicense]);
 
     useEffect(() => {
         if (partnerLicenseOption === 'annual' && !licenseTypes.includes('full')) {
@@ -2064,7 +2062,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         const byPartnerId = new Map();
         for (const d of selectedDivisions) {
             const sel = selected[d.id];
-            if (!sel?.payForPartner || !sel?.partnerLicenseChoice || !sel?.partnerId) continue;
+            if (!d.license_required || !sel?.payForPartner || !sel?.partnerLicenseChoice || !sel?.partnerId) continue;
             if (isPartnerDivisionPaid(d.id)) continue; // partner already entered & paid
             const lic = getPartnerLicenseInfo(sel.partnerId);
             if (lic.active) continue;
@@ -2303,7 +2301,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 amount: quote.total,
             });
         };
-        if (licenseSalesOpen && (buyLicenseSelf || (!hasLicense && anySelectedRequiresLicense))) {
+        if (buyLicenseSelf) {
             pushLicenseLine(
                 licenseSelfChoice,
                 licenseSelfChoice === 'full' ? 'Your SAPA annual license' : 'Your SAPA temporary license',
@@ -2412,7 +2410,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
         };
     }, [
         isWeeklyEvent, selectedWeeks, weeklyEntryMode, selectedDivisions, selected, myRegs, divisionRegs,
-        buyLicenseSelf, licenseSelfChoice, isPayLater, isPayLater, hasLicense, anySelectedRequiresLicense, partnerLicenseCache,
+        buyLicenseSelf, licenseSelfChoice, isPayLater, partnerLicenseCache,
         partnerLicensePurchases, profile?.name, displayProfile?.name, profileImageUrl, event, commerce, licenseInfo,
         isPartnerPayment, partnerPaymentEntry,
     ]);
@@ -3188,9 +3186,6 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
             toast.error('License sales are closed. You cannot enter this division until a license type is available.');
             return;
         }
-        if (!isPayLater && !isWeeklyEvent && anySelectedRequiresLicense && !hasLicense && !buyLicenseSelf) {
-            toast.error('A selected division requires a license'); return;
-        }
         if (!agreeRules || !agreeComplete || (requiresSapaAgreement && !agreeSapa)) {
             toast.error('Please accept all agreements'); return;
         }
@@ -3931,7 +3926,10 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                         }`}
                                     >
                                         <p className="text-sm font-semibold text-slate-900">Register now, pay later</p>
-                                        <p className="text-[11px] text-slate-500 mt-0.5">Save an unpaid entry and return to pay later. Required licences are reviewed when you pay.</p>
+                                        <p className="text-[11px] text-slate-500 mt-0.5">
+                                            Save an unpaid entry and return to pay later.
+                                            {anySelectedRequiresLicense && ' Required licences are reviewed when you pay.'}
+                                        </p>
                                     </button>
                                 </CardBody>
                             </Card>
@@ -3995,7 +3993,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                     </CardBody>
                                 </Card>
 
-                                <Card>
+                                {allDivisionsRequireLicense && <Card>
                                     <CardHeader title="SAPA license status" soft />
                                     <CardBody>
                                         <div className="flex items-center gap-4">
@@ -4018,13 +4016,13 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                                         </p>
                                                     </div>
                                                     <p className="mt-2 text-slate-700 font-normal pl-6">
-                                                        If a license is required for this tournament, you will be prompted at checkout to add a temporary or annual SAPA license when sales are open.
+                                                        This tournament requires a SAPA license. You can add one at checkout when sales are open.
                                                     </p>
                                                 </div>
                                             )}
                                         </div>
                                     </CardBody>
-                                </Card>
+                                </Card>}
 
                                 {!isWeeklyEvent && (
                                 <Card>
@@ -4435,7 +4433,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                                         </div>
                                                     )}
 
-                                                    {!payModeSelf && sel?.partnerName && partnerLic?.active && (
+                                                    {d.license_required && !payModeSelf && sel?.partnerName && partnerLic?.active && (
                                                         <div className="flex items-start gap-2.5 text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs font-normal leading-snug">
                                                             <Check size={16} className="shrink-0 mt-0.5 text-emerald-600" />
                                                             <p>Partner has an active SAPA license</p>
@@ -4577,7 +4575,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                 }
                 return (
                     <WizardStepWrap>
-                        <WizardStepTitle title="Partner entry" subtitle="Add your partner and confirm license requirements" />
+                        <WizardStepTitle title="Partner entry" subtitle={anySelectedRequiresLicense ? 'Add your partner and confirm license requirements' : 'Add your partner'} />
 
                         {anySelectedRequiresLicense && hasLicense && (
                             <Card>
@@ -4619,7 +4617,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                     {licenseSalesOpen && (
                                     <>
                                     <label className="flex items-center gap-2 text-xs cursor-pointer text-slate-900 font-normal">
-                                        <input type="checkbox" checked={buyLicenseSelf} disabled={anySelectedRequiresLicense} onChange={(e) => setBuyLicenseSelf(e.target.checked)} className="w-3.5 h-3.5" style={{ accentColor: accent }} />
+                                        <input type="checkbox" checked={buyLicenseSelf} disabled className="w-3.5 h-3.5" style={{ accentColor: accent }} />
                                         Add a SAPA license to my entry
                                     </label>
                                     {buyLicenseSelf && (
@@ -4730,7 +4728,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                                             <p className="text-[11px] text-slate-600 truncate font-normal">{primaryPartner.partnerEmail}</p>
                                                         )}
                                                     </div>
-                                                    {primaryPartner.partnerId && (
+                                                    {anySelectedRequiresLicense && primaryPartner.partnerId && (
                                                         <span
                                                             className={`inline-flex items-center gap-1 shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium whitespace-nowrap ${partnerLicenseInfo.active
                                                                 ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
@@ -4937,10 +4935,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                                             type="radio"
                                                             name="self-license-choice"
                                                             checked={licenseSelfChoice === val}
-                                                            onChange={() => {
-                                                                setLicenseSelfChoice(val);
-                                                                setBuyLicenseSelf(true);
-                                                            }}
+                                                            onChange={() => setLicenseSelfChoice(val)}
                                                             className="w-3.5 h-3.5 shrink-0"
                                                             style={{ accentColor: accent }}
                                                         />
@@ -5224,7 +5219,7 @@ const ManualEventRegistration = ({ event, userEmail, theme, initialPlayer = null
                                 ],
                                 [agreeComplete, setAgreeComplete, isPartnerPayment
                                     ? 'I confirm that this payment covers my partner’s entry.'
-                                    : requiresSapaAgreement
+                                    : anySelectedRequiresLicense
                                         ? 'I confirm that my registration is only complete once all required license and payment obligations are met.'
                                         : 'I confirm that my registration is only complete once payment obligations are met.'],
                                 ...(requiresSapaAgreement
