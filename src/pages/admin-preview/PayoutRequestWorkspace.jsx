@@ -86,7 +86,7 @@ function EventPayoutForm({ client, session, platform, onHistoricalChange, organi
     event.preventDefault();
     if (!canSubmit) return;
     onReview({
-      kind: 'request', purpose: 'send this payout request', destination: formatBankingDestination(data.banking),
+      kind: 'request', destination: formatBankingDestination(data.banking),
       lastFour: data.banking.last_four,
       input: { event_id: Number(eventId), amount: requested, request_id: crypto.randomUUID(), expected_version: data.banking.version },
     });
@@ -388,16 +388,19 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   if (!data) return <section role="alert"><p>{answer.error}</p><button className="ap-secondary" onClick={() => setRefresh(n => n + 1)}>Retry secure payouts</button></section>;
   const recordedEdit = ['record_interim', 'remove_interim'].includes(action?.kind);
   const locked = Boolean(action) || Boolean(paymentRequest) || busy;
-  const verification = action && <div className="lw-review" ref={focusSavedPanel} tabIndex={-1}>
-    <h3>{recordedEdit ? 'Review recorded payout' : `Verify to ${action.purpose}`}</h3>
+  const payoutRequest = action?.kind === 'request';
+  const reviewPanel = action && <div className="lw-review" ref={focusSavedPanel} tabIndex={-1}>
+    <h3>{payoutRequest ? 'Confirm payout request' : recordedEdit ? 'Review recorded payout' : `Verify to ${action.purpose}`}</h3>
     {action.kind === 'approve' && <p>Approve {rand(action.request.amount)} for {action.request.event_name}. The request will move to Pending payouts.</p>}
     {action.kind === 'settle' && <p>Record the completed transfer of {rand(action.input.amount)} for {action.request.event_name} and settle the request.</p>}
-    {action.kind === 'request' && <p>Request {rand(action.input.amount)} to {action.destination} for manual processing.</p>}
-    {recordedEdit ? <>
-      <p>{action.kind === 'record_interim' ? 'Record this completed bank payment' : 'Remove this recorded payment'} · {rand(action.input.amount)}</p>
-      <div className="lw-actions"><button className="ap-primary" disabled={busy} onClick={confirm}>{busy ? 'Saving…' : 'Confirm recorded payout change'}</button>
-        <button className="ap-secondary" disabled={busy} onClick={() => setAction(null)}>Cancel</button></div>
-    </> : <FreshPreviewVerification key={action.purpose} client={client} actorId={session.user.id} purpose={action.purpose}
+    {payoutRequest && <p>Request {rand(action.input.amount)} to {action.destination} for manual processing.</p>}
+    {recordedEdit && <p>{action.kind === 'record_interim' ? 'Record this completed bank payment' : 'Remove this recorded payment'} · {rand(action.input.amount)}</p>}
+    {payoutRequest || recordedEdit ? <div className="lw-actions">
+      <button type="button" className="ap-primary" disabled={busy} onClick={confirm}>
+        {busy ? 'Saving…' : payoutRequest ? 'Send payout request' : 'Confirm recorded payout change'}
+      </button>
+      <button type="button" className="ap-secondary" disabled={busy} onClick={() => setAction(null)}>Cancel</button>
+    </div> : <FreshPreviewVerification key={action.purpose} client={client} actorId={session.user.id} purpose={action.purpose}
       onVerified={confirm} onCancel={() => {
         if (running.current) return;
         if (action.kind === 'reveal_saved_account') hideSavedAccount();
@@ -422,7 +425,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
       {!editing && !action && <p className="po-private"><LockKeyhole size={14} />Existing requests keep the bank account confirmed at submission.</p>}
       {revealedSaved && <ConfidentialBankingDetails title="Confidential saved banking details" details={revealedSaved}
         focusPanel={focusSavedPanel} onHide={hideSavedAccount} />}
-      {!isRequestAction && verification}
+      {!isRequestAction && reviewPanel}
     </section>}
     {showRequestTools && uncertain && !action && !editing && <section className="lw-editor" aria-label="Previous payout request">
       <h2>Previous payout request</h2>
@@ -451,7 +454,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         onPayoutChange?.();
       }}><RefreshCw size={15} />Refresh requests</button></header>
       {reviewTarget && !rows.some(isSelected) && <p role="status">This request has changed status. Check the payout tabs for its current stage.</p>}
-      {isRequestAction && verification}
+      {isRequestAction && reviewPanel}
       {paymentRequest && <PayoutPaymentForm request={paymentRequest} onReview={review} onCancel={() => setPaymentRequestId(null)} focusPanel={focusSavedPanel} />}
       {revealedRequest && <ConfidentialBankingDetails title="Confidential payout destination" details={revealed.details}
         description={`${revealedRequest.event_name} · ${rand(revealedRequest.amount)} · Account ending ${revealedRequest.last_four}`}

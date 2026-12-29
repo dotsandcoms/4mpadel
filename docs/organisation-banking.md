@@ -19,7 +19,8 @@ The supplied Club Settings and payout screenshots are the visual reference: exis
 ## Access and storage
 
 - Organisation owners/admins and 4M super admins can see bank name, last four digits and save date. Staff and event co-admin access do not grant banking access. Legacy owners must have an explicit owner/admin membership.
-- Saving/replacing/removing banking, requesting a payout, and processing/revealing requests require a TOTP verification within the last five minutes. Initial TOTP enrolment is supported in the UI. The backend checks live Auth users and sessions, not user-editable metadata.
+- Signed-in owners, organisation admins and 4M super admins can request a payout to the saved account without an authenticator. Review the amount and masked account, then choose **Send payout request**. The requester can notify 4M about their own pending request without a code.
+- Saving, replacing, removing or revealing banking details and approving, settling or cancelling requests still require a TOTP verification within the last five minutes. Initial TOTP enrolment is supported in the UI. The backend checks live Auth users and sessions.
 - Complete banking data is encrypted with pgcrypto AES-256 in the unexposed `banking_private` schema. The random encryption key is held in Supabase Vault. There are no client or service-role table grants, no RLS policies, and no public views. The only API is an authenticated, narrowly scoped RPC.
 - Each payout stores an immutable encrypted banking snapshot. Existing requests keep their original destination when the organisation replaces or removes its saved account. An open payout must be settled or cancelled before another request can be made for the event. Cancel and submit a new request to change the destination.
 - 4M super admins can reveal the current saved account in Club Settings after a fresh authenticator check. The payout workspace can reveal the original account for requests awaiting approval or payment. Both views write an audit entry and clear the details after 60 seconds, on tab hiding, on sign-out and on component teardown. RPC responses have `Cache-Control: no-store`. No banking data is saved in browser storage, emails, analytics or ordinary event audit logs.
@@ -32,8 +33,9 @@ The existing `payment_*` fields on organisations/events are payment instructions
 1. Apply `20261021111219_organisation_banking_details.sql` to the target Supabase project. The migration creates its Vault key internally; never print/export that key. Keep `banking_private` out of exposed schemas and replication/publication lists.
 2. Ensure Auth TOTP enrolment/verification is enabled. Deploy the updated `send-email` function and frontend together: payout notifications now accept only a saved request ID and always go to the existing 4M payout administrator (`markstillerman@gmail.com`). Apply `20261124094626_super_admin_reveal_saved_banking.sql` before deploying the Club Settings reveal control.
 3. Apply `20261220120000_organiser_payout_stages.sql` before deploying the payout stages. The migration preserves paid requests and uses their original requested amount as the recorded amount.
-4. Run the SQL security integration test against a disposable local database with the prerequisite schema (the test rolls back). Run the JS tests and production build. Smoke-test access as org owner, unrelated org owner, staff, event co-admin, and 4M super admin. Check MFA expiry, stale versions, duplicate or retried requests, bank replacement during an open payout, reveal expiry, approval, settlement with a different amount, and cancellation.
-5. Protect database backups and operator accounts with MFA. Retain payout snapshots only for the business's approved accounting retention period; removing saved banking is not deletion of historical payout evidence. A super admin hard-deleting an organisation or event removes its associated banking snapshots; keep any required accounting evidence before deleting those parent records. Key rotation requires re-encrypting both accounts and snapshots before retiring the old Vault key.
+4. Apply `20261229163221_organiser_payout_request_without_mfa.sql` before deploying the updated Admin screens. Check request submission and notification with a password-only session and an existing saved account.
+5. Run the SQL security integration test against a disposable local database with the prerequisite schema (the test rolls back). Run the JS tests and production build. Smoke-test access as org owner, unrelated org owner, staff, event co-admin, and 4M super admin. Check MFA expiry, stale versions, duplicate or retried requests, bank replacement during an open payout, reveal expiry, approval, settlement with a different amount, and cancellation.
+6. Protect database backups and operator accounts with MFA. Retain payout snapshots only for the business's approved accounting retention period; removing saved banking is not deletion of historical payout evidence. A super admin hard-deleting an organisation or event removes its associated banking snapshots; keep any required accounting evidence before deleting those parent records. Key rotation requires re-encrypting both accounts and snapshots before retiring the old Vault key.
 
 Local integration check (use a newly created, disposable PostgreSQL database only):
 
@@ -43,8 +45,9 @@ psql "$BANKING_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f supabase/migrations/20261021111219_organisation_banking_details.sql \
   -f supabase/migrations/20261124094626_super_admin_reveal_saved_banking.sql \
   -f supabase/migrations/20261220120000_organiser_payout_stages.sql \
+  -f supabase/migrations/20261229163221_organiser_payout_request_without_mfa.sql \
   -f tests/organisationBanking.security.sql
-node --test tests/organisationBankingEmail.test.mjs tests/eventSettlement.test.mjs tests/eventCashReceipts.test.mjs tests/compedEntryEmail.test.mjs tests/eventFinanceExport.test.mjs tests/eventReceiptReport.test.mjs
+node --test tests/organiserPayoutLimit.test.mjs tests/adminPayoutQueue.test.mjs tests/eventFinanceScreens.test.mjs tests/organisationBankingEmail.test.mjs tests/eventSettlement.test.mjs tests/eventCashReceipts.test.mjs tests/compedEntryEmail.test.mjs tests/eventFinanceExport.test.mjs tests/eventReceiptReport.test.mjs
 npm run build
 ```
 
