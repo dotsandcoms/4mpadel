@@ -782,7 +782,7 @@ export const recordGuide = {
       ['[name="max_teams_capacity"]', 'Team limit', 'Check how many teams the event can accommodate across the available courts and playing days.'],
       ['[data-tour-panel="playerGifts"]', 'Player gifts', 'Check the items offered to entrants and any options players need to select at registration.'],
       ['#quick-event-max-players', 'Player limit', 'Enter the number of individual players the venue can accommodate. A doubles pair takes two places.'],
-      ['#quick-event-division + .ap-select-trigger', 'Division name', 'Select the division that players will enter. You can search by name or age group.'],
+      ['#quick-event-division + .ap-select-trigger', 'Division name', 'Choose one or more divisions when creating an event. For SAPA points, choose a category for each division.'],
       ['#quick-event-format + .ap-select-trigger', 'Playing format', 'Choose the format for this division. Check the partner requirement before accepting entries.'],
       ['[data-tour="quick-entry"]', 'Entry option', 'Check whether entrants need a partner or can register on their own.'],
       ['[data-tour="quick-payment"]', 'Payment method', 'Choose how players will pay. Check the price and any payment instructions that appear below.'],

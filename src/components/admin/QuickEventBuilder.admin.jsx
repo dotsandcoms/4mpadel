@@ -1,10 +1,10 @@
-import QuickDivisionSelect from './QuickDivisionSelect.jsx';
+import QuickDivisionSelect, { QuickEventDivisionPicker, QuickDivisionSummary } from './QuickDivisionSelect.jsx';
 import { divisionNameTaken, quickDivisionFields } from './eventDivisions.js';
 import { tournamentPolicy, prepareSapaSubmission } from './eventSapaTier.js';
 import { applyOrganiserApproval, organiserApproval } from '../../utils/organiserApproval.js';
 import OrganiserReviewBanner, { OrganiserApprovalHint } from './OrganiserReviewBanner.jsx';
 import QuickEventSapa from './QuickEventSapa';
-import { quickRankingFields, verifyQuickRankingChange } from './quickEventRanking.js';
+import { divisionPointsFields, missingPointsCategory, quickDivisionRows, quickRankingFields, selectQuickDivisions, verifyQuickRankingChange } from './quickEventRanking.js';
 import SearchableDropdown from "../SearchableDropdown";
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -91,7 +91,7 @@ const uploadImage = async (file, folder, beforeWrite) => {
 const blankForm = {
     event_name: '', organiser_name: '', organisation_id: '', start_date: '', end_date: '', start_time: '', end_time: '',
     registration_closes_at: '', club_id: '', venue: '', address: '', city: '', indoor_outdoor: 'Indoor',
-    courts_count: '1', max_players: '8', division_name: '', format: 'TBC',
+    courts_count: '1', max_players: '8', divisionNames: [], format: 'TBC',
     partner_requirement: 'Required', payment_method: 'platform', entry_fee: '',
     payment_bank_name: '', payment_account_name: '', payment_account_number: '', payment_branch_code: '',
     payment_reference_note: '', external_payment_url: '', require_access_code: false, access_code: '',
@@ -108,6 +108,9 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     const onClose = () => { if (!mutationLock.current) closeRequested?.(); };
     const [step, setStep] = useState(1);
     const [divisionSetup, setDivisionSetup] = useState(false);
+    const [addedName, setAddedName] = useState('');
+    const [addedRanking, setAddedRanking] = useState(null);
+    const rankedEvent = editingEvent?.sapa_status && editingEvent.sapa_status !== 'None';
     const [form, setForm] = useState(blankForm);
     const [saving, setSaving] = useState(false);
     const [uploading, setUploading] = useState('');
@@ -170,7 +173,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             indoor_outdoor: source.indoor_outdoor || source.courts || 'Indoor',
             courts_count: source.courts_count != null ? String(source.courts_count) : '1',
             max_players: source.max_players != null ? String(source.max_players) : (source.max_teams_capacity != null ? String(source.max_teams_capacity) : '8'),
-            division_name: source._quickDivision?.name || '',
+            divisionNames: source._quickDivision?.name ? [source._quickDivision.name] : [],
             savedDivisionName: source._quickDivision?.name,
             format: source.default_match_format || source._quickDivision?.format || 'TBC',
             partner_requirement: source.partner_requirement || 'Required',
@@ -242,7 +245,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 if (!cancelled && data) {
                     setForm((prev) => ({
                         ...prev,
-                        division_name: data.name || prev.division_name,
+                        divisionNames: data.name ? [data.name] : prev.divisionNames,
                         savedDivisionName: data.name,
                         entry_fee: data.entry_fee != null ? String(data.entry_fee) : prev.entry_fee,
                         format: data.format || prev.format,
@@ -308,6 +311,11 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
     const update = (name, value) => {
         setForm((prev) => ({ ...prev, [name]: value }));
         clearFieldError(name);
+    };
+    const updateDivisions = names => {
+        setForm(prev => selectQuickDivisions(prev, names));
+        clearFieldError('division_name');
+        clearFieldError('ranking');
     };
     const handleStartDateChange = (value) => {
         setForm((prev) => ({
@@ -490,9 +498,10 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         }
         if (targetStep === 2) {
             if (form.ranking?.tierId && ['TBC', 'Free Play'].includes(form.format)) errors.format = 'Select a competitive format for SAPA points.';
-            if (form.ranking?.tierId && !form.ranking.category) errors.ranking = 'Choose the SAPA ranking category.';
-            if (!form.division_name.trim()) errors.division_name = 'Select a division.';
-            else if (form.division_name !== form.savedDivisionName && divisionNameTaken(form.division_name, otherDivisions)) {
+            const missing = missingPointsCategory(form);
+            if (missing) errors.ranking = `Choose a points category for ${missing}.`;
+            if (!form.divisionNames[0]?.trim()) errors.division_name = 'Select at least one division.';
+            else if (form.divisionNames[0] !== form.savedDivisionName && divisionNameTaken(form.divisionNames[0], otherDivisions)) {
                 errors.division_name = 'A division with this name already exists.';
             }
             if (!form.format) errors.format = 'Choose a format.';
@@ -596,7 +605,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             const isOrgEvent = !!organisation?.id;
             const fee = form.payment_method === 'free' ? 0 : Number(form.entry_fee || 0);
             const slug = editingEvent?.slug || await findAvailableSlug(`${slugify(form.event_name)}-${form.start_date}`, editingEvent?.id);
-            const ranking = quickRankingFields(previewTheme ? form.ranking : null, isEditing);
+            const ranking = previewTheme ? form.ranking : null;
             const payload = {
                 event_name: form.event_name.trim(),
                 organiser_name: form.organiser_name.trim(),
@@ -628,7 +637,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 contact_details: form.contact_details.trim() || null,
                 organiser_phone: form.organiser_phone.trim() || null,
                 organiser_email: form.organiser_email.trim() || null,
-                is_manual: true, is_quick_event: true, is_weekly: false, ...ranking.event,
+                is_manual: true, is_quick_event: true, is_weekly: false, ...quickRankingFields(ranking, isEditing, form.divisionNames[0]),
                 tournament_tag: 'Social', registration_access: editingEvent?.registration_access || 'public',
                 is_visible: isEditing ? editingEvent.is_visible !== false : false,
                 ...(!isEditing && !isOrgEvent ? { sanction_status: 'approved' } : {}),
@@ -664,17 +673,8 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 eventId = data.id;
             }
 
-            const divisionFields = {
-                ...ranking.division,
-                ...(policy.licence != null && { license_required: policy.licence }),
-                ...quickDivisionFields(form.division_name.trim(), form.savedDivisionName),
-            };
-            const division = {
-                ...divisionFields,
-                event_id: eventId, entry_fee: fee,
-                format: form.format, entry_limit: Number(form.max_players),
-                scoring_point: 'golden', is_active: true, sort_order: 0,
-            };
+            const divisions = quickDivisionRows(form, eventId, fee, ranking, policy.licence);
+            const [division] = divisions;
             let divisionId = editingEvent?._quickDivision?.id || null;
             if (isEditing && !divisionId && !existingDivisions) {
                 const { data } = await supabase
@@ -690,7 +690,9 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 await checkpoint();
                 const original = editingEvent._quickDivision;
                 const changes = existingDivisions ? {
-                    ...divisionFields,
+                    ...divisionPointsFields(ranking, division.name),
+                    ...(policy.licence != null && { license_required: policy.licence }),
+                    ...quickDivisionFields(division.name, form.savedDivisionName),
                     ...(form.format !== (editingEvent.default_match_format || original.format || 'TBC') && { format: division.format }),
                     ...(fee !== Number(original.entry_fee ?? editingEvent.entry_fee ?? 0) && { entry_fee: fee }),
                     ...(division.entry_limit !== Number(editingEvent.max_players ?? editingEvent.max_teams_capacity ?? 8) && { entry_limit: division.entry_limit }),
@@ -700,7 +702,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                 if (error || String(data?.id) !== String(divisionId)) throw error || new Error('Could not verify the division update.');
             } else {
                 await checkpoint();
-                const { error } = await supabase.from('tournament_divisions').insert([division]);
+                const { error } = await supabase.from('tournament_divisions').insert(divisions);
                 if (error) throw error;
             }
 
@@ -756,6 +758,10 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
             setSaveError(name ? 'A division with this name already exists.' : 'Select a division.');
             return;
         }
+        if (rankedEvent && (!addedRanking?.tierId || !addedRanking.categories?.[name]?.category)) {
+            setSaveError('Choose a points category for this division.');
+            return;
+        }
         mutationLock.current = true;
         setSaving(true);
         setSaveError('');
@@ -763,10 +769,12 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         try {
             const authorised = await beforeSave({ operation: 'add-division', event: editingEvent });
             if (authorised === false) throw new Error('Adding a division was not authorised.');
+            if (rankedEvent) await verifyQuickRankingChange(editingEvent.id);
             await authorised?.verifyContinuing?.();
             const { error } = await supabase.from('tournament_divisions').insert({
                 event_id: editingEvent.id,
                 ...quickDivisionFields(name),
+                ...divisionPointsFields(addedRanking, name),
                 format: fields.get('format'),
                 entry_fee: Number(fields.get('fee')),
                 entry_limit: editingEvent.max_players ?? editingEvent.max_teams_capacity ?? null,
@@ -804,7 +812,9 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
         if (!form.start_time || !form.end_time) issues.push('Complete the event times.');
         if (!form.registration_closes_at) issues.push('Set the registration closing date.');
         if (!form.venue.trim()) issues.push('Add a venue.');
-        if (!form.division_name.trim()) issues.push('Select a division.');
+        if (!form.divisionNames[0]?.trim()) issues.push('Select at least one division.');
+        const missing = missingPointsCategory(form);
+        if (missing) issues.push(`Choose a points category for ${missing}.`);
         if (!form.format) issues.push('Choose an event format.');
         if (!Number.isInteger(Number(form.max_players)) || Number(form.max_players) < 1) issues.push('Add a valid maximum number of players.');
         if (form.payment_method !== 'free' && form.entry_fee === '') issues.push('Add the entry price.');
@@ -878,9 +888,13 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                         <form onSubmit={addDivision} className="space-y-4">
                             <div className="grid min-w-0 content-start">
                                 <label htmlFor="quick-add-division-name" className={labelClass}>Division name *</label>
-                                <QuickDivisionSelect id="quick-add-division-name" name="name" defaultValue=""
+                                <QuickDivisionSelect id="quick-add-division-name" name="name" value={addedName}
+                                    onChange={e => { setAddedName(e.target.value); setAddedRanking(null); setSaveError(''); }}
                                     otherDivisions={existingDivisions} className={inputClass} />
                             </div>
+                            {rankedEvent && addedName && <QuickEventSapa categoryOnly event={editingEvent} startDate={editingEvent.start_date}
+                                divisionNames={[addedName]} selection={addedRanking} onChange={setAddedRanking}
+                                labelClass={labelClass} inputClass={inputClass} />}
                             <div><label htmlFor="quick-add-division-format" className={labelClass}>Format *</label><select id="quick-add-division-format" name="format" defaultValue={editingEvent.default_match_format || 'TBC'} className={inputClass}>
                                 {[...new Set([...FORMATS, editingEvent.default_match_format].filter(Boolean))].map(format => <option key={format}>{format}</option>)}
                             </select></div>
@@ -897,7 +911,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                         </form>
                     </main> : <main className="flex-1 overflow-y-auto px-5 py-6 sm:px-6">
                         {existingDivisions && !editingEvent.is_weekly && <div className="mb-5">
-                            <button type="button" className="ap-secondary" disabled={saving} onClick={() => { setSaveError(''); setDivisionSetup(true); }}>Add division</button>
+                            <button type="button" className="ap-secondary" disabled={saving} onClick={() => { setSaveError(''); setAddedName(''); setAddedRanking(null); setDivisionSetup(true); }}>Add division</button>
                         </div>}
                         {step === 1 && <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                             <div><label htmlFor="quick-event-event-name" className={labelClass}>Event name *</label><input id="quick-event-event-name" value={form.event_name} onChange={(e) => update('event_name', e.target.value)} className={fieldClass('event_name')} {...fieldA11y('event_name')} />{renderFieldError('event_name')}</div>
@@ -1012,17 +1026,17 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                         {step === 2 && <div className="space-y-6">
                             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                                 <div className="grid min-w-0 content-start">
-                                    <label htmlFor="quick-event-division" className={labelClass}>{existingDivisions?.length > 1 ? 'Primary division' : 'Division'} *</label>
-                                    <QuickDivisionSelect id="quick-event-division" searchable={previewTheme}
+                                    <label htmlFor="quick-event-division" className={labelClass}>{!isEditing ? 'Divisions' : existingDivisions?.length > 1 ? 'Primary division' : 'Division'} *</label>
+                                    <QuickEventDivisionPicker id="quick-event-division" editing={isEditing} searchable={previewTheme}
                                         savedName={form.savedDivisionName} otherDivisions={otherDivisions}
-                                        value={form.division_name} onChange={e => update('division_name', e.target.value)}
+                                        names={form.divisionNames} onChange={updateDivisions}
                                         className={fieldClass('division_name')} {...fieldA11y('division_name')} />
                                     {renderFieldError('division_name')}
                                 </div>
                                 <div className="grid min-w-0 content-start"><label htmlFor="quick-event-format" className={labelClass}>Format *</label><SearchableDropdown searchable={previewTheme} id="quick-event-format" value={form.format} onChange={(e) => update('format', e.target.value)} className={fieldClass('format')} {...fieldA11y('format')}>{FORMATS.map((format) => <option key={format}>{format}</option>)}</SearchableDropdown>{renderFieldError('format')}</div>
                             </div>
                             {previewTheme && <div>
-                                <QuickEventSapa allowedTiers={organisation ? policy.hostTiers : null} event={editingEvent} divisionName={form.division_name} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
+                                <QuickEventSapa allowedTiers={organisation ? policy.hostTiers : null} event={editingEvent} divisionNames={form.divisionNames} startDate={form.start_date} selection={form.ranking} onChange={value => update('ranking', value)}
                                     labelClass={labelClass} inputClass={fieldClass('ranking')} fieldProps={fieldA11y('ranking')} />
                                 {organisationBound && <OrganiserApprovalHint needsReview={needs4MReview} />}
                                 {renderFieldError('ranking')}
@@ -1070,7 +1084,6 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                                             <div className="min-w-0 flex-1 space-y-2 text-sm">
                                                 <div className="flex flex-wrap items-center gap-2">
                                                     <p className="text-lg font-bold leading-tight text-white">{form.event_name || 'Untitled event'}</p>
-                                                    {form.ranking?.points && <p className="text-sm">{form.ranking.name} · {form.ranking.categoryLabel} · {form.ranking.points} points for first · Full placement table</p>}
                                                     <span className="rounded-full border border-white/10 bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-300">Quick event</span>
                                                     {form.require_access_code && <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-300">Code required</span>}
                                                 </div>
@@ -1087,13 +1100,7 @@ const QuickEventBuilder = ({ isOpen, tour, onClose: closeRequested, onSaved, org
                                         </div>
                                     </section>
 
-                                    <section className="overflow-x-auto rounded-xl border border-white/10 bg-black/20 p-4">
-                                        <h3 className="mb-3 text-xs font-bold uppercase tracking-wide text-gray-400">Division Summary</h3>
-                                        <table className="w-full min-w-[620px] text-left text-sm">
-                                            <thead><tr className="border-b border-white/10 text-xs text-gray-500"><th className="py-2 pr-3 font-bold">Division</th><th className="py-2 pr-3 font-bold">Fee</th><th className="py-2 pr-3 font-bold">Format</th><th className="py-2 pr-3 font-bold">Player setup</th><th className="py-2 font-bold">Capacity</th></tr></thead>
-                                            <tbody><tr className="text-gray-300"><td className="py-2.5 pr-3 font-medium text-white">{form.division_name || '—'}</td><td className="py-2.5 pr-3">{priceLabel}</td><td className="py-2.5 pr-3">{form.format || '—'}</td><td className="py-2.5 pr-3">{selectedEntry}</td><td className="py-2.5">{form.max_players || '—'} players</td></tr></tbody>
-                                        </table>
-                                    </section>
+                                    <QuickDivisionSummary form={form} priceLabel={priceLabel} selectedEntry={selectedEntry} />
 
                                     <section className="space-y-3 rounded-xl border border-white/10 bg-black/20 p-4">
                                         <h3 className="text-xs font-bold uppercase tracking-wide text-gray-400">Settings Summary</h3>

@@ -17,7 +17,7 @@ const existing = [
   { id: 'mixed', event_id: event.id, name: 'Mixed Open', is_active: true, entry_fee: 125, format: 'Americano', sort_order: 2 },
 ];
 
-test('the platform Quick Event editor saves divisions separately from event details', { timeout: 35000 }, async t => {
+test('quick event creation, editing and separate division saves', { timeout: 35000 }, async t => {
   const { outputFiles } = await build({
     bundle: true, write: false, platform: 'browser', jsx: 'automatic',
     loader: { '.css': 'empty', '.png': 'empty', '.svg': 'empty', '.jpg': 'empty', '.webp': 'empty' },
@@ -31,9 +31,11 @@ test('the platform Quick Event editor saves divisions separately from event deta
       import { useState } from 'react';
       import { createRoot } from 'react-dom/client';
       import EventEditingDialog from './src/pages/admin-preview/EventEditingDialog.jsx';
+      import CreateQuickEventDialog from './src/pages/admin-preview/CreateQuickEventDialog.jsx';
       function App() {
         const [open, setOpen] = useState(true);
-        return open && <EventEditingDialog event={window.eventRecord} session={{ user: window.actor }}
+        const Editor = window.eventRecord ? EventEditingDialog : CreateQuickEventDialog;
+        return open && <Editor initialDate="2027-04-21" event={window.eventRecord} session={{ user: window.actor }}
           onClose={result => { window.closeResult = result; setOpen(false); }} />;
       }
       createRoot(document.getElementById('app')).render(<App />);
@@ -56,13 +58,19 @@ test('the platform Quick Event editor saves divisions separately from event deta
       window.client = {
         auth: { getUser: async () => ({ data: { user: window.actor } }) },
         from(table) {
-          let records = table === 'calendar' ? [window.eventRecord]
+          let records = table === 'calendar' ? [window.eventRecord].filter(Boolean)
+            : table === 'organisations' ? [{ id: 'host', name: 'Club', status: 'approved' }]
+            : table === 'ranking_points_table' ? ['Silver', 'Bronze'].flatMap(name => [1, 2].map(category => ({
+                tier_id: name.toLowerCase(), category, schedule_version: 2, round_code: 'winner', round_label: 'Winner',
+                points: (category === 1 ? 400 : 64) / (name === 'Silver' ? 1 : 2),
+                ranking_tiers: { is_active: true, name, revised_from: '2026-01-01' },
+              })))
             : table === 'tournament_divisions' ? window.divisions
             : table === 'admin_sidebar_permissions' ? [{ email: window.actor.email, role: 'super_admin' }] : [];
           const data = () => ({ data: structuredClone(records) });
           return {
             select() { return this; },
-            eq(key, value) { records = records.filter(row => row[key] === value); return this; },
+            eq(key, value) { records = records.filter(row => key.split('.').reduce((obj, k) => obj[k], row) === value); return this; },
             not() { return this; },
             order() { return this; },
             limit() { return this; },
@@ -78,8 +86,8 @@ test('the platform Quick Event editor saves divisions separately from event deta
             insert(value) {
               const inserted = Array.isArray(value) ? value : [value];
               window.writes.push({ table, operation: 'insert', inserted });
-              const added = inserted.map(row => ({ id: 'new-division', ...row }));
-              window.divisions.push(...added);
+              const added = inserted.map((row, i) => ({ id: table === 'calendar' ? 82 : 'new-division-' + i, ...row }));
+              if (table === 'tournament_divisions') window.divisions.push(...added);
               records = added;
               return this;
             },
@@ -91,7 +99,7 @@ test('the platform Quick Event editor saves divisions separately from event deta
     page.on('pageerror', error => pageErrors.push(error.message));
     t.after(() => assert.deepEqual(pageErrors, []));
     await page.addScriptTag({ content: outputFiles[0].text });
-    await page.waitForFunction(name => document.querySelector('#quick-event-event-name')?.value === name, {}, eventRecord.event_name);
+    await page.waitForFunction(name => document.querySelector('#quick-event-event-name')?.value === name, {}, eventRecord?.event_name || '');
     return page;
   }
 
@@ -101,6 +109,101 @@ test('the platform Quick Event editor saves divisions separately from event deta
     await page.keyboard.press('Enter');
     await page.waitForFunction((selector, name) => document.querySelector(selector).value === name, {}, selector, name);
   }
+
+  async function create(t) {
+    const page = await open(t, null, []);
+    await page.type('#quick-event-event-name', 'Spring groups');
+    await page.click('#quick-event-organiser');
+    await page.locator('#quick-event-organisation-host').click();
+    await page.type('#quick-event-venue', 'Club courts');
+    await page.evaluate(() => {
+      for (const [field, value] of Object.entries({
+        'start-time': '09:00', 'end-time': '14:00', 'registration-closes': '2027-04-20T10:00',
+      })) {
+        const input = document.getElementById('quick-event-' + field);
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    });
+    await page.click('footer button:last-child');
+    await page.waitForSelector('#quick-event-division[multiple]');
+    await page.select('#quick-event-format', 'Round Robin');
+    await page.type('#quick-event-entry-fee', '175');
+    return page;
+  }
+
+  await t.test('creation saves all selected divisions together with their own required points categories', async t => {
+    const page = await create(t);
+    await page.click('#quick-event-division + .ap-select-trigger');
+    const menu = '.ap-select-popover.is-open';
+    await page.waitForSelector(menu + ' [aria-multiselectable="true"]');
+    await page.type(menu + ' input', 'Ladies Advanced');
+    await page.keyboard.press('Enter');
+    await page.click(menu + ' [role="option"][aria-label$=": Men\'s Open"]');
+    await page.click(menu + ' .ap-select-footer button');
+    await page.select('#quick-event-sapa', 'Silver');
+    await page.select('#quick-event-category', '2');
+    await page.click('[data-tour-tab="Review & create"]');
+    await page.click('[data-tour="quick-save"]');
+    await page.waitForSelector('#quick-event-category-2[aria-invalid=true]:focus');
+    assert.match(await page.$eval('#quick-event-ranking-error', el => el.textContent), /Men's Open/);
+    assert.deepEqual(await page.evaluate(() => window.writes), []);
+    await page.select('#quick-event-category-2', '1');
+    await page.click('[data-tour-tab="Review & create"]');
+    const rows = await page.$$eval('main tbody tr', rows => rows.map(row => [...row.cells].map(cell => cell.textContent)));
+    assert.deepEqual(rows.map(row => row.slice(0, 2)), [
+      ['Ladies Advanced', 'Advanced · 64 for first'], ["Men's Open", 'Open · 400 for first'],
+    ]);
+    await page.click('[data-tour="quick-save"]');
+    await page.waitForSelector('#quick-event-success-title');
+    const writes = await page.evaluate(() => window.writes);
+    assert.deepEqual(writes.map(w => [w.table, w.operation]), [
+      ['calendar', 'insert'], ['tournament_divisions', 'insert'], ['calendar', 'update'],
+    ]);
+    assert.equal(writes[0].inserted[0].points, 64);
+    assert.deepEqual(writes[1].inserted.map(d => [d.event_id, d.sort_order, d.name, d.gender, d.ranking_tier_id,
+      d.ranking_category, d.entry_fee, d.format, d.entry_limit]), [
+      [82, 0, 'Ladies Advanced', 'Ladies', 'silver', 2, 175, 'Round Robin', 8],
+      [82, 1, "Men's Open", 'Men', 'silver', 1, 175, 'Round Robin', 8],
+    ]);
+  });
+
+  await t.test('removals keep the remaining categories and unranked events clear all category choices', async t => {
+    const page = await create(t);
+    await page.select('#quick-event-division', "Men's Open", 'Ladies Advanced', 'Girls U16');
+    await page.select('#quick-event-sapa', 'Silver');
+    await page.select('#quick-event-category', '1');
+    await page.select('#quick-event-category-2', '2');
+    await page.click('[aria-label="Remove Men\'s Open"]');
+    assert.equal(await page.$eval('#quick-event-category', el => el.value), '2');
+    assert.equal(await page.$eval('#quick-event-category-2', el => el.value), '');
+    await page.select('#quick-event-sapa', 'Bronze');
+    assert.equal(await page.$eval('#quick-event-category', el => el.value), '');
+    await page.select('#quick-event-sapa', 'None');
+    assert.equal(await page.$('#quick-event-category'), null);
+    await page.click('[data-tour-tab="Review & create"]');
+    await page.click('[data-tour="quick-save"]');
+    await page.waitForSelector('#quick-event-success-title');
+    const rows = await page.evaluate(() => window.divisions);
+    assert.deepEqual(rows.map(d => [d.name, d.ranking_tier_id, d.ranking_category]), [
+      ['Ladies Advanced', null, null], ['Girls U16', null, null],
+    ]);
+  });
+
+  await t.test('adding to a ranked event also requires an explicit category for the new division', async t => {
+    const page = await open(t, { ...event, sapa_status: 'Silver' }, [{ ...existing[1], ranking_category: 1, ranking_tier_id: 'silver' }]);
+    await page.locator('::-p-aria(Add division)').click();
+    await selectDivision(page, '#quick-add-division-name', "Men's Advanced");
+    await page.waitForSelector('#quick-event-category:enabled');
+    assert.equal(await page.$eval('#quick-event-category', node => node.value), '');
+    await page.locator('::-p-aria(Save division)').click();
+    assert.deepEqual(await page.evaluate(() => window.writes), []);
+    await page.select('#quick-event-category', '2');
+    await page.locator('::-p-aria(Save division)').click();
+    await page.waitForFunction(() => window.closeResult?.refresh === true);
+    const [added] = await page.evaluate(() => window.writes[0].inserted);
+    assert.deepEqual([added.ranking_tier_id, added.ranking_category], ['silver', 2]);
+  });
 
   await t.test('the primary division keeps its custom name until a different division is chosen', async t => {
     const page = await open(t, event, [existing[2], { ...existing[1], name: '  LADIES OPEN  ' }]);
