@@ -9,9 +9,10 @@ end $$;
 alter table public.players add column image_url text;
 update public.players set image_url='https://example.test/player-photo.jpg' where id=1;
 set test.role='service_role';
--- Keep the original regression fixture's 2026 event ahead of the current date.
-update public.calendar set start_date=current_date+4,end_date=current_date+6 where id=10;
 \ir ../../supabase/migrations/20261015093222_annual_player_licenses.sql
+-- The bootstrap event is 1 November 2026. Keep it upcoming in its own
+-- season and anchor early 2027 coverage to the same test clock.
+create or replace function public.license_today() returns date language sql stable set search_path='' as $$select date '2026-10-28'$$;
 \ir ../../supabase/migrations/20261015101532_temporary_license_sales_reporting.sql
 \ir ../../supabase/migrations/20261015102819_restore_player_access_and_license_purchase_dates.sql
 \ir ../../supabase/migrations/20261015103019_license_purchase_dates.sql
@@ -32,7 +33,10 @@ update public.calendar set start_date=current_date+4,end_date=current_date+6 whe
 
 begin;
 create function pg_temp.expect(condition boolean,label text) returns void language plpgsql as $$begin if condition is distinct from true then raise exception 'FAIL: %',label;end if;end$$;
-create or replace function public.license_today() returns date language sql stable set search_path='' as $$select (now() at time zone 'Africa/Johannesburg')::date$$;
+-- Use that clock for purchase history too, with the imported holder first.
+update public.annual_licenses set created_at='2026-01-01T12:00:00Z' where season_year=2026;
+alter table public.payments alter column created_at set default (public.license_today() + time '12:00') at time zone 'Africa/Johannesburg';
+alter table public.annual_licenses alter column created_at set default (public.license_today() + time '12:00') at time zone 'Africa/Johannesburg';
 set test.uid='00000000-0000-0000-0000-000000000001';set test.email='admin@test.test';set test.role='authenticated';
 select pg_temp.expect((select status='upcoming' from private.license_register where player_id=2 and license_type='temporary'),'future event coverage is upcoming');
 select pg_temp.expect((manage_license('list','{"type":"temporary","status":"upcoming"}')->>'total')::int=1,'register status filters agree with coverage dates');

@@ -40,7 +40,7 @@ test('acting honours the selected role, aliases and existing module boundaries',
   assert.deepEqual(visible(null), []);
 });
 
-test('Admin restores scrolling and respects player permissions across workspace changes', { timeout: 35000 }, async t => {
+test('Admin groups collapse independently and respect player permissions and scrolling across workspace changes', { timeout: 35000 }, async t => {
   const { outputFiles } = await build({
     bundle: true, write: false, outdir: 'dist', platform: 'browser', jsx: 'automatic',
     loader: { '.png': 'empty', '.svg': 'dataurl', '.jpg': 'empty', '.webp': 'empty' },
@@ -124,12 +124,31 @@ test('Admin restores scrolling and respects player permissions across workspace 
   await page.waitForSelector('.ap-tour[open]');
   assert.equal(await page.$eval('.ap-tour h2', el => el.textContent), 'Players');
   await page.click('.ap-tour-skip');
+  const headings = '.ap-workspace-heading';
+  assert.deepEqual(await page.$$eval(headings, nodes => nodes.map(node => node.ariaLabel)),
+    ['Network', 'Operate', 'Money', 'Publish', 'System']);
+  assert.deepEqual((await pages()).slice(0, 8),
+    ['players', 'federations', 'organisations', 'clubs', 'coaches', 'home', 'calendar', 'events']);
   await page.setViewport({ width: 320, height: 640 });
   await page.waitForSelector('.pp-directory .ap-mobile-sort select', { visible: true });
   assert.equal(await page.$eval('.pp-directory .pp-table-wrap', el => el.scrollWidth <= el.clientWidth), true);
   await page.click('.ap-mobile-menu');
   await page.waitForSelector('#ap-navigation [aria-label="Close menu"]:focus');
   assert.equal(await page.$eval('.ap-app', el => el.inert), true);
+  const network = '.ap-workspace-heading[aria-label="Network"]';
+  await page.focus(network);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('[data-tour-page="players"]', { hidden: true });
+  assert.equal(await page.$eval(network, button => button.ariaExpanded), 'false');
+  await page.keyboard.press('Tab');
+  await page.waitForSelector('.ap-workspace-heading[aria-label="Operate"]:focus');
+  await page.keyboard.press('Space');
+  await page.waitForSelector('[data-tour-page="calendar"]', { hidden: true });
+  await page.click(network);
+  await page.waitForSelector('[data-tour-page="players"][aria-current="page"]', { visible: true });
+  await page.waitForSelector('[data-tour-page="calendar"]', { hidden: true });
+  await page.click('.ap-workspace-heading[aria-label="Operate"]');
+  await page.waitForSelector('[data-tour-page="calendar"]', { visible: true });
   await page.keyboard.press('Escape');
   await page.waitForSelector('.ap-mobile-menu:focus');
   assert.equal(await page.$eval('.ap-app', el => el.inert), false);

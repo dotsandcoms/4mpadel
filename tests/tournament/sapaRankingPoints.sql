@@ -87,6 +87,8 @@ create temp table previous_quick as select public.admin_quick_event_standings(5)
 
 \ir ../../supabase/migrations/20261217191511_revised_sapa_ranking_points.sql
 \ir ../../supabase/migrations/20261219112200_skip_unlinked_native_ranking_awards.sql
+\ir ../../supabase/migrations/20261229161301_respect_saved_knockout_winner_slots.sql
+\ir ranking-advancement.sql
 
 do $$
 declare original record; upcoming jsonb;

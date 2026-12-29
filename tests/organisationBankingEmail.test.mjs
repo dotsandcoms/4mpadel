@@ -20,7 +20,7 @@ function fixture({ allowed = true, signedIn = true } = {}) {
         auth: { getUser: async () => ({ data: { user: signedIn ? { id: 'owner', email: 'owner@example.test' } : null } }) },
         rpc: async (name, args) => {
             rpcs.push({ name, args, key, options });
-            return allowed ? { data: { payoutRequestId: id, eventName: '<Unsafe event>', organiserName: 'Server Organisation', amountRequested: 1250, requestedAt: '2026-10-21' } } : { error: { message: 'MFA or access denied' } };
+            return allowed ? { data: { payoutRequestId: id, eventName: '<Unsafe event>', organiserName: 'Server Organisation', amountRequested: 1250, requestedAt: '2026-10-21' } } : { error: { message: 'Request access denied' } };
         },
         from: () => ({
             insert: () => ({ select: () => ({ maybeSingle: async () => ({ data: { id: 'queue' } }) }) }),
@@ -39,7 +39,7 @@ function fixture({ allowed = true, signedIn = true } = {}) {
         return { status: response.status, data: await response.json() };
     } };
 }
-test('payout email requires a persisted request and forwards the user identity for backend MFA/access checks', async () => {
+test('payout email requires a persisted request and forwards the user identity for backend access checks', async () => {
     const f = fixture({ allowed: false });
     assert.equal((await f.request({ eventName: 'fake', amountRequested: 123 })).status, 400);
     assert.equal((await f.request({ payoutRequestId: id })).status, 403);
