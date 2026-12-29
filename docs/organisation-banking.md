@@ -33,7 +33,7 @@ The existing `payment_*` fields on organisations/events are payment instructions
 1. Apply `20261021111219_organisation_banking_details.sql` to the target Supabase project. The migration creates its Vault key internally; never print/export that key. Keep `banking_private` out of exposed schemas and replication/publication lists.
 2. Ensure Auth TOTP enrolment/verification is enabled. Deploy the updated `send-email` function and frontend together: payout notifications now accept only a saved request ID and always go to the existing 4M payout administrator (`markstillerman@gmail.com`). Apply `20261124094626_super_admin_reveal_saved_banking.sql` before deploying the Club Settings reveal control.
 3. Apply `20261220120000_organiser_payout_stages.sql` before deploying the payout stages. The migration preserves paid requests and uses their original requested amount as the recorded amount.
-4. Apply `20261229163221_organiser_payout_request_without_mfa.sql` before deploying the updated Admin screens. Check request submission and notification with a password-only session and an existing saved account.
+4. Apply `20261229164110_organiser_payout_request_without_mfa.sql` before deploying the updated Admin screens. Check request submission and notification with a password-only session and an existing saved account.
 5. Run the SQL security integration test against a disposable local database with the prerequisite schema (the test rolls back). Run the JS tests and production build. Smoke-test access as org owner, unrelated org owner, staff, event co-admin, and 4M super admin. Check MFA expiry, stale versions, duplicate or retried requests, bank replacement during an open payout, reveal expiry, approval, settlement with a different amount, and cancellation.
 6. Protect database backups and operator accounts with MFA. Retain payout snapshots only for the business's approved accounting retention period; removing saved banking is not deletion of historical payout evidence. A super admin hard-deleting an organisation or event removes its associated banking snapshots; keep any required accounting evidence before deleting those parent records. Key rotation requires re-encrypting both accounts and snapshots before retiring the old Vault key.
 
@@ -45,7 +45,7 @@ psql "$BANKING_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 \
   -f supabase/migrations/20261021111219_organisation_banking_details.sql \
   -f supabase/migrations/20261124094626_super_admin_reveal_saved_banking.sql \
   -f supabase/migrations/20261220120000_organiser_payout_stages.sql \
-  -f supabase/migrations/20261229163221_organiser_payout_request_without_mfa.sql \
+  -f supabase/migrations/20261229164110_organiser_payout_request_without_mfa.sql \
   -f tests/organisationBanking.security.sql
 node --test tests/organiserPayoutLimit.test.mjs tests/adminPayoutQueue.test.mjs tests/eventFinanceScreens.test.mjs tests/organisationBankingEmail.test.mjs tests/eventSettlement.test.mjs tests/eventCashReceipts.test.mjs tests/compedEntryEmail.test.mjs tests/eventFinanceExport.test.mjs tests/eventReceiptReport.test.mjs
 npm run build
