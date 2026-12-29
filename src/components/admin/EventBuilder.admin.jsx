@@ -1,4 +1,4 @@
-import SapaDivisionCategory from './SapaDivisionCategory.jsx';
+import SapaDivisionCategory, { DivisionRankingCategory } from './SapaDivisionCategory.jsx';
 import { activeDivision, isSapaCommunityTier, prepareSapaRequest, requiresTourLicence, sapaCategoryLabel, sapaSubmission, submitSapaRequest } from '../../utils/sapaSubmission.js';
 import { SAPA_STATUSES, SAPA_LICENSE_TIERS, sapaTierFields, tournamentPolicy, prepareSapaSubmission } from './eventSapaTier.js';
 import DivisionLatePayments from './DivisionLatePayments.jsx';
@@ -4531,14 +4531,9 @@ const EventBuilder = ({ isOpen, tour, onClose, onSaved, editingEvent = null, ini
                                                                                 ))}
                                                                             </SearchableDropdown>
                                                                         </div>
-                                                                        <div>
-                                                                            <label className={labelClass}>Ranking category</label>
-                                                                            <SearchableDropdown searchable={previewTheme} value={d.ranking_category} onChange={(e) => updateDivision(d._key, { ranking_category: e.target.value })} className={inputClass} disabled={!d.ranking_tier_id}>
-                                                                                <option value="">Select category</option>
-                                                                                {rankingDivisions.length < 4 && d.ranking_category === '4' && <option value="4" disabled>Legacy category 4 · choose a division</option>}
-                                                                                {rankingDivisions.map((name, i) => <option key={name} value={i + 1}>{name}</option>)}
-                                                                            </SearchableDropdown>
-                                                                        </div>
+                                                                        <DivisionRankingCategory division={d} categories={rankingDivisions}
+                                                                            className={inputClass} labelClass={labelClass} searchable={previewTheme}
+                                                                            onChange={value => updateDivision(d._key, { ranking_category: value })} />
                                                                     </>}
                                                                     <div>
                                                                         <div className="flex items-center justify-between mb-2">
