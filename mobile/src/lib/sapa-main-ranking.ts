@@ -45,15 +45,19 @@ export function resolveSapaMainRanking(player: SapaPlayer | null | undefined): S
   const genders = new Set(candidates.map(item => item.gender));
   const gender = explicit || (genders.size === 1 ? candidates[0].gender : null);
   if (!gender) return null;
-  const matching = candidates.filter(item => item.gender === gender);
-  // Gendered doubles is preferred over the older, generic Doubles spelling.
-  const doubles = matching.filter(item => text(item.row.match_type) === `${gender}-doubles`);
-  const rows = doubles.length ? doubles : matching;
+  const position = resolveDoublesPosition(candidates.filter(item => item.gender === gender).map(item => item.row), gender);
+  return position && { ...position, gender, label: gender === 'men' ? 'SAPA Men-Main' : 'SAPA Women-Main' };
+}
+
+/** Pass rows from a single SAPA category. Reject conflicting copies of the same position. */
+export function resolveDoublesPosition(candidates: Row[], gender: SapaMainCategory) {
+  const doubles = candidates.filter(row => text(row.match_type) === `${gender}-doubles`);
+  const rows = doubles.length ? doubles : candidates.filter(row => !text(row.match_type) || text(row.match_type) === 'doubles');
   if (!rows.length) return null;
-  const signatures = new Set(rows.map(({ row }) => `${number(row.rank)}:${number(row.points)}`));
+  const signatures = new Set(rows.map(row => `${number(row.rank)}:${number(row.points)}`));
   if (signatures.size !== 1) return null;
-  const row = rows[0].row, rank = number(row.rank);
-  return { row, gender, label: gender === 'men' ? 'SAPA Men-Main' : 'SAPA Women-Main', rank: rank && Number.isInteger(rank) ? rank : null, points: number(row.points) };
+  const row = rows[0], rank = number(row.rank);
+  return { row, rank: rank && Number.isInteger(rank) ? rank : null, points: number(row.points) };
 }
 
 /** Read projection only: preferences and the original ranking breakdown remain intact. */

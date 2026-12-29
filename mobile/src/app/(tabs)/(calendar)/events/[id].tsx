@@ -217,7 +217,7 @@ function EventContent() {
     let live = true;
     const stop = startForegroundTask(async () => {
       try {
-        const positions = await fetchEventStandings(supabase, entries, profiles);
+        const positions = await fetchEventStandings(supabase, divisions, entries, profiles);
         if (!live) return;
         setStandings({ eventId, positions });
         setPointsError(false);
@@ -226,7 +226,7 @@ function EventContent() {
       }
     }, 60_000);
     return () => { live = false; stop(); };
-  }, [teamTab, eventId, entries, profiles, loading]));
+  }, [teamTab, eventId, divisions, entries, profiles, loading]));
   const positions = standings && standings.eventId === eventId ? standings.positions : null;
   const teams = useMemo(() => buildEventTeams(divisions, entries, profiles, positions), [divisions, entries, profiles, positions]);
   const pendingPayment = registrations.some(r => r.payment_status !== 'paid' && Number(divisions.find(d => d.id === r.division_id)?.entry_fee || 0) > 0);

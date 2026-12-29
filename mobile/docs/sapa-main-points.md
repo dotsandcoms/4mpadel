@@ -18,11 +18,12 @@ summary evidence.
   same rank/points pair. Home's memory cache uses a new key for this projection.
 - Discovery uses its verified national standings and no longer falls back to a
   profile's unrelated points when that player has no matching standing.
-- Event player badges and visible team totals use main points. A total with an
-  unresolved team member is unavailable, rather than a misleading partial sum.
-- Default event team ordering uses main totals. A division's deliberately configured
-  seeding ranking still controls its seed order independently of the visible SAPA
-  figures. Published draws, registrations and database rankings are not rewritten.
+- Event player badges, team totals and default seed order use SAPA Men Over 40
+  for men's 40+ divisions and SAPA Main elsewhere. A team total requires a
+  verified points value for every player.
+- An explicit seeding source still controls the seed order independently of the
+  visible SAPA figures. Published draws, registrations and database rankings
+  remain unchanged.
 - Explicitly labelled ranking histories, event points awards, league table scores,
   live-match scores and FIP statistics retain their own source and meaning.
 
@@ -36,9 +37,15 @@ position can retain its provider movement. The profile RPC keeps its existing
 arguments and response for installed versions.
 
 Rankings searches the full category and linked public profile names before
-pagination. Events request public player IDs in one batch per category after
-matching the registrations to unambiguous profiles. The server filters the list
-after assigning national ranks. Manual entry sheets use the same totals.
+pagination. Events request Main positions in one batch per category. The server
+filters the list after assigning national ranks.
+
+For divisions with gender `Men` and age category `40+`, the app reads
+`get_public_mens_40_plus_rankings` once per refresh and matches the standings
+by 4M player ID. A missing player on a published board stays unranked. If the
+endpoint or baseline is unavailable, only a matching SAPA Men Over 40 doubles
+record can supply points. The app keeps these positions separate for players
+who also enter Open. Manual entry sheets use the same standings and totals.
 
 The app refreshes visible standings on focus, foreground, pull-to-refresh and
 every minute. The existing server job refreshes confirmed award sources every

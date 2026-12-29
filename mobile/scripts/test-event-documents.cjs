@@ -12,7 +12,7 @@ const ranking = (rank, points) => [{ ranking_id: 15809, age_group_id: 82, age_gr
 function setup({ row = event, profiles = [], divisions = [], entries = [], provider = {}, rpcData = null, rpcError = null } = {}) {
   const calls = [];
   const draws = load('src/lib/event-draws.ts');
-  const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {} });
+  const teams = load('src/lib/event-teams.ts', { './sapa-main-ranking': sapa, './website/player-ranking-selection': {}, './website/mens-40-rankings': load('src/lib/website/mens-40-rankings.ts') });
   const api = load('src/lib/event-documents.ts', {
     './supabase': { supabase: { rpc: async (name, args) => { calls.push([name, args]); return name === 'get_public_sapa_main_standings' && !rpcData ? { error: {code:'PGRST202'} } : { data: rpcData, error: rpcError }; } } },
     './events': { fetchEvent: async () => row, fetchEventPlayerRankings: async () => { calls.push('profiles'); return profiles; }, fetchDivisions: async () => divisions, fetchPublicEntries: async () => entries },
@@ -49,6 +49,20 @@ test('the manual player download uses current positions and totals from the Play
   const team = (await api.fetchEventEntrySheet(1,now)).divisions[0].teams[0];
   assert.equal(team.players[0].rank,129); assert.equal(team.players[0].points,512);
   assert.equal(team.players[0].country,'ZA'); assert.equal(team.total,512);
+});
+
+test('Men’s 40+ entry sheets identify the same leaderboard and position as the Players tab', async () => {
+  const api = setup({ divisions: [{ id: '40', name: 'Masters', gender: 'Men', age_category: '40+' }],
+    entries: [{ id: 'e', division_id: '40', full_name: 'Paul Anderson' }],
+    profiles: [{ id: 360, name: 'Paul Anderson', gender: 'Male', rankings: ranking(13, 5208) }],
+    rpcData: [{ playerId: '360', name: 'Paul Anderson', rank: 27, points: 400 }] });
+  const sheet = await api.fetchEventEntrySheet(1, now);
+  const team = sheet.divisions[0].teams[0];
+  assert.equal(team.total, 400);
+  assert.equal(team.players[0].rank, 27);
+  const html = load('src/lib/event-pdf-html.ts').entrySheetHtml(sheet);
+  assert.match(html, /SAPA Men’s 40\+/);
+  assert.doesNotMatch(html, /SAPA Main/);
 });
 
 test('entry sheets never borrow SAPA points from duplicate names or a mismatched provider ID', () => {

@@ -5,7 +5,9 @@ const vm = require('node:vm');
 const ts = require('typescript');
 function load(file, modules = {}) {
   const mod = { exports: {} };
-  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const code = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+    fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
   vm.runInNewContext(code, { module: mod, exports: mod.exports, require: name => name.includes('sapa-main-ranking') ? main : modules[name] || {}, Date, Intl, setTimeout, clearTimeout, AbortController });
   return mod.exports;
 }
@@ -64,7 +66,10 @@ test('malformed, negative, missing and conflicting values are never invented', (
  assert.equal(main.resolveSapaMainRanking({ rankings: [row(), row()] }).points, 7672);
 });
 const resolver = load('src/lib/website/player-ranking-selection.js');
-const teams = load('src/lib/event-teams.ts', { './website/player-ranking-selection': resolver });
+const teams = load('src/lib/event-teams.ts', {
+ './website/player-ranking-selection': resolver,
+ './website/mens-40-rankings': load('src/lib/website/mens-40-rankings.ts'),
+});
 const entries = [{ id: 'a', division_id: 'open', full_name: 'Paul', partner_name: 'Aidan', email_hash: 'p', partner_email_hash: 'a' }, { id: 'b', division_id: 'open', full_name: 'Aidan', partner_name: 'Paul', email_hash: 'a', partner_email_hash: 'p' }];
 test('event player badges, team total and default ordering use SAPA Main', () => {
  const group = teams.buildEventTeams([{ id: 'open', name: 'Open' }], entries, [{ name: 'Paul', gender: 'Male', points: 1, rankings: [row('men', { points: 2712 })] }, profile])[0];
@@ -89,7 +94,7 @@ test('event teams refresh public players in batches and clear awards without bor
      : [{playerId:'56',name:'Partner',points:0,rank:333}];
    return {data:{category:p_category,edition:'2026-12-21',publication:'calculated',rows}};
  }};
- const refresh = async () => teams.buildEventTeams(division,list,profiles,await teams.fetchEventStandings(client,list,profiles))[0].teams;
+ const refresh = async () => teams.buildEventTeams(division,list,profiles,await teams.fetchEventStandings(client,division,list,profiles))[0].teams;
  const [first] = await refresh();
  assert.deepEqual(calls,[['men',['55','57']],['women',['56']]]);
  assert.equal(first.id,'a'); assert.equal(first.total,512);
@@ -100,6 +105,107 @@ test('event teams refresh public players in batches and clear awards without bor
  assert.equal(changed.seed,null);
  published = [{playerId:'58',name:'Withdrawn',points:900,rank:1}];
  await assert.rejects(refresh(),/unavailable/);
+});
+
+const masters = { id: '40', name: "Men's 40+", gender: 'Men', age_category: '40+', seeding_ranking_source: 'active' };
+const over40 = row('men', { age_group: 'Men Over 40', age_group_id: 3, rank: '27', points: '400' });
+const paul = { id: 360, name: 'Paul Anderson', gender: 'Male', points: 5208, rankings: [row('men', { rank: 13, points: 5208 }), over40] };
+const mastersEntry = { id: 'm', division_id: '40', full_name: paul.name };
+
+test('Men’s 40+ uses its own live rankings for both partners, totals and seeds alongside Main', async () => {
+ const divisions = [masters, { id: 'open', name: 'Open' }];
+ const list = [{ ...mastersEntry, partner_name: 'Partner' }, { id: 'r', division_id: '40', full_name: 'Rival' },
+   { id: 'o', division_id: 'open', full_name: paul.name }];
+ const profiles = [paul, { id: 2, name: 'Partner', gender: 'Male' }, { id: 3, name: 'Rival', gender: 'Male' }];
+ const calls = [];
+ const client = { rpc: async (name, args) => {
+   calls.push(name);
+   if (name === 'get_public_mens_40_plus_rankings') return { data: [
+     { playerId: '360', name: paul.name, rank: 27, points: 400 },
+     { playerId: '2', name: 'Partner', rank: 41, points: 100 },
+     { playerId: '3', name: 'Rival', rank: 20, points: 600 },
+   ] };
+   assert.equal(name, 'get_public_sapa_main_standings');
+   assert.deepEqual(Array.from(args.p_player_ids), ['360']);
+   return { data: { category: 'men', edition: '2026-12-29', publication: 'calculated',
+     rows: [{ playerId: '360', name: paul.name, rank: 13, points: 5208 }] } };
+ } };
+ const positions = await teams.fetchEventStandings(client, divisions, list, profiles);
+ const [age, open] = teams.buildEventTeams(divisions, list, profiles, positions);
+ assert.equal(calls.length, 2);
+ assert.equal(age.rankingLabel, 'SAPA Men’s 40+');
+ assert.equal(age.teams[0].id, 'r');
+ const team = age.teams[1];
+ assert.deepEqual(Array.from(team.players, p => [p.rank, p.points]), [[27, 400], [41, 100]]);
+ assert.equal(team.players[0].rankingLabel, 'SAPA Men Over 40');
+ assert.equal(team.total, 500);
+ assert.equal(team.seed, 2);
+ assert.equal(open.rankingLabel, 'SAPA Main');
+ assert.equal(open.teams[0].total, 5208);
+ assert.equal(open.teams[0].players[0].rank, 13);
+});
+
+test('the expanded 40+ card labels the team and announces unavailable points in the right category', async () => {
+ const React = require('react'), { act, create } = require('react-test-renderer');
+ const { TeamDivisionCard } = load('src/components/events/event-teams.tsx', {
+   react: React, 'react/jsx-runtime': require('react/jsx-runtime'), 'expo-router': { useRouter: () => ({}) },
+   'react-native': { Pressable: 'Pressable', View: 'View' }, 'expo-image': { Image: 'Image' },
+   './website-ui': { EventText: 'Text', EventIcon: 'Icon', useEventAccent: () => 'gold' },
+   './payment-status': { PaymentStatus: 'Payment' }, '@/lib/payment-presentation': load('src/lib/payment-presentation.ts'),
+ });
+ const [group] = teams.buildEventTeams([masters], [mastersEntry, { id: 'u', division_id: '40', full_name: profile.name }], [paul, profile]);
+ const prior = globalThis.IS_REACT_ACT_ENVIRONMENT;
+ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+ let card;
+ try {
+   await act(async () => { card = create(React.createElement(TeamDivisionCard, { group })); });
+   await act(async () => card.root.findAllByType('Pressable')[0].props.onPress());
+   const text = card.root.findAllByType('Text').map(node => node.children.join(''));
+   assert.equal(text.filter(value => value === 'SAPA MEN’S 40+').length, 2);
+   assert.equal(text.filter(value => value === '400').length, 2);
+   const labels = card.root.findAllByType('Pressable').slice(1).map(node => node.props.accessibilityLabel);
+   assert.match(labels[0], /SAPA Men Over 40, 400 points/);
+   assert.match(labels[1], /SAPA Men’s 40\+ points unavailable/);
+ } finally {
+   await act(async () => card?.unmount());
+   globalThis.IS_REACT_ACT_ENVIRONMENT = prior;
+ }
+});
+
+test('40+ refresh uses only linked IDs and clears missing standings even with saved Main and 40+ points', async () => {
+ const list = [mastersEntry], profiles = [paul];
+ const refresh = async data => {
+   const client = { rpc: async name => {
+     assert.equal(name, 'get_public_mens_40_plus_rankings');
+     return { data };
+   } };
+   const positions = await teams.fetchEventStandings(client, [masters], list, profiles);
+   return teams.buildEventTeams([masters], list, profiles, positions)[0].teams[0];
+ };
+ const updated = await refresh([{ playerId: '360', name: 'Updated name', rank: 17, points: 540 }]);
+ assert.equal(updated.total, 540);
+ assert.equal(updated.players[0].rank, 17);
+ for (const data of [[], [{ playerId: '88', name: paul.name, rank: 2, points: 900 }]]) {
+   const team = await refresh(data);
+   assert.equal(team.players[0].points, null);
+   assert.equal(team.total, null);
+   assert.equal(team.seed, null);
+ }
+});
+
+test('without the 40+ endpoint only an unambiguous SAPA Men Over 40 doubles record can supply points', async () => {
+ const client = { rpc: async () => ({ error: { code: 'PGRST202' } }) };
+ const positions = await teams.fetchEventStandings(client, [masters], [mastersEntry], [paul]);
+ const stored = (rankings, division = masters) => teams.buildEventTeams([division], [mastersEntry],
+   [{ ...paul, rankings: JSON.stringify(rankings) }], positions)[0].teams[0];
+ assert.equal(stored(paul.rankings).total, 400);
+ assert.equal(stored(paul.rankings, { id: '40', name: 'Men Over 40' }).total, 400);
+ assert.equal(stored(paul.rankings, { ...masters, age_category: 'Open' }).total, 5208);
+ assert.equal(stored([{ ...over40, match_type: 'Doubles', points: 0 }]).total, 0);
+ for (const rows of [[row()], [{ ...over40, ranking_id: 16482 }], [{ ...over40, match_type: 'Men-Singles' }],
+   [{ ...over40, points: -1 }], [over40, { ...over40, points: 50 }]]) {
+   assert.equal(stored(rows).total, null);
+ }
 });
 
 test('team totals stay unavailable when one profile is missing or ambiguous', () => {
