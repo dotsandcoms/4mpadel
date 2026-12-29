@@ -182,21 +182,21 @@ function readWorkspacePreference(userId) {
 }
 
 const WORKSPACES = [
-  { id: 'operate', label: 'Operate', icon: Zap, caption: 'Run events', items: [
-    { label: 'Dashboard', icon: LayoutDashboard, page: 'home' },
-    { label: 'Event manager', icon: Trophy, page: 'events', activePages: ['events', 'event'] },
-    { label: 'Tournament Manager', icon: Trophy, page: 'tournaments' },
-    { label: 'Registrations', icon: FileText, page: 'registrations', activePages: ['registrations', 'payment', 'player'] },
-    { label: 'Calendar', icon: CalendarDays, page: 'calendar' },
-    { label: 'Messaging', icon: MessageSquare, page: 'messaging' },
-    { label: 'Help requests', icon: Bell, page: 'help' },
-  ] },
   { id: 'network', label: 'Network', icon: Network, caption: 'People and places', items: [
+    { label: 'Players', icon: Users, page: 'players' },
     { label: 'Federations', icon: Network, page: 'federations' },
     { label: 'Organisations', icon: Building2, page: 'organisations' },
     { label: 'Clubs', icon: MapPin, page: 'clubs' },
-    { label: 'Players', icon: Users, page: 'players' },
     { label: 'Coaches', icon: UserPlus, page: 'coaches' },
+  ] },
+  { id: 'operate', label: 'Operate', icon: Zap, caption: 'Run events', items: [
+    { label: 'Dashboard', icon: LayoutDashboard, page: 'home' },
+    { label: 'Calendar', icon: CalendarDays, page: 'calendar' },
+    { label: 'Event manager', icon: Trophy, page: 'events', activePages: ['events', 'event'] },
+    { label: 'Tournament Manager', icon: Trophy, page: 'tournaments' },
+    { label: 'Registrations', icon: FileText, page: 'registrations', activePages: ['registrations', 'payment', 'player'] },
+    { label: 'Messaging', icon: MessageSquare, page: 'messaging' },
+    { label: 'Help requests', icon: Bell, page: 'help' },
   ] },
   { id: 'money', label: 'Money', icon: WalletCards, caption: 'Payments and reporting', items: [
     { label: 'Payments', icon: CreditCard, page: 'payments' },
@@ -484,7 +484,22 @@ function ReviewCount({ queue, count, descriptionId }) {
   </>;
 }
 
-function Sidebar({ navToggle, activeWorkspace, workspaces, setActiveWorkspace, page, go, open, setOpen, session, actingPlayer, currentAdminUrl,
+function SidebarGroup({ group, active, children }) {
+  const { label, icon: Icon, caption } = group;
+  const [expanded, setExpanded] = useState(true);
+  const destinationsId = useId();
+  return <section className={`ap-nav-group ${active ? 'is-active' : ''}`}>
+    <button type="button" className="ap-workspace-heading" title={label} aria-label={label}
+      aria-expanded={expanded} aria-controls={destinationsId} onClick={() => setExpanded(value => !value)}>
+      <Icon size={16} aria-hidden="true" />
+      <span><b>{label}</b><small>{caption}</small></span>
+      <ChevronDown className="ap-workspace-chevron" size={16} aria-hidden="true" />
+    </button>
+    <div className="ap-nav-destinations" id={destinationsId}>{children}</div>
+  </section>;
+}
+
+function Sidebar({ navToggle, activeWorkspace, workspaces, page, go, open, setOpen, session, actingPlayer, currentAdminUrl,
   canCountCoachApplications, canCountPlatformReviews, coachCountRevision, reviewRevision, counts, network }) {
   const navigate = useNavigate();
   const badgeId = useId();
@@ -537,7 +552,7 @@ function Sidebar({ navToggle, activeWorkspace, workspaces, setActiveWorkspace, p
       setLoggingOut(false);
     }
   };
-  const openDestination = (_workspaceId, item) => {
+  const openDestination = (item) => {
     go(item.page);
     setOpen(false);
   };
@@ -557,15 +572,12 @@ function Sidebar({ navToggle, activeWorkspace, workspaces, setActiveWorkspace, p
         </div>
         <nav className="ap-sidebar-nav">
           <p className="ap-nav-label">Workspaces</p>
-          <LayoutGroup id="workspaces">{workspaces.map(({ id, label, icon: Icon, caption, items }) => (
-            <section className={`ap-nav-group ${activeWorkspace === id ? 'is-active' : ''}`} key={id}>
-              <button className="ap-workspace-heading" onClick={() => { setActiveWorkspace(id); setOpen(false); }} aria-expanded="true">
-                {React.createElement(Icon, { size: 16, 'aria-hidden': true })}<span><b>{label}</b><small>{caption}</small></span>
-              </button>
-              <div className="ap-nav-destinations">{items.map((item) => {
+          <LayoutGroup id="workspaces">{workspaces.map(group => (
+            <SidebarGroup key={group.id} group={group} active={activeWorkspace === group.id}>
+              {group.items.map((item) => {
                 const ItemIcon = item.icon;
                 const activePages = item.activePages || [item.page];
-                const isActive = activeWorkspace === id && activePages.includes(page);
+                const isActive = activeWorkspace === group.id && activePages.includes(page);
                 const total = network?.[item.page];
                 const approvals = network?.pending?.[item.page];
                 const isCoaches = item.page === 'coaches';
@@ -573,15 +585,15 @@ function Sidebar({ navToggle, activeWorkspace, workspaces, setActiveWorkspace, p
                 const descriptionId = visible && hasQueue ? badgeId + '-' + item.page : undefined;
                 return <button key={item.label} data-tour-page={item.page} className={`ap-nav-destination ${isActive ? 'is-active' : ''}`}
                   aria-current={isActive ? 'page' : undefined} aria-label={total == null ? item.label : item.label + ', ' + total + ' total'} title={item.label}
-                  aria-describedby={descriptionId} onClick={() => openDestination(id, item)}>
+                  aria-describedby={descriptionId} onClick={() => openDestination(item)}>
                   {isActive && <Motion.span className="ap-workspace-active" layoutId="workspace-active" transition={{ type: 'spring', duration: .28, bounce: 0 }} />}
                   <ItemIcon size={17} aria-hidden="true" /><span>{item.label}{total != null && <small className="ap-nav-total"> {total.toLocaleString('en-ZA')}</small>}</span>
                   {descriptionId && approvals != null && <ReviewCount queue="approval" descriptionId={descriptionId} count={approvals} />}
                   {descriptionId && approvals == null && <PendingReviewBadge key={accountId + ':' + accountEmail} queue={item.page} descriptionId={descriptionId} total={counts ? counts[item.page] || 0 : null}
                     visibleRefresh={isCoaches ? coachRefresh : reviewRefresh} refreshRevision={isCoaches ? coachCountRevision : reviewRevision} />}
                 </button>;
-              })}</div>
-            </section>
+              })}
+            </SidebarGroup>
           ))}</LayoutGroup>
         </nav>
         <div className="ap-sidebar-account">
@@ -1628,6 +1640,17 @@ function organiserTournamentPath(query, permissions, selectedScopeId) {
 
 const eventManagerDestination = { page: 'events', label: 'Event Manager' };
 
+// Keep sign-in and recovery routes stable when the sidebar is rearranged.
+function adminLandingDestination(workspaces) {
+  const items = workspaces.flatMap(group => group.items);
+  for (const page of ['events', 'home', 'tournaments', 'registrations', 'calendar', 'messaging', 'help',
+    'federations', 'organisations', 'clubs', 'players', 'coaches']) {
+    const item = items.find(item => item.page === page);
+    if (item) return page === 'events' ? eventManagerDestination : item;
+  }
+  return items[0];
+}
+
 function WorkspaceRecovery({ title, destination = eventManagerDestination, children }) {
   const heading = useId();
   return <section className="ap-recovery" aria-labelledby={heading}>
@@ -1688,6 +1711,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   const workspaces = useMemo(() => WORKSPACES.map(group => ({
     ...group, items: group.items.filter(item => canOpen(item.page)),
   })).filter(group => group.items.length), [canOpen]);
+  const landing = useMemo(() => adminLandingDestination(workspaces), [workspaces]);
   const [playerScope, setPlayerScope] = useState(null);
   const resetWorkspace = () => {
     setPlayerScope(null);
@@ -1750,7 +1774,6 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   const data = usePreviewData(!mayLoadEvents || permissionsLoading ? null : effectiveSession, fixturePermissions, localFixture,
     ['home', 'registrations'].includes(page) ? null : focusEventId, scope, dataMode, eventManagerCache);
   const activeWorkspace = workspaces.find(workspace => workspace.items.some(item => (item.activePages || [item.page]).includes(page)))?.id || 'operate';
-  const setActiveWorkspace = (id) => { const first = workspaces.find(workspace => workspace.id === id)?.items[0]; if (first) go(first.page); };
   const go = useCallback((target, payload = {}) => {
     if (!canOpen(target)) return;
     setContext((current) => ({ event: payload.event || current.event, registration: payload.registration || (target === 'events' ? null : current.registration) }));
@@ -1811,9 +1834,8 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   if (acting?.expired) return <main className="ap-denied" role="alert"><h1>Workspace access changed</h1>
     <p>Reopen the player to check their current assignments.</p>
     <button className="ap-primary" onClick={() => leavePlayerWorkspace()}>Exit impersonation</button></main>;
-  const firstPage = workspaces[0]?.items[0]?.page;
-  if (!firstPage) return <main className="ap-denied"><ShieldCheck size={36} /><h1>Admin access is required</h1><p>Your account has no assigned Admin workspaces.</p>{superAdmin && <a className="ap-primary" href={currentAdminUrl}>Open legacy Admin</a>}</main>;
-  if (!requestedPage) return <Navigate replace to={`/admin/${canOpen('events') ? 'events' : firstPage}`} />;
+  if (!landing) return <main className="ap-denied"><ShieldCheck size={36} /><h1>Admin access is required</h1><p>Your account has no assigned Admin workspaces.</p>{superAdmin && <a className="ap-primary" href={currentAdminUrl}>Open legacy Admin</a>}</main>;
+  if (!requestedPage) return <Navigate replace to={`/admin/${landing.page}`} />;
   if (!acting && page === 'tournaments' && !canOpen('tournaments') && canOpen('events')
     && permissions?.orgs?.some(org => ['owner', 'admin'].includes(org.member_role))) {
     return <Navigate replace to={organiserTournamentPath(queryParams, permissions, selectedScopeId)} />;
@@ -1866,8 +1888,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   let content;
   if (!canSeeWorkspace) {
     const requested = WORKSPACES.flatMap(group => group.items).find(item => item.page === page);
-    const destination = canOpen('events') ? eventManagerDestination : workspaces[0].items[0];
-    content = <WorkspaceRecovery title="Workspace unavailable" destination={destination}>
+    content = <WorkspaceRecovery title="Workspace unavailable" destination={landing}>
       {hasScopeLink && !linkedScope ? 'This link does not match a club or organisation you can access.'
         : requested ? 'Your account does not have access to ' + requested.label + '.' : 'This link does not match an available workspace.'}
       {' '}Ask your 4M administrator if you need access.
@@ -2003,7 +2024,7 @@ export default function AdminPreview({ ReviewNotice, currentAdminUrl = LEGACY_AD
   }} />;
   return <div className="ap-root" data-collapsed={navCollapsed || undefined}>
     <a className="ap-skip" href="#admin-preview-content">Skip to content</a>
-    <Sidebar navToggle={!navCollapsed && navToggle} activeWorkspace={activeWorkspace} setActiveWorkspace={setActiveWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} actingPlayer={acting?.player} workspaces={workspaces} currentAdminUrl={superAdmin ? currentAdminUrl : null}
+    <Sidebar navToggle={!navCollapsed && navToggle} activeWorkspace={activeWorkspace} page={page} go={go} open={sidebarOpen} setOpen={setSidebarOpen} session={effectiveSession} actingPlayer={acting?.player} workspaces={workspaces} currentAdminUrl={superAdmin ? currentAdminUrl : null}
       canCountPlatformReviews={platformAdmin} network={network.value} counts={reviewCounts} reviewRevision={playerRefresh}
       canCountCoachApplications={!localFixture && canOpen('coaches') && canReadCoaches(session, permissions, scope?.id)} coachCountRevision={coachCountRevision} />
     <div className="ap-app" inert={sidebarOpen}>{ReviewNotice && <ReviewNotice superAdmin={superAdmin} />}
