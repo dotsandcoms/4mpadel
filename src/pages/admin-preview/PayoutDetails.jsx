@@ -1,8 +1,9 @@
 import { RecordTour } from './AdminTour.jsx';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import EventIncomeStatement from './EventIncomeStatement.jsx';
 
-export default function PayoutDetails({ client, row, onClose }) {
+export default function PayoutDetails({ client, session, scopeId, row, onClose }) {
   const [reference, setReference] = useState(null);
   useEffect(() => {
     if (!row.historical) return;
@@ -35,7 +36,7 @@ export default function PayoutDetails({ client, row, onClose }) {
     }}
     onKeyDown={event => {
       if (event.key !== 'Tab') return;
-      const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled),[tabindex="0"]')];
+      const controls = [...event.currentTarget.querySelectorAll('button:not(:disabled),input:not(:disabled),[tabindex="0"]')];
       const first = controls[0], last = controls.at(-1);
       if (event.shiftKey && (document.activeElement === first || document.activeElement === heading.current)) { event.preventDefault(); last?.focus(); }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
@@ -50,6 +51,7 @@ export default function PayoutDetails({ client, row, onClose }) {
       {row.historical && <section data-private="true"><h3>Transfer reference</h3><p style={{ overflowWrap: 'anywhere' }}>{reference ?? 'Loading…'}</p></section>}
       <section><h3>Recorded note</h3><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{row.note || 'No note recorded.'}</p></section>
       <section><h3>Record quality</h3>{row.warnings.length ? <ul>{row.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul> : <p>No structural warnings were found in this record. Bank verification is still not established.</p>}</section>
+      {row.isManual && <EventIncomeStatement client={client} session={session} scopeId={scopeId} eventId={row.eventId} payoutReview />}
     </div>
   </dialog>;
 }

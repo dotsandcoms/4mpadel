@@ -12,6 +12,12 @@ import { eventFeeLedgerRows, registrationFinanceAmounts } from '../../utils/regi
 const successPaymentsOnly = payments => payments.filter(payment => payment.status === 'success');
 const ACTIVE_CHECKOUT_WINDOW_MS = 60 * 60 * 1000;
 
+export function organiserPayoutLabel(payout) {
+    if (payout.request_id || String(payout.note || '').startsWith('Manual payout request ')) return 'Payout request payment';
+    if (payout.source === 'historical') return 'Historical payment';
+    return 'Interim payment';
+}
+
 export function summarizeEventCheckouts(payments, now = Date.now()) {
     let activeCheckoutCount = 0;
     let activeCheckoutTotal = 0;
@@ -237,13 +243,14 @@ export function buildEventIncomeLines({ event, registrations, payments, refunds,
     reportStats.payoutRows.forEach((p) => {
         const amount = Math.max(0, Number(p.amount || 0));
         if (amount <= 0) return;
+        const label = organiserPayoutLabel(p);
         rows.push({
             id: `interim-${p.id}`,
             payoutId: p.id,
             date: p.paid_at || p.created_at || null,
             description: p.note
-                ? `Interim payment to organiser — ${p.note}`
-                : 'Interim payment to organiser',
+                ? `${label} to organiser — ${p.note}`
+                : `${label} to organiser`,
             category: 'Interim payout',
             bucket: 'Organiser payout',
             type: 'interim',

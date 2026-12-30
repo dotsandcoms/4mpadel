@@ -7,7 +7,7 @@ import EventReceiptRecipientDialog from './EventReceiptRecipientDialog.jsx';
 import { reviewableEventReceipts } from './eventReceiptRecipient.js';
 import { canRecordEventPayout, canRemoveRecordedPayout } from './payoutOperations.js';
 import { payoutRequestRules } from './settlementReview.js';
-import { buildEventIncomeLines, reconcileEventReceipts, summarizeEventCheckouts } from './eventIncomeCalculations.js';
+import { buildEventIncomeLines, organiserPayoutLabel, reconcileEventReceipts, summarizeEventCheckouts } from './eventIncomeCalculations.js';
 import { formatEventFee } from '../../utils/registrationFinance.js';
 import ManualCancellationRefunds from './ManualCancellationRefunds.jsx';
 import EventFeeEditor from './EventFeeEditor.jsx';
@@ -100,7 +100,7 @@ function OrganiserPayments({ settlement, onRemove, disabled }) {
         <h3>Payments to organiser <span>{money(settlement.interimPaid)}</span></h3>
         {settlement.payoutRows.length > 0 ? <dl className="ap-finance-breakdown" aria-label="Payments to organiser">
             {settlement.payoutRows.map((payout, index) => <div key={payout.id || payout.request_id || index}>
-                <dt>Payment {index + 1} · {date(payout.paid_at)}
+                <dt>{organiserPayoutLabel(payout)} · {date(payout.paid_at)}
                     {onRemove && canRemoveRecordedPayout(payout) && <button type="button" className="ap-icon-button" disabled={disabled}
                         aria-label={`Remove payment ${index + 1} of ${money(payout.amount)} on ${date(payout.paid_at)}`}
                         title="Remove recorded payment" onClick={() => onRemove(payout)}><Trash2 size={15} aria-hidden="true" /></button>}
@@ -146,7 +146,7 @@ function SubaccountPayoutCheck({ client, session, scopeId, eventId }) {
 
 export default function EventIncomeStatement({
     client, session, scopeId, eventId, onRequestPayout, onRegistration, onSettlementRefresh, canManagePayments = false, includeClubFees = false,
-    read = loadEventIncomeStatement, prepare = prepareEventIncomeWorkbook, download = downloadWorkbook,
+    payoutReview = false, read = loadEventIncomeStatement, prepare = prepareEventIncomeWorkbook, download = downloadWorkbook,
 }) {
     const table = useTableSort([
       ['Date', row => Date.parse(row.date)], ['Player / division', row => [row.player, row.division]],
@@ -158,11 +158,11 @@ export default function EventIncomeStatement({
     const [menuOpen, setMenuOpen] = useState(false), [exporting, setExporting] = useState(false);
     const [feedback, setFeedback] = useState(null);
     const [receiptReview, setReceiptReview] = useState(null);
-    const [payoutReview, setPayoutReview] = useState(null);
+    const [payoutEdit, setPayoutEdit] = useState(null);
     const pending = useRef(null);
     const operation = useRef(null);
     operation.current = { client, userId, scopeId, eventId, includeClubFees };
-    const key = JSON.stringify([userId, scopeId, eventId, revision]);
+    const key = JSON.stringify([userId, scopeId, eventId, revision, payoutReview]);
     const current = response?.key === key && response.client === client ? response : null;
     const data = current?.data;
 
@@ -172,12 +172,12 @@ export default function EventIncomeStatement({
             controller.abort();
             setResponse({ key, client, error: 'Loading finance records took too long.' });
         }, 25000);
-        read({ client, session: { user: { id: userId } }, scopeId, eventId, signal: controller.signal })
+        read({ client, session: { user: { id: userId } }, scopeId, eventId, signal: controller.signal, verifyCash: payoutReview })
             .then(data => { if (!controller.signal.aborted) setResponse({ key, client, data }); })
             .catch(error => { if (!controller.signal.aborted) setResponse({ key, client, error: error.message }); })
             .finally(() => clearTimeout(timer));
         return () => { controller.abort(); clearTimeout(timer); pending.current?.abort(); };
-    }, [client, eventId, key, read, scopeId, userId]);
+    }, [client, eventId, key, payoutReview, read, scopeId, userId]);
 
     const exportReport = async reportType => {
         if (!data || pending.current) return;
@@ -203,20 +203,20 @@ export default function EventIncomeStatement({
 
     const statement = useMemo(() => data ? buildEventIncomeLines({ ...data, reportStats: data.settlement }) : [], [data]);
     const checkouts = useMemo(() => data ? summarizeEventCheckouts(data.payments.filter(payment => payment.is_test !== true)) : null, [data]);
-    const canManageFinance = Boolean(data?.platform && canManagePayments && scopeId === 'all');
+    const canManageFinance = Boolean(!payoutReview && data?.platform && canManagePayments && scopeId === 'all');
     const canRecordInterim = canManageFinance && canRecordEventPayout(data.event);
-    const reviewRemoval = payout => setPayoutReview({ key, client, payout });
+    const reviewRemoval = payout => setPayoutEdit({ key, client, payout });
     const reviewableReceipts = useMemo(() => canManageFinance ? reviewableEventReceipts(data) : new Map(), [canManageFinance, data]);
-    const selectable = data?.platform ? onRegistration : undefined;
+    const selectable = !payoutReview && data?.platform ? onRegistration : undefined;
     const searchable = statement.filter(row => data?.platform || (row.type !== 'license' && row.category !== 'License refund'));
     const search = query.trim().toLowerCase();
     const rows = search ? searchable.filter(row => [
         row.description, ledgerDescription(row), row.player, row.division, row.email, row.method, row.note, row.reference, row.status, row.bucket,
     ].some(value => String(value || '').toLowerCase().includes(search))) : searchable;
     const pages = Math.max(1, Math.ceil(rows.length / pageSize)), currentPage = Math.min(page, pages);
-    const openPayouts = onRequestPayout && <button type="button" className="ap-secondary" onClick={onRequestPayout}>Open payout requests <ArrowRight size={16} /></button>;
+    const openPayouts = !payoutReview && onRequestPayout && <button type="button" className="ap-secondary" onClick={onRequestPayout}>Open payout requests <ArrowRight size={16} /></button>;
     if (!current) return <section className="ap-section ap-live-loading" role="status">Loading event finance records…</section>;
-    if (!data) return <section className="ap-section ap-live-loading" role="alert"><h2>Income statement unavailable</h2>
+    if (!data) return <section className="ap-section ap-live-loading" role="alert"><h2>{payoutReview ? 'Event reconciliation unavailable' : 'Income statement unavailable'}</h2>
         <p>{current.error}</p>{openPayouts}<button type="button" className="ap-secondary" onClick={() => setRevision(value => value + 1)}>Retry finance records</button></section>;
 
     const { settlement } = data;
@@ -228,16 +228,19 @@ export default function EventIncomeStatement({
         ['Entry fee refunds', settlement.entryFeesRefunded, 'is-refund'], ['Outstanding entry fees (excluded)', settlement.pendingAmount, 'is-risk'],
         ['Manual / EFT collected by 4M', settlement.collectedManual, 'is-manual'], ['Paid directly to organiser', settlement.organiserRetained],
     ];
-    return <div className="ap-statement-grid">
-        <div className="ap-tab-heading"><div><h2>Income statement</h2><p>Entry fees, refunds, reserves and organiser settlement.</p></div>
+    return <div className="ap-statement-grid" data-private={payoutReview || undefined}>
+        <div className="ap-tab-heading"><div><h2>{payoutReview ? 'Event reconciliation' : 'Income statement'}</h2>
+            <p>{payoutReview ? data.event.event_name : 'Entry fees, refunds, reserves and organiser settlement.'}</p></div>
             <div className="fo-report-actions">
-                <button type="button" className="ap-secondary" onClick={() => setMenuOpen(value => !value)} aria-expanded={menuOpen}
-                    disabled={exporting} aria-busy={exporting}><FileSpreadsheet size={16} />{exporting ? 'Preparing report…' : 'Export Excel'}</button>
+                {!payoutReview && <button type="button" className="ap-secondary" onClick={() => setMenuOpen(value => !value)} aria-expanded={menuOpen}
+                    disabled={exporting} aria-busy={exporting}><FileSpreadsheet size={16} />{exporting ? 'Preparing report…' : 'Export Excel'}</button>}
                 {menuOpen && <div className="fo-report-actions" aria-label="Excel reports">
                     {data.platform && <button type="button" className="ap-secondary" onClick={() => exportReport('full')}>{reportNames.full}</button>}
                     <button type="button" className="ap-secondary" onClick={() => exportReport('organiser')}>{reportNames.organiser}</button>
                 </div>}
-                <button type="button" className="ap-secondary" disabled={exporting} onClick={() => { setFeedback(null); setMenuOpen(false); setRevision(value => value + 1); }}>Refresh statement</button>
+                <button type="button" className="ap-secondary" disabled={exporting} onClick={() => { setFeedback(null); setMenuOpen(false); setRevision(value => value + 1); }}>
+                    {payoutReview ? 'Refresh reconciliation' : 'Refresh statement'}
+                </button>
             </div>
         </div>
         {feedback?.error && <p className="ap-table-foot" role="alert">{feedback.error}</p>}
@@ -246,8 +249,12 @@ export default function EventIncomeStatement({
             refresh={() => { setRevision(value => value + 1); onSettlementRefresh?.(); }} />}
         {!!issueRows.length && <section className="ap-section ap-settlement" role="alert"><h2>Reconciliation needs review</h2>
             <ul>{issueRows.map(issue => <li key={issue}>{issue}</li>)}</ul></section>}
-        <section className="ap-section ap-income-summary ap-income-summary--eight">{cards.map(([label, value, tone]) =>
-            <div key={label} className={tone}><span>{label}</span><strong>{money(value)}</strong></div>)}</section>
+        {payoutReview && settlement.dueToOrg < 0 && <section className="ap-section ap-settlement" role="alert">
+            <h2>Recorded payments exceed the amount due by {money(-settlement.dueToOrg)}</h2>
+            <p>Compare the payments to organiser with the bank statement.</p>
+        </section>}
+        {!payoutReview && <section className="ap-section ap-income-summary ap-income-summary--eight">{cards.map(([label, value, tone]) =>
+            <div key={label} className={tone}><span>{label}</span><strong>{money(value)}</strong></div>)}</section>}
         <div className="ap-statement-breakdowns">
             <section className="ap-section ap-settlement">
                 <div className="ap-section-heading"><h2>Payout calculation</h2>
@@ -264,15 +271,15 @@ export default function EventIncomeStatement({
             <section className="ap-section ap-settlement">
                 <div className="ap-section-heading"><h2>Receipt reconciliation</h2></div>
                 <ReceiptBreakdown settlement={settlement} />
-                {settlement.subaccountPayouts.length > 0 && <SubaccountPayoutCheck key={key}
+                {!payoutReview && settlement.subaccountPayouts.length > 0 && <SubaccountPayoutCheck key={key}
                     client={client} session={session} scopeId={scopeId} eventId={eventId} />}
                 <OrganiserPayments settlement={settlement} disabled={exporting} onRemove={canRecordInterim ? reviewRemoval : undefined} />
                 {canRecordInterim && payoutRules.hold && <div className="ap-settlement-actions"><p role="status">{payoutRules.hold}</p></div>}
                 {canRecordInterim && !payoutRules.hold && <EventInterimPayoutForm key={key} disabled={exporting}
-                    onReview={draft => setPayoutReview({ key, client, draft })} />}
+                    onReview={draft => setPayoutEdit({ key, client, draft })} />}
             </section>
         </div>
-        {(checkouts.activeCheckoutCount > 0 || checkouts.abandonedCheckoutCount > 0) && <section className="ap-section ap-settlement" aria-label="Checkout activity">
+        {!payoutReview && (checkouts.activeCheckoutCount > 0 || checkouts.abandonedCheckoutCount > 0) && <section className="ap-section ap-settlement" aria-label="Checkout activity">
             <div className="ap-section-heading"><h2>Checkout activity</h2><p>Attempted amounts are excluded from settlement.</p></div>
             <dl className="ap-finance-breakdown">
                 {checkouts.activeCheckoutCount > 0 && <div>
@@ -336,11 +343,11 @@ export default function EventIncomeStatement({
                 setReceiptReview(null);
                 if (refresh) { setRevision(value => value + 1); onSettlementRefresh?.(); }
             }} />}
-        {canRecordInterim && payoutReview?.key === key && payoutReview.client === client && <EventInterimPayoutDialog client={client} session={session}
-            scopeId={scopeId} event={data.event} balance={settlement.dueToOrg} payout={payoutReview.payout} draft={payoutReview.draft}
+        {canRecordInterim && payoutEdit?.key === key && payoutEdit.client === client && <EventInterimPayoutDialog client={client} session={session}
+            scopeId={scopeId} event={data.event} balance={settlement.dueToOrg} payout={payoutEdit.payout} draft={payoutEdit.draft}
             onClose={({ refresh, saved }) => {
-                setPayoutReview(null);
-                if (saved) setFeedback({ message: payoutReview.payout ? 'Organiser payment removed.' : 'Organiser payment recorded.' });
+                setPayoutEdit(null);
+                if (saved) setFeedback({ message: payoutEdit.payout ? 'Organiser payment removed.' : 'Organiser payment recorded.' });
                 if (refresh) { setRevision(value => value + 1); onSettlementRefresh?.(); }
             }} />}
     </div>;
