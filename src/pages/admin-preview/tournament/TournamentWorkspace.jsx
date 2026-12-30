@@ -20,10 +20,14 @@ import TournamentRankingQueue from './TournamentRankingQueue.jsx';
 import TournamentRankingSetup from './TournamentRankingSetup.jsx';
 import { canScoreNativeDraw } from '../nativeDrawOperations.js';
 import { isRankingDrawFormat } from '../nativeDrawRanking.js';
+import { managedEventAllocationDate } from '../../../utils/eventManagementCompletion.js';
 import './TournamentWorkspace.css';
 
 const PHASES = ['Setup', 'Prepare', 'Schedule', 'Live', 'Results', 'Complete'];
 const rankedEventTiers = new Set(['bronze', 'silver', 'gold', 'super gold', 'major']);
+const allocationDateFormat = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+});
 let contextGeneration = 0;
 const missingClient = { list: async () => { throw new Error('Tournament connection is unavailable.'); }, load: async () => { throw new Error('Tournament connection is unavailable.'); } };
 
@@ -209,6 +213,8 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
     const finishStatus = discoveredFinish?.snapshot === data && discoveredFinish.client === client ? discoveredFinish.status : null;
     const resultData = useMemo(() => finishStatus ? { ...data, tournamentFinish: finishStatus } : data, [data, finishStatus]);
     const workflow = resultData ? tournamentWorkflow(resultData) : null;
+    const scoresComplete = workflow?.rows.length > 0
+        && workflow.rows.every(row => row.published && (row.complete || row.finalised));
     const daySteps = matchDaySteps(resultData, workflow, hostResults);
     const visibleSteps = daySteps.filter(step => selectedDivision == null || String(selectedDivision) === String(step.division.id));
     const hostNext = hostEvent && resultData ? organiserNextAction(resultData, workflow, new Set(tabs.map(([id]) => id)), returnHref, daySteps) : null;
@@ -238,7 +244,10 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
         </div>;
     }
 
-    return <div className="ap-tournament tm">
+    return <>
+    {workspace === 'results' && data && eventId && <EventAllocationBanner key={eventId} event={data.event}
+        visible={!needsRefresh && (scoresComplete || workflow.phase === 'Complete')} />}
+    <div className="ap-tournament tm">
         {demo && <div className="tm-demo">Local demo · synthetic tournament data · changes stay in this browser</div>}
         {!demo && import.meta.env.DEV && <div className="tm-demo">Local app · connected to your shared tournament records · saved changes affect the existing system</div>}
         {!data || !eventId ? <>
@@ -325,8 +334,43 @@ function TournamentController({ client, reviewAccess, onPlayer, demo = false, ca
                 </>}
             </main>
         </>}
+    </div></>;
+}
+
+function EventAllocationBanner({ event, visible }) {
+    const [dismissed, setDismissed] = useState(false);
+    const banner = useRef(null);
+    const shown = visible && !dismissed;
+
+    useLayoutEffect(() => {
+        const node = banner.current;
+        const topbar = node?.closest('.ap-app')?.querySelector('.ap-topbar');
+        if (!topbar) return;
+
+        const alignBelowTopbar = () => {
+            const stickyHeight = getComputedStyle(topbar).position === 'sticky' ? topbar.offsetHeight : 0;
+            node.style.setProperty('--tm-banner-offset', `${stickyHeight + 8}px`);
+        };
+        alignBelowTopbar();
+        const observer = new ResizeObserver(alignBelowTopbar);
+        observer.observe(topbar);
+        return () => observer.disconnect();
+    }, [shown]);
+
+    if (!shown) return null;
+
+    const date = managedEventAllocationDate(event);
+    return <div className="tm-allocation-banner" ref={banner}>
+        <CalendarDays size={20} aria-hidden="true" />
+        <p role="status">
+            Payouts and ranking points will be allocated on{' '}
+            {date ? <time dateTime={date.toISOString().slice(0, 10)}><strong>{allocationDateFormat.format(date)}</strong></time>
+                : <strong>the Wednesday following the event</strong>}.
+        </p>
+        <button type="button" onClick={() => setDismissed(true)}>Dismiss</button>
     </div>;
 }
+
 function organiserNextAction(data, workflow, available, returnHref, daySteps) {
     const results = available.has('results');
     const schedule = available.has('schedule');

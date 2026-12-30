@@ -1,3 +1,43 @@
+.tm-allocation-banner {
+    position: sticky;
+    top: var(--tm-banner-offset, 8px);
+    z-index: 15;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding: 7px 12px;
+    border: 1px solid var(--ap-line-strong, #b4c8dd);
+    border-radius: 10px;
+    background: var(--ap-accent-soft, #e6f1ff);
+    color: var(--ap-accent, #164f91);
+    box-shadow: 0 3px 12px #122f4a1a;
+    font-size: 14px;
+    line-height: 1.45;
+}
+.tm-allocation-banner p { margin: 0; }
+.tm-allocation-banner button {
+    min-height: 44px;
+    padding: 6px 10px;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    background: var(--ap-surface, #fff);
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+.tm-allocation-banner button:hover { background: var(--ap-bg, #f2f6fa); }
+.tm-allocation-banner button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+    .tm-allocation-banner { animation: tm-allocation-slide-down 240ms ease-out; }
+}
+@keyframes tm-allocation-slide-down {
+    from { transform: translateY(-16px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+}
+
 .ap-tournament {
     --tm-bg: var(--ap-bg, #f2f6fa);
     --tm-panel: var(--ap-surface, #fff);

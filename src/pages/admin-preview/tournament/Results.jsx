@@ -28,15 +28,11 @@ import { levelGames } from '../../../utils/timedRoundRobin.js';
 import { isTimedRoundRobin, matchScoring } from '../../../utils/matchFormat.js';
 import { matchScoreText } from '../../../utils/matchResult.admin.js';
 import { drawKindLabel } from '../../../utils/publicTournament.js';
-import { managedEventAllocationDate } from '../../../utils/eventManagementCompletion.js';
 import '../EventPaymentDialog.css';
 import './Results.css';
 
 const MATCH_BATCH_SIZE = 24;
 const FEATURED_MATCH_LIMIT = 4;
-const allocationDateFormat = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
-});
 const isRotationDraw = draw => draw?.format === 'americano' && Boolean(draw.scoring_rules?.americano);
 const drawLabel = draw => {
     if (draw?.format === 'americano') return draw.scoring_rules?.americano?.variant === 'team' ? 'Team Americano' : 'Americano';
@@ -184,8 +180,6 @@ export default function Results({ data, client, act, busy, saving, error, rankin
     const canEnter = data.capabilities.includes('results');
     const corrections = data.capabilities.includes('corrections');
     const finished = workflow.phase === 'Complete';
-    const scoresComplete = workflow.rows.length > 0
-        && workflow.rows.every(row => row.published && (row.complete || row.finalised));
     const canFinish = canReviewTournamentFinish(data, client, host) && (finished || data.tournamentFinish?.finishedAt === null);
     const canFinalise = (host || data.event.is_quick_event) ? canFinish : corrections;
     const finalisedCount = workflow.rows.filter(row => row.finalised).length;
@@ -315,7 +309,6 @@ export default function Results({ data, client, act, busy, saving, error, rankin
                 </SearchableDropdown>
             </div>
         </div>
-        {!expanded && !needsRefresh && (scoresComplete || finished) && <EventAllocationNotice event={data.event} />}
         {!needsRefresh && daySteps.map(step => <MatchDayGuide key={step.draw.id}
             {...{ step, data, client, act, busy, mode, changeMode, go }} dialogOpen={Boolean(selected || matchControls)}
             future={visibleFixtures.filter(match => match.virtual && match.draw_id === step.draw.id)} />)}
@@ -450,15 +443,6 @@ export default function Results({ data, client, act, busy, saving, error, rankin
             : <ResultDialog error={error} data={data} match={selected.match} busy={busy} saving={saving} onClose={() => setSelected(null)}
                 onSubmit={async result => { if (await act(() => client.result(data, selected.match, result), 'Result saved')) setSelected(null); }} />)}
     </Frame>;
-}
-
-function EventAllocationNotice({ event }) {
-    const date = managedEventAllocationDate(event);
-    return <p className="tm-notice info" role="status">
-        Payouts and ranking points will be allocated on{' '}
-        {date ? <time dateTime={date.toISOString().slice(0, 10)}><strong>{allocationDateFormat.format(date)}</strong></time>
-            : <strong>the Wednesday following the event</strong>}.
-    </p>;
 }
 
 const finishStateMessage = {

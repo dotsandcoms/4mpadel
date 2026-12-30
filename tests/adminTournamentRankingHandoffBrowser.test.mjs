@@ -441,6 +441,16 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 assert.equal(await page.$('[aria-label="Tournament next step"] a'), null);
                 assert.match(await page.$eval('time[datetime="2026-12-16"]', time => time.textContent),
                     /Wednesday, 16 December 2026/);
+                assert.equal(await page.$eval('.tm-allocation-banner', banner => banner.nextElementSibling.matches('.ap-tournament')), true);
+                await click(page, 'Dismiss');
+                await page.waitForSelector('.tm-allocation-banner', { hidden: true });
+                await click(page, 'Refresh');
+                await waitForText(page, 'Tournament refreshed');
+                assert.equal(await page.$('.tm-allocation-banner'), null);
+                await page.click('nav[aria-label="Tournament workspaces"] a[href*="workspace=overview"]');
+                await page.waitForSelector('nav a[href*="workspace=overview"][aria-current="page"]');
+                await page.click('nav[aria-label="Tournament workspaces"] a[href*="workspace=results"]');
+                await page.waitForSelector('.tm-allocation-banner time[datetime="2026-12-16"]');
             }));
         await t.test('a direct player link shows the current step without a duplicate navigation action on mobile', () =>
             withRole('organiser', { flowPhase: 'players', testRoute: testEventPath.replace('workspace=results', 'workspace=players&division=20999999-0000-4000-8000-000000000002') }, async page => {
