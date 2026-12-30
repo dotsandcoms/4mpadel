@@ -17,6 +17,18 @@ const eventDay = (value) => {
     return Number.isNaN(date.getTime()) ? null : dayFormatter.format(date);
 };
 
+export function managedEventAllocationDate(event) {
+    const lastDay = eventDay(event.end_date) || eventDay(event.start_date);
+    if (!lastDay) return null;
+
+    const date = new Date(`${lastDay}T00:00:00Z`);
+    if (Number.isNaN(date.getTime())) return null;
+
+    const daysUntilWednesday = (3 - date.getUTCDay() + 7) % 7 || 7;
+    date.setUTCDate(date.getUTCDate() + daysUntilWednesday);
+    return date;
+}
+
 export function managedEventStage(event, now = new Date()) {
     if (event.management_completed_at) return 'Completed';
     const today = dayFormatter.format(now);

@@ -1,9 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadManagedEventCompletions, managedEventStage, partitionManagedEvents, setManagedEventCompleted } from '../src/utils/eventManagementCompletion.js';
+import { loadManagedEventCompletions, managedEventAllocationDate, managedEventStage, partitionManagedEvents, setManagedEventCompleted } from '../src/utils/eventManagementCompletion.js';
 
 const today = new Date('2026-10-17T12:00:00Z');
 const nationals = { id: 479, event_name: 'SA Nationals', start_date: '2026-10-16', end_date: '2026-10-16' };
+
+test('allocation is the first Wednesday strictly after the last day of the event', () => {
+    assert.equal(managedEventAllocationDate({ start_date: '2026-12-30' }).toISOString(), '2027-01-06T00:00:00.000Z');
+    assert.equal(managedEventAllocationDate({ start_date: '2027-01-01', end_date: '2027-01-03' }).toISOString(), '2027-01-06T00:00:00.000Z');
+    assert.equal(managedEventAllocationDate({ start_date: '2026-12-29', end_date: '2026-12-31' }).toISOString(), '2027-01-06T00:00:00.000Z');
+});
+
+test('allocation uses the South African event day for timestamps', () => {
+    assert.equal(managedEventAllocationDate({ end_date: '2026-12-29T22:30:00Z' }).toISOString(), '2027-01-06T00:00:00.000Z');
+    assert.equal(managedEventAllocationDate({ start_date: '2026-12-29', end_date: 'invalid' }).toISOString(), '2026-12-30T00:00:00.000Z');
+    assert.equal(managedEventAllocationDate({}), null);
+});
 
 test('past events remain active until explicitly completed, including existing historical events', () => {
     const events = [nationals, { id: 2, start_date: '2026-01-01' }, { id: 3, start_date: '2027-01-01' }];
