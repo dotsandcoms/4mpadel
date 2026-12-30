@@ -29,7 +29,7 @@ async function verifyStatementAccess({ client, session, scopeId, eventId, signal
     return { platform };
 }
 
-export async function loadEventIncomeStatement({ client, session, scopeId, eventId, signal }) {
+export async function loadEventIncomeStatement({ client, session, scopeId, eventId, signal, verifyCash = false }) {
     const { platform } = await verifyStatementAccess({ client, session, scopeId, eventId, signal });
     const id = Number(eventId);
     const [record, result, settlementState] = await Promise.all([
@@ -49,10 +49,13 @@ export async function loadEventIncomeStatement({ client, session, scopeId, event
     }
     const event = { ...data.events[0], ...record.data };
     const { registrations, divisions, payments } = data;
-    const refunds = await loadEventRefunds(client, registrations, payments);
+    const [refunds, verification] = await Promise.all([
+        loadEventRefunds(client, registrations, payments),
+        verifyCash ? loadEventCashVerification(client, id) : null,
+    ]);
     signal?.throwIfAborted();
     buildFinanceAllocations(registrations, payments, refunds);
-    const settlement = calculateEventSettlement({ event, registrations, divisions, payments, refunds });
+    const settlement = calculateEventSettlement({ event, registrations, divisions, payments, refunds, verification });
     signal?.throwIfAborted();
     return { platform, event, settlementState, registrations, divisions, payments, refunds, settlement, licenses: data.licenses || [] };
 }

@@ -98,6 +98,8 @@
 .po-history td:first-child { overflow-wrap: anywhere; }
 .po-history td:nth-child(2) { white-space: nowrap; }
 .po-history td small { display: block; color: var(--ap-muted); font-size: 12px; margin-top: 4px; }
+.po-recon-link { display: block; margin-top: 4px; font-size: 12px; }
+.po-reconciliation { min-width: 0; scroll-margin-block-start: 90px; }
 .po-history tr[data-highlighted="true"] { background: var(--ap-info-bg); box-shadow: inset 3px 0 var(--ap-accent); }
 .po-history .fo-report-actions { gap: 6px; }
 .po-history .fo-report-actions button { font-size: 12px; min-height: 34px; padding: 6px 10px; }

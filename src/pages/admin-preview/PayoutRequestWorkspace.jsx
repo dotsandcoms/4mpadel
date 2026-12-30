@@ -13,6 +13,7 @@ import { Banknote, History, Landmark, LockKeyhole, RefreshCw } from 'lucide-reac
 import { payoutHold } from './settlementReview.js';
 import HistoricalPaymentDialog from './HistoricalPaymentDialog.jsx';
 import PayoutStageQueue from './PayoutStageQueue.jsx';
+import EventIncomeStatement from './EventIncomeStatement.jsx';
 import './PayoutRequestWorkspace.css';
 
 const rand = value => new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(value);
@@ -181,6 +182,7 @@ function PayoutPaymentForm({ request, onReview, onCancel, focusPanel }) {
   return <form className="lw-review" aria-label="Record payout" ref={focusPanel} tabIndex={-1} onSubmit={reviewPayment}>
     <h3>Record payout</h3>
     <p>{request.event_name} · Approved amount {rand(request.amount)}. Enter the amount you transferred to the organiser.</p>
+    <p>Check Payments to organiser for an existing record of the same transfer before saving.</p>
     <div className="lw-fields"><label className="lw-field"><span>Amount paid (R)</span>
       <input name="amount" type="number" inputMode="decimal" min="0.01" max={MAX_PAYOUT_PAID_AMOUNT} step="0.01" required />
     </label></div>
@@ -202,6 +204,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   const [editing, setEditing] = useState(false);
   const [action, setAction] = useState(null);
   const [paymentRequestId, setPaymentRequestId] = useState(null);
+  const [financeRequestId, setFinanceRequestId] = useState(null);
   const [revealed, setRevealed] = useState(null);
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -227,13 +230,22 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   const answer = reply?.requestKey === requestKey ? reply : null;
   const data = answer?.data;
   const visibleStatus = viewStatus[view];
-  const rows = data?.requests.filter(request => !visibleStatus || request.status === visibleStatus
-    || (view === 'requests' && !reviewTarget && request.status === 'cancelled'));
+  const rows = data?.requests.filter(request => (!reviewTarget || request.id === reviewTarget.id)
+    && (!visibleStatus || request.status === visibleStatus
+      || (view === 'requests' && !reviewTarget && request.status === 'cancelled')));
   const paymentRequest = rows?.find(request => request.id === paymentRequestId && request.status === 'approved');
-  const showRequestTools = !view || view === 'requests';
+  const showRequestTools = (!view || view === 'requests') && !reviewTarget;
   const showRowActions = data?.canProcess && view !== 'settled';
   const isRequestAction = Boolean(action?.input.request_id && action.kind !== 'request');
   const isSelected = request => reviewTarget?.id === request.id && (!reviewTarget.status || request.status === reviewTarget.status);
+  const financeRequest = rows?.find(request => request.id === financeRequestId) || rows?.find(isSelected);
+  const focusFinance = useRef(false);
+  const focusFinancePanel = useCallback(panel => {
+    if (!panel || !focusFinance.current) return;
+    focusFinance.current = false;
+    panel.focus({ preventScroll: true });
+    panel.scrollIntoView({ block: 'start' });
+  }, []);
   const historyPanel = useRef(null);
   const lastReview = useRef(null);
   useEffect(() => {
@@ -264,6 +276,7 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
       setRevealed(null);
       setAction(null);
       setPaymentRequestId(null);
+      setFinanceRequestId(null);
       setEditing(false);
     })?.data?.subscription;
     return () => {
@@ -291,11 +304,13 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
   }, [revealed]);
   function review(next) {
     if (running.current) return;
+    if (next.request) setFinanceRequestId(next.request.id);
     setAction(next); setEditing(false); setNotice(''); setError(''); setRevealed(null);
     setPaymentRequestId(null);
   }
   function recordPayment(request) {
     setPaymentRequestId(request.id);
+    setFinanceRequestId(request.id);
     setEditing(false);
     setNotice('');
     setError('');
@@ -466,7 +481,11 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
           const hold = active && payoutHold(data.checks.get(Number(request.event_id)));
           const status = payoutState[request.status];
           return <tr key={request.id} tabIndex={-1} data-highlighted={isSelected(request)}>
-            <td><strong>{request.event_name}</strong><small>Requested {financeDate(request.created_at)}</small></td>
+            <td><strong>{request.event_name}</strong><small>Requested {financeDate(request.created_at)}</small>
+              {financeRequest?.id !== request.id && <button className="ap-text-button po-recon-link" type="button" disabled={locked}
+                onClick={() => { focusFinance.current = true; setFinanceRequestId(request.id); }}
+                aria-label={`Review reconciliation for ${request.event_name}`}>Review reconciliation</button>}
+            </td>
             <td><strong>{rand(displayedAmount(request))}</strong>{request.status === 'paid' && <small>Requested {rand(request.amount)}</small>}</td>
             <td>Ending {request.last_four}{request.account_changed && active && <small>The saved account changed or was removed. Confirm the original account with the organisation before paying, or cancel the request and ask for a new one.</small>}</td>
             <td><span className={`ap-status ap-status--${status?.tone || 'neutral'}`}>{status?.label || request.status}</span>
@@ -488,6 +507,11 @@ function OrganisationPayouts({ client, session, organisationId, platform, revisi
         })}</tbody></table></div>}
       {!rows.length && <p>No payout requests {visibleStatus ? 'in this stage.' : 'yet.'}</p>}
     </section>
+    {financeRequest && <div className="po-reconciliation" key={financeRequest.id} ref={focusFinancePanel} tabIndex={-1}
+      role="region" aria-label={`Event reconciliation for ${financeRequest.event_name}`}>
+      <EventIncomeStatement key={requestKey} client={client} session={session} scopeId={`org:${organisationId}`}
+        eventId={financeRequest.event_id} payoutReview />
+    </div>}
   </div>;
 }
 
