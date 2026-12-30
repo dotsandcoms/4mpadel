@@ -8,11 +8,11 @@
     gap: 10px;
     margin-bottom: 12px;
     padding: 7px 12px;
-    border: 1px solid var(--ap-line-strong, #b4c8dd);
+    border: 1px solid #54218f;
     border-radius: 10px;
-    background: var(--ap-accent-soft, #e6f1ff);
-    color: var(--ap-accent, #164f91);
-    box-shadow: 0 3px 12px #122f4a1a;
+    background: #6425b5;
+    color: #fff;
+    box-shadow: 0 3px 12px #54218f33;
     font-size: 14px;
     line-height: 1.45;
 }
@@ -20,16 +20,16 @@
 .tm-allocation-banner button {
     min-height: 44px;
     padding: 6px 10px;
-    border: 1px solid currentColor;
+    border: 1px solid transparent;
     border-radius: 6px;
-    background: var(--ap-surface, #fff);
-    color: inherit;
+    background: #fff;
+    color: #54218f;
     font: inherit;
     font-weight: 700;
     cursor: pointer;
 }
-.tm-allocation-banner button:hover { background: var(--ap-bg, #f2f6fa); }
-.tm-allocation-banner button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.tm-allocation-banner button:hover { background: #f1e5ff; }
+.tm-allocation-banner button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
     .tm-allocation-banner { animation: tm-allocation-slide-down 240ms ease-out; }
 }
