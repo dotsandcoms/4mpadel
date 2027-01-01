@@ -19,8 +19,9 @@ summary evidence.
 - Discovery uses its verified national standings and no longer falls back to a
   profile's unrelated points when that player has no matching standing.
 - Event player badges, team totals and default seed order use SAPA Men Over 40
-  for men's 40+ divisions and SAPA Main elsewhere. A team total requires a
-  verified points value for every player.
+  for men's 40+ divisions and SAPA Main elsewhere. Team totals add each partner's
+  verified points. A team with no verified points values shows a dash. A positive
+  seeding total earns a seed.
 - An explicit seeding source still controls the seed order independently of the
   visible SAPA figures. Published draws, registrations and database rankings
   remain unchanged.
