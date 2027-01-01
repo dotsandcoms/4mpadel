@@ -101,7 +101,7 @@ test('event teams refresh public players in batches and clear awards without bor
  assert.deepEqual(Array.from(first.players,p=>p.points),[512,0]);
  published = [];
  const [other,changed] = await refresh();
- assert.equal(other.id,'b'); assert.equal(changed.players[0].points,null); assert.equal(changed.total,null);
+ assert.equal(other.id,'b'); assert.equal(changed.players[0].points,null); assert.equal(changed.total,0);
  assert.equal(changed.seed,null);
  published = [{playerId:'58',name:'Withdrawn',points:900,rank:1}];
  await assert.rejects(refresh(),/unavailable/);
@@ -208,17 +208,40 @@ test('without the 40+ endpoint only an unambiguous SAPA Men Over 40 doubles reco
  }
 });
 
-test('team totals stay unavailable when one profile is missing or ambiguous', () => {
- for (const profiles of [[profile], [profile, { ...profile }]]) {
-  const team = teams.buildEventTeams([{ id: 'open', name: 'Open' }], entries, profiles)[0].teams[0];
-  assert.equal(team.total, null); assert.equal(team.seed, null);
+test('a team with one ranked partner can earn the top seed', () => {
+ const list = [
+  { id: 'full', division_id: 'open', full_name: 'First', partner_name: 'Second' },
+  ...entries,
+  { id: 'unranked', division_id: 'open', full_name: 'Unknown', partner_name: 'Also Unknown' },
+ ];
+ const ranked = [
+  { ...profile, rankings: [row('men', { points: 632 })] },
+  { name: 'First', rankings: [row('men', { points: 213 })] },
+  { name: 'Second', rankings: [row('men', { points: 117 })] },
+ ];
+ const duplicate = { name: 'Paul', rankings: [row('men', { points: 9999 })] };
+ for (const partnerProfiles of [[], [{ name: 'Paul', rankings: [] }], [duplicate, { ...duplicate }]]) {
+  const group = teams.buildEventTeams([{ id: 'open', name: 'Open' }], list, [...ranked, ...partnerProfiles])[0];
+  const [top, second, unranked] = group.teams;
+  assert.equal(top.id, 'a');
+  assert.deepEqual(Array.from(top.players, player => player.points), [null, 632]);
+  assert.equal(top.total, 632);
+  assert.equal(top.seed, 1);
+  assert.equal(second.total, 330);
+  assert.equal(second.seed, 2);
+  assert.equal(unranked.total, null);
+  assert.equal(unranked.seed, null);
  }
 });
 test('explicit division seed order remains separate from visible national points', () => {
  const profiles = [{ name: 'Aidan', gender: 'Male', rankings: [row('men', { points: 8000 }), { ...grand, points: 100 }] }, { name: 'Paul', gender: 'Male', rankings: [row('men', { points: 2000 }), { ...grand, points: 1000 }] }];
- const group = teams.buildEventTeams([{ id: 'open', name: 'Open', seeding_ranking_source: 'organisation:SA Grand Tour' }], entries.map(e => ({ ...e, partner_name: null })), profiles)[0];
- assert.equal(group.teams[0].players[0].name, 'Paul'); assert.equal(group.teams[0].total, 2000);
- assert.equal(group.teams[1].players[0].name, 'Aidan'); assert.equal(group.teams[1].total, 8000);
+ const list = [
+  { id: 'aidan', division_id: 'open', full_name: 'Aidan' },
+  { id: 'paul', division_id: 'open', full_name: 'Paul', partner_name: 'Unranked' },
+ ];
+ const group = teams.buildEventTeams([{ id: 'open', name: 'Open', seeding_ranking_source: 'organisation:SA Grand Tour' }], list, profiles)[0];
+ assert.equal(group.teams[0].id, 'paul'); assert.equal(group.teams[0].total, 2000); assert.equal(group.teams[0].seed, 1);
+ assert.equal(group.teams[1].id, 'aidan'); assert.equal(group.teams[1].total, 8000); assert.equal(group.teams[1].seed, 2);
 });
 test('Home projects the signed-in snapshot without extra ranking-provider requests', async () => {
  let selected;
