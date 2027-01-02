@@ -102,6 +102,10 @@ function eventPosition(mens40: boolean, profile?: RankedPlayer, standings?: Even
   return { ...current, label: current.category === 'men' ? 'SAPA Men-Main' : 'SAPA Women-Main' };
 }
 
+function sumAvailablePoints(points: (number | null)[]): number | null {
+  return points.reduce<number | null>((total, value) => value === null ? total : (total ?? 0) + value, null);
+}
+
 /** EventDetails.jsx's manual participants: combine mirrored partner entries only within a division. */
 export function buildEventTeams(divisions: Division[], entries: PublicEntry[], profiles: RankedPlayer[], standings?: EventStandings | null): TeamDivision[] {
   const profileMap = new Map<string, RankedPlayer>();
@@ -132,15 +136,15 @@ export function buildEventTeams(divisions: Division[], entries: PublicEntry[], p
         const registration = name === row.full_name ? row : counterparts.length === 1 ? counterparts[0] : null;
         return { id: profile?.id && !ambiguousNames.has(name.toLowerCase().trim()) ? String(profile.id) : null, name, image: profile?.image_url || null, points: position?.points ?? null, rank: position?.rank ?? null, rankingLabel: position?.label ?? null, paymentStatus: registration?.payment_status ?? null };
       });
-      const total = players.every(player => player.points != null) ? players.reduce((sum, player) => sum + player.points!, 0) : null;
+      const total = sumAvailablePoints(players.map(player => player.points));
       // A deliberately configured draw source still controls its seed order.
-      const seeding = customSeeding ? names.map(name => {
+      const seedingTotal = customSeeding ? sumAvailablePoints(names.map(name => {
         const profile = ambiguousNames.has(name.toLowerCase().trim()) ? undefined : profileMap.get(name.toLowerCase().trim());
         if (!profile) return null;
         const ranking = resolvePlayerRanking(profile, configuredSource);
         return ranking.missing ? null : ranking.points;
-      }) : players.map(player => player.points);
-      seedingTotals.set(row.id, seeding.every(value => value != null) ? seeding.reduce<number>((sum, value) => sum + value!, 0) : null);
+      })) : total;
+      seedingTotals.set(row.id, seedingTotal);
       teams.push({ id: row.id, players, total, seed: null });
     }
     teams.sort((a, b) => (seedingTotals.get(b.id) ?? -1) - (seedingTotals.get(a.id) ?? -1));
