@@ -253,7 +253,8 @@ test('Tournament Manager reviews and reopens an unstarted draw by exact event an
         await action(page, 'Review result', 'dialog[open] button');
         await contains(page, 'dialog[open] h2', 'Review match result');
         await action(page, 'Save reviewed score', 'dialog[open] button');
-        await contains(page, '[role="status"]', 'Result saved');
+        await contains(page, '.tm-body > [role="status"]', 'Result saved');
+        await contains(page, '.tm-allocation-banner', 'Payouts and ranking points will be allocated');
         assert.deepEqual(await page.evaluate(() => window.calls.filter(([name]) => name.includes('record_'))), [[
             'tm_record_reviewed_result', { p_event: 17, p_draw: 'published-draw', p_match: 'match-one',
                 p_expected_draw: '2035-06-19T10:00:00Z', p_expected_match: '2035-06-19T10:00:00Z',
