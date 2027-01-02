@@ -291,6 +291,8 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
                 assert.equal((await requests(page)).some(([name]) => name === 'tm_finish_reviewed_tournament'), false);
                 await click(page, 'Confirm tournament finish');
                 await page.waitForSelector('.tm-results-summary.is-finished');
+                assert.match(await page.$eval('time[datetime="2026-12-16"]', time => time.parentElement.textContent),
+                    /Payouts and ranking points will be allocated on Wednesday, 16 December 2026/);
                 const seen = (await requests(page)).map(([name]) => name);
                 assert.equal(seen.filter(name => name === 'tm_finish_reviewed_tournament').length, 1);
                 assert.ok(seen.includes(role === 'organiser' ? 'tm_host_division_finalisation' : 'tm_finalise_reviewed_division'));
@@ -431,11 +433,24 @@ test('the compiled Tournament Manager puts the finished points handoff in the ap
         await t.test('after the last match resolves the same Results page opens finalisation', () =>
             withRole('organiser', { flowPhase: 'live', testRoute: testEventPath }, async page => {
                 await waitForText(page, 'Next up');
+                assert.equal(await page.$('time[datetime="2026-12-16"]'), null);
                 await page.evaluate(() => window.resolveLastMatch());
                 await click(page, 'Refresh');
                 await waitForText(page, 'Review & finalise divisions');
                 await waitForText(page, 'Finalise the divisions');
                 assert.equal(await page.$('[aria-label="Tournament next step"] a'), null);
+                assert.match(await page.$eval('time[datetime="2026-12-16"]', time => time.textContent),
+                    /Wednesday, 16 December 2026/);
+                assert.equal(await page.$eval('.tm-allocation-banner', banner => banner.nextElementSibling.matches('.ap-tournament')), true);
+                await click(page, 'Dismiss');
+                await page.waitForSelector('.tm-allocation-banner', { hidden: true });
+                await click(page, 'Refresh');
+                await waitForText(page, 'Tournament refreshed');
+                assert.equal(await page.$('.tm-allocation-banner'), null);
+                await page.click('nav[aria-label="Tournament workspaces"] a[href*="workspace=overview"]');
+                await page.waitForSelector('nav a[href*="workspace=overview"][aria-current="page"]');
+                await page.click('nav[aria-label="Tournament workspaces"] a[href*="workspace=results"]');
+                await page.waitForSelector('.tm-allocation-banner time[datetime="2026-12-16"]');
             }));
         await t.test('a direct player link shows the current step without a duplicate navigation action on mobile', () =>
             withRole('organiser', { flowPhase: 'players', testRoute: testEventPath.replace('workspace=results', 'workspace=players&division=20999999-0000-4000-8000-000000000002') }, async page => {
